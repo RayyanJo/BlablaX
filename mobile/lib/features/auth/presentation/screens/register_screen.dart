@@ -222,6 +222,16 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                         )
                       : const Text('Create account'),
                 ),
+                // While the request is in flight the spinner alone looks
+                // frozen on a slow connection — say so in Arabic.
+                if (isLoading)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Text(
+                      'جارٍ الاتصال بالسيرفر… قد يستغرق الأمر بعض الوقت على اتصال بطيء',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
                 const SizedBox(height: 16),
                 TextButton(
                   onPressed: isLoading ? null : () => context.go('/login'),

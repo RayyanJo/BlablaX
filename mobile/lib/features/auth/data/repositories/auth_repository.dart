@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
+import 'package:blablax/core/network/retry_interceptor.dart';
 import '../models/auth_models.dart';
 
 /// Result of a login that may require a second factor.
@@ -63,6 +64,17 @@ class AuthRepositoryImpl implements AuthRepository {
 
   final Dio _dio;
 
+  /// Auth calls get at most one retry (see
+  /// [RetryOnConnectionErrorInterceptor.maxRetriesExtraKey]): on a dead
+  /// connection a failed login must surface an error within ~60 s
+  /// (2 × 30 s connect timeout) instead of ~2 min, while still getting
+  /// a second chance at a flaky DNS lookup.
+  static final Options _authOptions = Options(
+    extra: <String, dynamic>{
+      RetryOnConnectionErrorInterceptor.maxRetriesExtraKey: 1,
+    },
+  );
+
   @override
   Future<LoginResult> login({
     required String email,
@@ -73,6 +85,7 @@ class AuthRepositoryImpl implements AuthRepository {
           await _dio.post<Map<String, dynamic>>(
         '/auth/login',
         data: <String, dynamic>{'email': email, 'password': password},
+        options: _authOptions,
       );
       final Map<String, dynamic> data = res.data ?? <String, dynamic>{};
       final bool requiresTwoFactor =
@@ -103,6 +116,7 @@ class AuthRepositoryImpl implements AuthRepository {
           'displayName': displayName,
           'password': password,
         },
+        options: _authOptions,
       );
       return AuthSession.fromJson(res.data ?? <String, dynamic>{});
     } on DioException catch (e) {
@@ -117,6 +131,7 @@ class AuthRepositoryImpl implements AuthRepository {
           await _dio.post<Map<String, dynamic>>(
         '/auth/google',
         data: <String, dynamic>{'idToken': idToken},
+        options: _authOptions,
       );
       return AuthSession.fromJson(res.data ?? <String, dynamic>{});
     } on DioException catch (e) {
@@ -206,22 +221,60 @@ class AuthRepositoryImpl implements AuthRepository {
     }
   }
 
+  /// Maps Dio failures to clear Arabic messages for the login/register
+  /// screens. The server message is kept only where it carries specific
+  /// state (the 2FA challenge); otherwise the Arabic message wins so the
+  /// user gets an understandable error instead of an English raw message.
   AppException _mapError(DioException e) {
     final Object? data = e.response?.data;
-    Object? rawMessage;
+    String? serverMessage;
+    String? serverCode;
     if (data is Map<String, dynamic>) {
-      rawMessage = data['message'];
+      final Object? rawMessage = data['message'];
+      serverMessage = rawMessage is List
+          ? rawMessage.map((Object? v) => v.toString()).join(', ')
+          : rawMessage?.toString();
+      serverCode = data['code'] as String?;
     }
-    // NestJS validation errors return `message` as a list of strings.
-    final String? serverMessage = rawMessage is List
-        ? rawMessage.map((Object? v) => v.toString()).join(', ')
-        : rawMessage?.toString();
-    final String message =
-        serverMessage ?? e.message ?? 'Something went wrong.';
     final int? status = e.response?.statusCode;
-    if (status == 401 || status == 403) {
-      return UnauthorizedException(message);
+    switch (e.type) {
+      case DioExceptionType.connectionError:
+        return const AppException(
+          'تعذّر الوصول إلى السيرفر. تأكد من اتصال الإنترنت وحاول مجدداً.',
+        );
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+        return const AppException('السيرفر تأخر بالرد. حاول مجدداً.');
+      case DioExceptionType.badResponse:
+        // A 401 carrying the 2FA challenge keeps the server message so
+        // the two-factor flow still surfaces instead of "wrong password".
+        if (status == 401 || status == 403) {
+          if (serverCode == 'TWO_FACTOR_REQUIRED') {
+            return UnauthorizedException(
+              serverMessage ?? 'Two-factor authentication is required.',
+            );
+          }
+          return const UnauthorizedException(
+            'الإيميل أو كلمة السر غير صحيحة.',
+          );
+        }
+        if (status == 409) {
+          return const AppException(
+            'هذا الإيميل مسجّل من قبل. جرّب تسجيل الدخول.',
+          );
+        }
+        return AppException(serverMessage ?? 'حدث خطأ. حاول مجدداً.');
+      case DioExceptionType.cancel:
+        return const AppException('تم إلغاء الطلب.');
+      case DioExceptionType.badCertificate:
+        return const AppException(
+          'تعذّر التحقق من السيرفر. حاول مجدداً.',
+        );
+      case DioExceptionType.unknown:
+        return AppException(
+          serverMessage ?? e.message ?? 'حدث خطأ. حاول مجدداً.',
+        );
     }
-    return AppException(message);
   }
 }
