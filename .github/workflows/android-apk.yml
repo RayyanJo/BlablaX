@@ -79,7 +79,7 @@ jobs:
       - name: Set up release signing
         run: |
           printf '%s' "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/app/blablax-release.keystore
-          printf '%s\n' "storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" "keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}" "keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}" "storeFile=blablax-release.keystore" > android/app/key.properties
+          printf '%s\n' "storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" "keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}" "keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}" "storeFile=blablax-release.keystore" > android/key.properties
 
       - name: Build debug APK
         run: flutter build apk --debug --dart-define BLABLAX_API_URL=https://blablax-we.onrender.com/api/v1 --dart-define GOOGLE_WEB_CLIENT_ID=${{ secrets.GOOGLE_WEB_CLIENT_ID }}
