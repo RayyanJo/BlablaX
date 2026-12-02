@@ -69,14 +69,15 @@ jobs:
       - name: Unit tests
         run: flutter test
 
-      # No release build yet: uncomment the --release step once the
-      # debug APK installs and runs cleanly.
+      # Debug APK (244 MB) is too large to download on a slow connection,
+      # so also build the release APK: AOT-compiled, no debug symbols,
+      # several times smaller. It signs with the debug keys for now (see
+      # android/app/build.gradle) — fine for sideloading, not for Play.
       - name: Build debug APK
         run: flutter build apk --debug --dart-define BLABLAX_API_URL=https://blablax-we.onrender.com/api/v1
 
-      # Uncomment once the debug APK installs and runs cleanly:
-      # - name: Build release APK
-      #   run: flutter build apk --release
+      - name: Build release APK
+        run: flutter build apk --release --dart-define BLABLAX_API_URL=https://blablax-we.onrender.com/api/v1
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -87,5 +88,15 @@ jobs:
           # the APK path needs the `mobile/` prefix (run 46865645341
           # built the APK fine but the upload found no file).
           path: mobile/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: blablax-release-apk
+          # Same root-path note as above: `uses` steps resolve from the
+          # repo root, not from `defaults.run.working-directory`.
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 30
