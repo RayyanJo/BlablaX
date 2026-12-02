@@ -128,7 +128,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         password: password,
       );
       if (result.requiresTwoFactor) {
-        state = AuthState.unauthenticated(
+        state = const AuthState.unauthenticated(
           error: 'Two-factor authentication is required.',
         );
         return false;

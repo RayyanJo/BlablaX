@@ -53,7 +53,6 @@ class _AgentDetailBody extends ConsumerWidget {
     // TODO(auth): system instructions are read-only unless the current
     // user is the owner or an admin. Ownership/admin check must come from
     // the auth/user profile — no local role assumption here.
-    const canEdit = false;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -87,18 +86,12 @@ class _AgentDetailBody extends ConsumerWidget {
           subtitle: Text(agent.modelId),
         ),
         const Divider(),
+        // Editing arrives with the auth ownership check (see TODO above):
+        // until then the instructions are read-only, so there is no
+        // trailing edit button and no onTap handler here.
         ListTile(
           title: const Text('System instructions'),
           subtitle: Text(agent.systemInstructions),
-          trailing: canEdit ? const Icon(Icons.edit) : null,
-          onTap: canEdit
-              ? () {
-                  // TODO: edit system instructions (owner/admin only).
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Edit instructions: Not implemented yet')),
-                  );
-                }
-              : null,
         ),
         const Divider(),
         const Text('Tool permissions', style: TextStyle(fontWeight: FontWeight.bold)),

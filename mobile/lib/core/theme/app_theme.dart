@@ -163,7 +163,7 @@ class AppTheme {
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BlablaXRadius.pillRadius,
-          borderSide: BorderSide(color: BlablaXColors.error, width: 1.5),
+          borderSide: const BorderSide(color: BlablaXColors.error, width: 1.5),
         ),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: BlablaXSpace.xl,

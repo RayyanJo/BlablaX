@@ -241,7 +241,7 @@ class ChatRepositoryImpl implements ChatRepository {
     // to that URL and return the resulting media id/URL. The presign
     // response shape is not confirmed yet, so this throws rather than
     // guessing the upload URL field.
-    throw AppException('Media upload is not implemented yet.');
+    throw const AppException('Media upload is not implemented yet.');
   }
 
   AppException _mapError(DioException e) {

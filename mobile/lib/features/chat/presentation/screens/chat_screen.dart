@@ -49,7 +49,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   // TODO: wire real connectivity (e.g. `connectivity_plus` + the realtime
   // socket state) — this flag is only flipped locally and defaults to
   // online. It must not be read as proof the socket is connected.
-  bool _isOffline = false;
+  final bool _isOffline = false;
 
   @override
   void dispose() {

@@ -71,9 +71,9 @@ final messagesProvider = AsyncNotifierProvider.family<ChatNotifier,
 
 class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
   @override
-  Future<List<Message>> build(String conversationId) async {
+  Future<List<Message>> build(String arg) async {
     final ChatRepository repository = ref.watch(chatRepositoryProvider);
-    return repository.getMessages(conversationId);
+    return repository.getMessages(arg);
   }
 
   String get _conversationId => arg;

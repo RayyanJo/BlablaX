@@ -142,7 +142,7 @@ class AuthRepositoryImpl implements AuthRepository {
           ? UserModel.fromJson(data['user'] as Map<String, dynamic>)
           : currentUser;
       if (accessToken.isEmpty || user == null) {
-        throw AppException('Invalid refresh response from server.');
+        throw const AppException('Invalid refresh response from server.');
       }
       final int expiresInSeconds =
           (tokens['expiresIn'] as num?)?.toInt() ?? 900;
@@ -173,7 +173,7 @@ class AuthRepositoryImpl implements AuthRepository {
   Future<AuthSession> verifyTwoFactor({required String code}) async {
     // TODO: backend endpoint `POST /auth/2fa/verify` does not exist yet —
     // the backend 2FA methods are Phase 1 stubs. Do not fake a session.
-    throw AppException('Two-factor verification is not available yet.');
+    throw const AppException('Two-factor verification is not available yet.');
   }
 
   @override
