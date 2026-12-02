@@ -1,0 +1,285 @@
+// BlablaX — AI models.
+//
+// No provider API keys live in this app. Credentials stay on the backend
+// AI Gateway; the app only references model/agent ids returned by it.
+
+/// An AI model available through the backend AI Gateway.
+class AiModel {
+  const AiModel({
+    required this.id,
+    required this.provider,
+    required this.displayName,
+    required this.description,
+    required this.contextWindow,
+    required this.supportsStreaming,
+    required this.supportsVision,
+    required this.isPremium,
+  });
+
+  factory AiModel.fromJson(Map<String, dynamic> json) => AiModel(
+        id: json['id'] as String,
+        provider: json['provider'] as String,
+        displayName: json['displayName'] as String? ??
+            json['display_name'] as String? ??
+            '',
+        description: json['description'] as String? ?? '',
+        contextWindow: json['contextWindow'] as int? ??
+            json['context_window'] as int? ??
+            0,
+        supportsStreaming: json['supportsStreaming'] as bool? ??
+            json['supports_streaming'] as bool? ??
+            false,
+        supportsVision: json['supportsVision'] as bool? ??
+            json['supports_vision'] as bool? ??
+            false,
+        isPremium: json['isPremium'] as bool? ??
+            json['is_premium'] as bool? ??
+            false,
+      );
+
+  final String id;
+  final String provider;
+  final String displayName;
+  final String description;
+  final int contextWindow;
+  final bool supportsStreaming;
+  final bool supportsVision;
+  final bool isPremium;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'provider': provider,
+        'displayName': displayName,
+        'description': description,
+        'contextWindow': contextWindow,
+        'supportsStreaming': supportsStreaming,
+        'supportsVision': supportsVision,
+        'isPremium': isPremium,
+      };
+
+  AiModel copyWith({
+    String? id,
+    String? provider,
+    String? displayName,
+    String? description,
+    int? contextWindow,
+    bool? supportsStreaming,
+    bool? supportsVision,
+    bool? isPremium,
+  }) =>
+      AiModel(
+        id: id ?? this.id,
+        provider: provider ?? this.provider,
+        displayName: displayName ?? this.displayName,
+        description: description ?? this.description,
+        contextWindow: contextWindow ?? this.contextWindow,
+        supportsStreaming: supportsStreaming ?? this.supportsStreaming,
+        supportsVision: supportsVision ?? this.supportsVision,
+        isPremium: isPremium ?? this.isPremium,
+      );
+}
+
+/// A configured AI agent (persona + instructions + model + tools).
+class AiAgent {
+  const AiAgent({
+    required this.id,
+    required this.name,
+    required this.description,
+    this.avatarUrl,
+    required this.systemInstructions,
+    required this.modelId,
+    required this.toolPermissions,
+    required this.isEnabled,
+    required this.createdBy,
+    required this.createdAt,
+  });
+
+  factory AiAgent.fromJson(Map<String, dynamic> json) => AiAgent(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        description: json['description'] as String? ?? '',
+        avatarUrl: json['avatarUrl'] as String? ?? json['avatar_url'] as String?,
+        systemInstructions: json['systemInstructions'] as String? ??
+            json['system_instructions'] as String? ??
+            '',
+        modelId:
+            json['modelId'] as String? ?? json['model_id'] as String? ?? '',
+        toolPermissions: (json['toolPermissions'] as List<dynamic>? ??
+                json['tool_permissions'] as List<dynamic>? ??
+                const <dynamic>[])
+            .map((e) => e.toString())
+            .toList(),
+        isEnabled: json['isEnabled'] as bool? ??
+            json['is_enabled'] as bool? ??
+            true,
+        createdBy:
+            json['createdBy'] as String? ?? json['created_by'] as String? ?? '',
+        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0),
+      );
+
+  final String id;
+  final String name;
+  final String description;
+  final String? avatarUrl;
+  final String systemInstructions;
+  final String modelId;
+  final List<String> toolPermissions;
+  final bool isEnabled;
+  final String createdBy;
+  final DateTime createdAt;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'name': name,
+        'description': description,
+        'avatarUrl': avatarUrl,
+        'systemInstructions': systemInstructions,
+        'modelId': modelId,
+        'toolPermissions': toolPermissions,
+        'isEnabled': isEnabled,
+        'createdBy': createdBy,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  AiAgent copyWith({
+    String? id,
+    String? name,
+    String? description,
+    String? avatarUrl,
+    String? systemInstructions,
+    String? modelId,
+    List<String>? toolPermissions,
+    bool? isEnabled,
+    String? createdBy,
+    DateTime? createdAt,
+  }) =>
+      AiAgent(
+        id: id ?? this.id,
+        name: name ?? this.name,
+        description: description ?? this.description,
+        avatarUrl: avatarUrl ?? this.avatarUrl,
+        systemInstructions: systemInstructions ?? this.systemInstructions,
+        modelId: modelId ?? this.modelId,
+        toolPermissions: toolPermissions ?? this.toolPermissions,
+        isEnabled: isEnabled ?? this.isEnabled,
+        createdBy: createdBy ?? this.createdBy,
+        createdAt: createdAt ?? this.createdAt,
+      );
+}
+
+enum AiMessageRole { user, assistant, system }
+
+/// A single message in an AI chat conversation.
+class AiChatMessage {
+  const AiChatMessage({
+    required this.id,
+    required this.role,
+    required this.content,
+    this.modelId,
+    this.tokenUsage,
+    required this.createdAt,
+    this.isStreaming = false,
+    this.hasError = false,
+  });
+
+  factory AiChatMessage.fromJson(Map<String, dynamic> json) {
+    final roleRaw = (json['role'] as String? ?? 'user').toLowerCase();
+    final role = roleRaw == 'assistant'
+        ? AiMessageRole.assistant
+        : roleRaw == 'system'
+            ? AiMessageRole.system
+            : AiMessageRole.user;
+    return AiChatMessage(
+      id: json['id'] as String,
+      role: role,
+      content: json['content'] as String? ?? '',
+      modelId: json['modelId'] as String? ?? json['model_id'] as String?,
+      tokenUsage: json['tokenUsage'] as int? ?? json['token_usage'] as int?,
+      createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0),
+      isStreaming: json['isStreaming'] as bool? ?? false,
+    );
+  }
+
+  final String id;
+  final AiMessageRole role;
+  final String content;
+  final String? modelId;
+  final int? tokenUsage;
+  final DateTime createdAt;
+  final bool isStreaming;
+  final bool hasError;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'role': role.name,
+        'content': content,
+        'modelId': modelId,
+        'tokenUsage': tokenUsage,
+        'createdAt': createdAt.toIso8601String(),
+        'isStreaming': isStreaming,
+      };
+
+  AiChatMessage copyWith({
+    String? id,
+    AiMessageRole? role,
+    String? content,
+    String? modelId,
+    int? tokenUsage,
+    DateTime? createdAt,
+    bool? isStreaming,
+    bool? hasError,
+  }) =>
+      AiChatMessage(
+        id: id ?? this.id,
+        role: role ?? this.role,
+        content: content ?? this.content,
+        modelId: modelId ?? this.modelId,
+        tokenUsage: tokenUsage ?? this.tokenUsage,
+        createdAt: createdAt ?? this.createdAt,
+        isStreaming: isStreaming ?? this.isStreaming,
+        hasError: hasError ?? this.hasError,
+      );
+}
+
+/// Token/quota usage for the current user/period.
+class AiUsage {
+  const AiUsage({
+    required this.tokensUsed,
+    required this.quota,
+    required this.costEstimate,
+  });
+
+  factory AiUsage.fromJson(Map<String, dynamic> json) => AiUsage(
+        tokensUsed: json['tokensUsed'] as int? ??
+            json['tokens_used'] as int? ??
+            0,
+        quota: json['quota'] as int? ?? 0,
+        costEstimate: (json['costEstimate'] as num? ??
+                json['cost_estimate'] as num? ??
+                0)
+            .toDouble(),
+      );
+
+  final int tokensUsed;
+  final int quota;
+  final double costEstimate;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'tokensUsed': tokensUsed,
+        'quota': quota,
+        'costEstimate': costEstimate,
+      };
+
+  AiUsage copyWith({
+    int? tokensUsed,
+    int? quota,
+    double? costEstimate,
+  }) =>
+      AiUsage(
+        tokensUsed: tokensUsed ?? this.tokensUsed,
+        quota: quota ?? this.quota,
+        costEstimate: costEstimate ?? this.costEstimate,
+      );
+}

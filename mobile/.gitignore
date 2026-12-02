@@ -68,7 +68,9 @@ pubspec.lock
 .env.local
 .env.*.local
 
-# Generated localizations are build output; source .arb files are committed.
-lib/l10n/gen/
+# Generated localizations are committed on purpose: l10n.yaml sets
+# synthetic-package: false and app.dart imports them by relative path
+# (l10n/gen/app_localizations.dart), so a fresh checkout needs them.
+# Regenerate with `flutter gen-l10n` after editing the .arb files.
 
 # Note: lib/l10n/*.arb files are intentionally NOT ignored.

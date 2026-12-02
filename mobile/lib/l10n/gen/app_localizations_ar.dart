@@ -1,0 +1,185 @@
+import 'app_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for Arabic (`ar`).
+class AppLocalizationsAr extends AppLocalizations {
+  AppLocalizationsAr([String locale = 'ar']) : super(locale);
+
+  @override
+  String get addMembers => 'إضافة أعضاء';
+
+  @override
+  String get adminDashboard => 'لوحة تحكم المسؤول';
+
+  @override
+  String get agentDetail => 'تفاصيل الوكيل';
+
+  @override
+  String get agents => 'الوكلاء';
+
+  @override
+  String get aiAssistant => 'المساعد الذكي';
+
+  @override
+  String get aiChat => 'محادثة الذكاء الاصطناعي';
+
+  @override
+  String get appName => 'بلابلاكس';
+
+  @override
+  String get appearance => 'المظهر';
+
+  @override
+  String get attach => 'إرفاق';
+
+  @override
+  String get calling => 'جارٍ الاتصال…';
+
+  @override
+  String get camera => 'الكاميرا';
+
+  @override
+  String get cancel => 'إلغاء';
+
+  @override
+  String get chats => 'المحادثات';
+
+  @override
+  String get chooseModel => 'اختر النموذج';
+
+  @override
+  String get createAccount => 'إنشاء حساب';
+
+  @override
+  String get createGroup => 'إنشاء مجموعة';
+
+  @override
+  String get darkMode => 'الوضع الداكن';
+
+  @override
+  String get delete => 'حذف';
+
+  @override
+  String get email => 'البريد الإلكتروني';
+
+  @override
+  String get emptyChats => 'لا توجد محادثات بعد';
+
+  @override
+  String get endCall => 'إنهاء المكالمة';
+
+  @override
+  String get error => 'حدث خطأ ما';
+
+  @override
+  String get file => 'ملف';
+
+  @override
+  String get forgotPassword => 'هل نسيت كلمة المرور؟';
+
+  @override
+  String get groups => 'المجموعات';
+
+  @override
+  String get language => 'اللغة';
+
+  @override
+  String get lightMode => 'الوضع الفاتح';
+
+  @override
+  String get loading => 'جارٍ التحميل…';
+
+  @override
+  String get login => 'تسجيل الدخول';
+
+  @override
+  String get loginButton => 'تسجيل الدخول';
+
+  @override
+  String get logout => 'تسجيل الخروج';
+
+  @override
+  String get members => 'الأعضاء';
+
+  @override
+  String get moderation => 'الإشراف';
+
+  @override
+  String get newAgent => 'وكيل جديد';
+
+  @override
+  String get newChat => 'محادثة جديدة';
+
+  @override
+  String get noResults => 'لا توجد نتائج';
+
+  @override
+  String get notifications => 'الإشعارات';
+
+  @override
+  String get offline => 'غير متصل';
+
+  @override
+  String get online => 'متصل';
+
+  @override
+  String get password => 'كلمة المرور';
+
+  @override
+  String get privacy => 'الخصوصية';
+
+  @override
+  String get profile => 'الملف الشخصي';
+
+  @override
+  String get register => 'إنشاء حساب';
+
+  @override
+  String get retry => 'إعادة المحاولة';
+
+  @override
+  String get save => 'حفظ';
+
+  @override
+  String get search => 'بحث';
+
+  @override
+  String get send => 'إرسال';
+
+  @override
+  String get settings => 'الإعدادات';
+
+  @override
+  String get streaming => 'جارٍ البث…';
+
+  @override
+  String get systemTheme => 'مظهر النظام';
+
+  @override
+  String get twoFactorHint => 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة.';
+
+  @override
+  String get twoFactorTitle => 'المصادقة الثنائية';
+
+  @override
+  String get typeMessage => 'اكتب رسالة';
+
+  @override
+  String get typing => 'يكتب…';
+
+  @override
+  String get users => 'المستخدمون';
+
+  @override
+  String get verify => 'تحقق';
+
+  @override
+  String get videoCall => 'مكالمة فيديو';
+
+  @override
+  String get voiceCall => 'مكالمة صوتية';
+
+  @override
+  String get voiceNote => 'رسالة صوتية';
+}

@@ -1,0 +1,264 @@
+import 'package:dio/dio.dart';
+import 'package:blablax/core/errors/app_exceptions.dart';
+import '../models/message.dart';
+
+/// Chat repository. Endpoints follow the NestJS backend:
+/// - `GET /conversations`, `POST /conversations`
+///   (`backend/src/conversations/conversations.controller.ts`)
+/// - `GET /conversations/:id/messages?limit=`, `POST /conversations/:id/messages`
+/// - `POST /conversations/:id/messages/:messageId/read`
+///   (`backend/src/messages/messages.controller.ts`)
+/// - `POST /media/presign` (`backend/src/media/media.controller.ts`)
+///
+/// There is no local cache yet: every call hits the network and throws
+/// [AppException] on failure. No fake conversations or messages are seeded.
+/// TODO: add a local cache (drift/hive) with an offline outbox so messages
+/// can be queued while offline; that is not implemented here.
+abstract class ChatRepository {
+  Future<List<Conversation>> getConversations();
+
+  Future<Conversation> getConversation(String conversationId);
+
+  Future<Conversation> createConversation({
+    required List<String> participantIds,
+    String? title,
+    bool isGroup = false,
+  });
+
+  /// Adds a participant to a conversation (`POST /conversations/:id/participants`).
+  /// Note: the backend has no RBAC check on this endpoint yet — any
+  /// participant can currently add members.
+  Future<Conversation> addParticipant({
+    required String conversationId,
+    required String userId,
+    String role = 'member',
+  });
+
+  Future<List<Message>> getMessages(
+    String conversationId, {
+    String? before,
+    int limit = 50,
+  });
+
+  Future<Message> sendMessage({
+    required String conversationId,
+    required MessageType type,
+    String? text,
+    String? mediaId,
+    String? replyToId,
+  });
+
+  /// Ranked message search (`GET /messages/search?q=` — Council
+  /// proposal 1). The query is normalised on the client before sending
+  /// (see `core/utils/arabic_normalize.dart`) and the server returns
+  /// ranked results scoped to the caller's conversations.
+  Future<List<Message>> searchMessages(String query, {int limit = 20});
+
+  Future<void> markRead({
+    required String conversationId,
+    required String messageId,
+  });
+
+  /// Requests a presigned S3 upload URL, then uploads [bytes] to it.
+  /// TODO: needs the S3 presigned upload flow from the backend
+  /// (`POST /media/presign` returns the upload URL — confirm its exact
+  /// response shape) plus the direct-to-S3 PUT. Until that is wired and
+  /// verified, this method throws [AppException] instead of pretending an
+  /// upload succeeded.
+  Future<String> uploadMedia({
+    required String filename,
+    required String contentType,
+    required List<int> bytes,
+  });
+}
+
+class ChatRepositoryImpl implements ChatRepository {
+  ChatRepositoryImpl(this._dio);
+
+  final Dio _dio;
+
+  @override
+  Future<List<Conversation>> getConversations() async {
+    try {
+      final Response<List<dynamic>> res =
+          await _dio.get<List<dynamic>>('/conversations');
+      final List<dynamic> data = res.data ?? const <dynamic>[];
+      return data
+          .whereType<Map<String, dynamic>>()
+          .map(Conversation.fromJson)
+          .toList();
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<Conversation> getConversation(String conversationId) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.get<Map<String, dynamic>>(
+        '/conversations/$conversationId',
+      );
+      return Conversation.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<Conversation> createConversation({
+    required List<String> participantIds,
+    String? title,
+    bool isGroup = false,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.post<Map<String, dynamic>>(
+        '/conversations',
+        data: <String, dynamic>{
+          'type': isGroup ? 'group' : 'dm',
+          'participantIds': participantIds,
+          if (title != null) 'title': title,
+        },
+      );
+      return Conversation.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<Conversation> addParticipant({
+    required String conversationId,
+    required String userId,
+    String role = 'member',
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.post<Map<String, dynamic>>(
+        '/conversations/$conversationId/participants',
+        data: <String, dynamic>{'userId': userId, 'role': role},
+      );
+      return Conversation.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<List<Message>> getMessages(
+    String conversationId, {
+    String? before,
+    int limit = 50,
+  }) async {
+    try {
+      // The backend list endpoint accepts `?limit=` only; there is no
+      // cursor/`before` parameter yet.
+      // TODO: add server-side pagination (`before` cursor) to the backend
+      // spec; until then `before` is accepted for API compatibility and
+      // ignored, and only the latest `limit` messages are returned.
+      final Response<List<dynamic>> res =
+          await _dio.get<List<dynamic>>(
+        '/conversations/$conversationId/messages',
+        queryParameters: <String, dynamic>{'limit': limit},
+      );
+      final List<dynamic> data = res.data ?? const <dynamic>[];
+      return data
+          .whereType<Map<String, dynamic>>()
+          .map(Message.fromJson)
+          .toList();
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<Message> sendMessage({
+    required String conversationId,
+    required MessageType type,
+    String? text,
+    String? mediaId,
+    String? replyToId,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.post<Map<String, dynamic>>(
+        '/conversations/$conversationId/messages',
+        data: <String, dynamic>{
+          'type': type.apiValue,
+          if (text != null) 'content': text,
+          if (mediaId != null) 'mediaId': mediaId,
+          if (replyToId != null) 'replyToId': replyToId,
+        },
+      );
+      return Message.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<List<Message>> searchMessages(String query, {int limit = 20}) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.get<Map<String, dynamic>>(
+        '/messages/search',
+        queryParameters: <String, dynamic>{'q': query, 'limit': limit},
+      );
+      final List<dynamic> data =
+          (res.data?['results'] as List<dynamic>?) ?? const <dynamic>[];
+      return data
+          .whereType<Map<String, dynamic>>()
+          .map(Message.fromJson)
+          .toList();
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> markRead({
+    required String conversationId,
+    required String messageId,
+  }) async {
+    try {
+      await _dio.post<void>(
+        '/conversations/$conversationId/messages/$messageId/read',
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<String> uploadMedia({
+    required String filename,
+    required String contentType,
+    required List<int> bytes,
+  }) async {
+    // TODO: wire the S3 presigned upload: POST /media/presign
+    // { filename, contentType, sizeBytes } -> upload URL, then PUT `bytes`
+    // to that URL and return the resulting media id/URL. The presign
+    // response shape is not confirmed yet, so this throws rather than
+    // guessing the upload URL field.
+    throw AppException('Media upload is not implemented yet.');
+  }
+
+  AppException _mapError(DioException e) {
+    final Object? data = e.response?.data;
+    Object? rawMessage;
+    if (data is Map<String, dynamic>) {
+      rawMessage = data['message'];
+    }
+    final String? serverMessage = rawMessage is List
+        ? rawMessage.map((Object? v) => v.toString()).join(', ')
+        : rawMessage?.toString();
+    final String message =
+        serverMessage ?? e.message ?? 'Something went wrong.';
+    final int? status = e.response?.statusCode;
+    if (status == 401 || status == 403) {
+      return UnauthorizedException(message);
+    }
+    return AppException(message);
+  }
+}

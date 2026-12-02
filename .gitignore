@@ -49,12 +49,13 @@ web/
 *.freezed.dart
 *.mocks.dart
 
-# Docker / local data
+# Docker / local data (anchored to repo root: a bare `data/` pattern also
+# matches source folders such as mobile/lib/features/*/data/)
 *.sqlite
 *.sqlite3
-data/
-volumes/
+/data/
+/volumes/
 
-# Misc
-tmp/
-temp/
+# Misc (anchored to repo root for the same reason)
+/tmp/
+/temp/

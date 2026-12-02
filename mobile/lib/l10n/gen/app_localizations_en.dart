@@ -1,0 +1,185 @@
+import 'app_localizations.dart';
+
+// ignore_for_file: type=lint
+
+/// The translations for English (`en`).
+class AppLocalizationsEn extends AppLocalizations {
+  AppLocalizationsEn([String locale = 'en']) : super(locale);
+
+  @override
+  String get addMembers => 'Add members';
+
+  @override
+  String get adminDashboard => 'Admin dashboard';
+
+  @override
+  String get agentDetail => 'Agent details';
+
+  @override
+  String get agents => 'Agents';
+
+  @override
+  String get aiAssistant => 'AI Assistant';
+
+  @override
+  String get aiChat => 'AI Chat';
+
+  @override
+  String get appName => 'BlablaX';
+
+  @override
+  String get appearance => 'Appearance';
+
+  @override
+  String get attach => 'Attach';
+
+  @override
+  String get calling => 'Calling…';
+
+  @override
+  String get camera => 'Camera';
+
+  @override
+  String get cancel => 'Cancel';
+
+  @override
+  String get chats => 'Chats';
+
+  @override
+  String get chooseModel => 'Choose model';
+
+  @override
+  String get createAccount => 'Create account';
+
+  @override
+  String get createGroup => 'Create group';
+
+  @override
+  String get darkMode => 'Dark mode';
+
+  @override
+  String get delete => 'Delete';
+
+  @override
+  String get email => 'Email';
+
+  @override
+  String get emptyChats => 'No chats yet';
+
+  @override
+  String get endCall => 'End call';
+
+  @override
+  String get error => 'Something went wrong';
+
+  @override
+  String get file => 'File';
+
+  @override
+  String get forgotPassword => 'Forgot password?';
+
+  @override
+  String get groups => 'Groups';
+
+  @override
+  String get language => 'Language';
+
+  @override
+  String get lightMode => 'Light mode';
+
+  @override
+  String get loading => 'Loading…';
+
+  @override
+  String get login => 'Log in';
+
+  @override
+  String get loginButton => 'Log in';
+
+  @override
+  String get logout => 'Log out';
+
+  @override
+  String get members => 'Members';
+
+  @override
+  String get moderation => 'Moderation';
+
+  @override
+  String get newAgent => 'New agent';
+
+  @override
+  String get newChat => 'New chat';
+
+  @override
+  String get noResults => 'No results found';
+
+  @override
+  String get notifications => 'Notifications';
+
+  @override
+  String get offline => 'Offline';
+
+  @override
+  String get online => 'Online';
+
+  @override
+  String get password => 'Password';
+
+  @override
+  String get privacy => 'Privacy';
+
+  @override
+  String get profile => 'Profile';
+
+  @override
+  String get register => 'Register';
+
+  @override
+  String get retry => 'Retry';
+
+  @override
+  String get save => 'Save';
+
+  @override
+  String get search => 'Search';
+
+  @override
+  String get send => 'Send';
+
+  @override
+  String get settings => 'Settings';
+
+  @override
+  String get streaming => 'Streaming…';
+
+  @override
+  String get systemTheme => 'System theme';
+
+  @override
+  String get twoFactorHint => 'Enter the 6-digit code from your authenticator app.';
+
+  @override
+  String get twoFactorTitle => 'Two-factor authentication';
+
+  @override
+  String get typeMessage => 'Type a message';
+
+  @override
+  String get typing => 'Typing…';
+
+  @override
+  String get users => 'Users';
+
+  @override
+  String get verify => 'Verify';
+
+  @override
+  String get videoCall => 'Video call';
+
+  @override
+  String get voiceCall => 'Voice call';
+
+  @override
+  String get voiceNote => 'Voice note';
+}
