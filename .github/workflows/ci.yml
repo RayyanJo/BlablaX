@@ -60,6 +60,14 @@ jobs:
       - name: Generate localizations
         run: flutter gen-l10n
 
+      # pubspec lists .env as an asset; without the file `flutter analyze`
+      # fails with `asset_does_not_exist` (--fatal-warnings is on). The
+      # file holds backend URLs only — no secrets. Same step as in
+      # android-apk.yml.
+      - name: Write live-backend .env
+        run: |
+          printf '%s\n' 'BLABLAX_API_BASE_URL=https://blablax-we.onrender.com/api/v1' 'BLABLAX_WS_URL=wss://blablax-we.onrender.com' 'SENTRY_DSN=' > .env
+
       - name: Static analysis
         run: flutter analyze
 
