@@ -36,6 +36,10 @@ export const OPENAI_MODELS: AiModelInfo[] = [
 export class OpenAiAdapter implements IAiProvider {
   readonly name = 'openai';
 
+  isConfigured(): boolean {
+    return Boolean(process.env[ENV_VAR]);
+  }
+
   private apiKey(): string {
     const key = process.env[ENV_VAR];
     if (!key) throw new ProviderKeyMissingError(this.name, ENV_VAR);

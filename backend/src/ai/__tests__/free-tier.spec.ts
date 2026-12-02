@@ -311,14 +311,23 @@ describe('AiGatewayService free-tier (no keys configured)', () => {
     ).rejects.toThrow('No free-tier AI provider is configured');
   });
 
-  it('lists the free-tier and open-source models via listModels', async () => {
+  it('lists only the free-tier models whose provider is configured via listModels', async () => {
+    process.env.GROQ_API_KEY = 'gsk_test';
+    process.env.GEMINI_API_KEY = 'AIza_test';
+    process.env.OPENROUTER_API_KEY = 'sk-or-v1_test';
     const ids = (await gateway.listModels()).map((m) => m.id);
+    // Servable in this deployment.
     expect(ids).toContain('openai/gpt-oss-120b');
     expect(ids).toContain('openai/gpt-oss-20b');
     expect(ids).toContain('qwen/qwen3.8-27b');
     expect(ids).toContain('gemini-2.5-flash');
     expect(ids).toContain('openrouter/free');
-    expect(ids).toContain('qwen3:8b');
-    expect(ids).toContain('gemma3:12b');
+    // Never offered: no Anthropic key and no Ollama server are
+    // configured, so their models must not appear in the app's picker.
+    expect(ids).not.toContain('claude-sonnet-4-5');
+    expect(ids).not.toContain('claude-opus-4-1');
+    expect(ids).not.toContain('claude-haiku-4-5');
+    expect(ids).not.toContain('qwen3:8b');
+    expect(ids).not.toContain('gemma3:12b');
   });
 });

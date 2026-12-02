@@ -135,10 +135,17 @@ export class AiGatewayService {
     this.usageService = usageService ?? new UsageService();
   }
 
-  /** All models the gateway can currently serve, across enabled providers. */
+  /**
+   * All models the gateway can actually serve in this deployment.
+   * Only providers that are configured (API key / base URL present)
+   * contribute their models: an unconfigured provider used to appear
+   * in the app's model picker and picking it returned an empty reply
+   * with no error. The shape stays `{ models: [...] }` (controller).
+   */
   async listModels(): Promise<AiModelInfo[]> {
     const all: AiModelInfo[] = [];
     for (const [name, adapter] of this.adapters) {
+      if (!adapter.isConfigured()) continue;
       try {
         const models = await adapter.listModels();
         all.push(...models);

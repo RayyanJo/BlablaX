@@ -38,6 +38,10 @@ export const ANTHROPIC_MODELS: AiModelInfo[] = [
 export class AnthropicAdapter implements IAiProvider {
   readonly name = 'anthropic';
 
+  isConfigured(): boolean {
+    return Boolean(process.env[ENV_VAR]);
+  }
+
   private apiKey(): string {
     const key = process.env[ENV_VAR];
     if (!key) throw new ProviderKeyMissingError(this.name, ENV_VAR);

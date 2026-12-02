@@ -44,6 +44,10 @@ export const GEMINI_MODELS: AiModelInfo[] = [
 export class GeminiAdapter implements IAiProvider {
   readonly name = 'gemini';
 
+  isConfigured(): boolean {
+    return Boolean(process.env[ENV_VAR] ?? process.env[ENV_VAR_ALIAS]);
+  }
+
   private apiKey(): string {
     const key = process.env[ENV_VAR] ?? process.env[ENV_VAR_ALIAS];
     if (!key) throw new ProviderKeyMissingError(this.name, ENV_VAR);

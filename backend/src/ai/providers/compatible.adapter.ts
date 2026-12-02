@@ -57,6 +57,18 @@ export class CompatibleAdapter implements IAiProvider {
     this.config = config;
   }
 
+  isConfigured(): boolean {
+    // A key-based provider needs its key AND a base URL (fixed in the
+    // config for Groq/OpenRouter, or COMPATIBLE_AI_BASE_URL for a
+    // generic compatible server). A keyless provider only needs a base
+    // URL — but see OllamaAdapter: a localhost default is not a real
+    // deployment, so it overrides this.
+    const baseConfigured = Boolean(this.config.baseUrl ?? process.env.COMPATIBLE_AI_BASE_URL);
+    if (this.config.requiresApiKey === false) return baseConfigured;
+    const envVar = this.config.apiKeyEnvVar ?? 'COMPATIBLE_AI_API_KEY';
+    return baseConfigured && Boolean(process.env[envVar]);
+  }
+
   private baseUrl(): string {
     const url = this.config.baseUrl ?? process.env.COMPATIBLE_AI_BASE_URL;
     if (!url) {

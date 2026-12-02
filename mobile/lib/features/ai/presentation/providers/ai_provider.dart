@@ -76,16 +76,17 @@ class AiChatNotifier extends StateNotifier<List<AiChatMessage>> {
       isStreaming: true,
     );
 
+    // The history sent to the backend must NOT include the empty
+    // assistant placeholder appended below: a trailing empty assistant
+    // turn confuses providers and used to yield empty replies.
+    final requestHistory = [...state, userMessage];
     state = [...state, userMessage, assistantMessage];
     final assistantId = assistantMessage.id;
 
     try {
-      // TODO(backend): real streaming parse once the backend SSE format
-      // is final — see AiRepositoryImpl.sendChatMessage. Chunks here are
-      // raw text until that parser lands.
       final stream = _repository.sendChatMessage(
         modelId: modelId,
-        history: state,
+        history: requestHistory,
         agentId: agentId,
       );
       final buffer = StringBuffer();
@@ -96,9 +97,12 @@ class AiChatNotifier extends StateNotifier<List<AiChatMessage>> {
           (m) => m.copyWith(content: buffer.toString()),
         );
       }
+      // A stream that ends without any content is a failure, not a
+      // reply: never leave an empty AI bubble on screen.
+      final hasContent = buffer.toString().trim().isNotEmpty;
       _updateMessage(
         assistantId,
-        (m) => m.copyWith(isStreaming: false),
+        (m) => m.copyWith(isStreaming: false, hasError: !hasContent),
       );
     } catch (_) {
       // Never insert a fake reply. Mark the placeholder failed so the UI

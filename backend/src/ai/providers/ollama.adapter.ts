@@ -57,6 +57,13 @@ export class OllamaAdapter extends CompatibleAdapter {
     });
   }
 
+  override isConfigured(): boolean {
+    // Only an explicitly set OLLAMA_BASE_URL counts as configured:
+    // the http://localhost:11434 default is not a real deployment
+    // (there is no Ollama server on the Render host).
+    return Boolean(process.env[OLLAMA_BASE_URL_ENV_VAR]);
+  }
+
   protected override modelInfo(id: string): AiModelInfo {
     const known = OLLAMA_MODELS.find((m) => m.id === id);
     if (known) return { ...known };

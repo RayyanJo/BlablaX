@@ -15,7 +15,7 @@ import { AiGatewayService, E2eeAiAccessDeniedError } from './ai-gateway.service'
 import { UsageService, InMemoryUsageStore } from './usage.service';
 import { ProviderKeyMissingError } from './providers/provider.interface';
 
-const PROVIDER_ENV_VARS = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'COMPATIBLE_AI_API_KEY', 'COMPATIBLE_AI_BASE_URL'];
+const PROVIDER_ENV_VARS = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_GEMINI_API_KEY', 'GROQ_API_KEY', 'OPENROUTER_API_KEY', 'OLLAMA_BASE_URL', 'COMPATIBLE_AI_API_KEY', 'COMPATIBLE_AI_BASE_URL'];
 
 describe('AiGatewayService (full gateway)', () => {
   let gateway: AiGatewayService;
@@ -45,12 +45,25 @@ describe('AiGatewayService (full gateway)', () => {
     }
   });
 
-  it('lists models from the static catalogues without any provider key', async () => {
+  it('lists no models when no provider is configured (never offers models it cannot run)', async () => {
+    const models = await gateway.listModels();
+    expect(models).toEqual([]);
+  });
+
+  it('lists only the configured provider\'s models once its key is set', async () => {
+    process.env.GROQ_API_KEY = 'gsk_test';
     const models = await gateway.listModels();
     const ids = models.map((m) => m.id);
-    expect(ids).toContain('gpt-4o-mini');
-    expect(ids).toContain('gpt-4o');
+    expect(ids).toEqual(expect.arrayContaining(['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b']));
     expect(models.every((m) => m.provider && m.id)).toBe(true);
+    // No Anthropic key and no Ollama server are configured, so their
+    // models must never appear in the app's picker.
+    expect(ids).not.toContain('claude-sonnet-4-5');
+    expect(ids).not.toContain('claude-opus-4-1');
+    expect(ids).not.toContain('claude-haiku-4-5');
+    expect(ids).not.toContain('qwen3:8b');
+    expect(ids).not.toContain('gemma3:12b');
+    expect(ids).not.toContain('gpt-4o');
   });
 
   it('refuses E2EE chat without explicit authorisation, before any provider call', async () => {

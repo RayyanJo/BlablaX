@@ -87,10 +87,11 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen> {
               },
             ),
           ),
-          // Token-usage footer.
-          // TODO(backend): usage comes from GET /ai/usage once the AI
-          // Gateway spec is final; until then this shows a loading /
-          // unavailable state, never invented numbers.
+          // Token-usage footer. The stream reports no usage, so this
+          // reads GET /ai/usage and is refreshed after each send (see
+          // onSend). While no usage has been recorded yet the counter
+          // is hidden — "0 / 0 tokens" is a backend-shaped default,
+          // not a real measurement.
           usageAsync.when(
             loading: () => const SizedBox.shrink(),
             error: (_, __) => const Padding(
@@ -100,19 +101,25 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen> {
                 style: TextStyle(fontSize: 12),
               ),
             ),
-            data: (usage) => Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Text(
-                '${usage.tokensUsed} / ${usage.quota} tokens'
-                ' · est. \$${usage.costEstimate.toStringAsFixed(2)}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
+            data: (usage) {
+              if (usage.tokensUsed <= 0) return const SizedBox.shrink();
+              final String count = usage.quota > 0
+                  ? '${usage.tokensUsed} / ${usage.quota} tokens'
+                  : '${usage.tokensUsed} tokens';
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
+                  '$count'
+                  ' · est. \$${usage.costEstimate.toStringAsFixed(2)}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              );
+            },
           ),
           _InputBar(
             controller: _controller,
             enabled: effectiveModelId != null,
-            onSend: () {
+            onSend: () async {
               final modelId = effectiveModelId;
               if (modelId == null) {
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -122,11 +129,15 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen> {
               }
               final text = _controller.text;
               _controller.clear();
-              ref.read(aiChatProvider.notifier).sendMessage(
+              await ref.read(aiChatProvider.notifier).sendMessage(
                     content: text,
                     modelId: modelId,
                     agentId: widget.agentId,
                   );
+              // The stream reports no usage, so refresh the usage
+              // footer after a reply so a successful message updates
+              // the counter instead of it staying at "0 / 0".
+              ref.invalidate(usageProvider);
             },
           ),
         ],
@@ -183,8 +194,10 @@ class _MessageBubble extends StatelessWidget {
                   : Theme.of(context).colorScheme.onSurface,
             ),
             child: message.hasError
-                ? const Text(
-                    'Something went wrong. The AI reply could not be loaded — please try again.',
+                ? Text(
+                    Localizations.localeOf(context).languageCode == 'ar'
+                        ? 'تعذّر تحميل رد الذكاء الاصطناعي — تحقق من الاتصال وحاول مجدداً.'
+                        : 'Something went wrong. The AI reply could not be loaded — please try again.',
                   )
                 : Text(
                     message.isStreaming && message.content.isEmpty

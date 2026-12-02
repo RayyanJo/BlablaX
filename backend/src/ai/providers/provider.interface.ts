@@ -146,6 +146,14 @@ export interface IAiProvider {
   readonly name: string;
   /** Models this adapter can serve. */
   listModels(): Promise<AiModelInfo[]>;
+  /**
+   * Cheap, synchronous check: is this provider configured in this
+   * deployment (API key / base URL present)? No network call.
+   * The gateway uses it in `listModels()` so the app only offers
+   * models the gateway can actually serve — an unconfigured provider
+   * used to appear in the picker and return an empty reply.
+   */
+  isConfigured(): boolean;
   supportsModel(modelId: string): Promise<boolean>;
   chat(request: ChatRequest): Promise<ChatResponse>;
   /** Streams deltas; the final chunk has `done: true`. */

@@ -252,12 +252,20 @@ class AiUsage {
   });
 
   factory AiUsage.fromJson(Map<String, dynamic> json) => AiUsage(
+        // The backend's usage endpoint returns `totalTokens` /
+        // `estimatedCostUsd`; accept those as well as the older
+        // `tokensUsed` / `costEstimate` names. Without this fallback
+        // the counter parsed as 0 and always showed "0 / 0 tokens".
         tokensUsed: json['tokensUsed'] as int? ??
             json['tokens_used'] as int? ??
+            json['totalTokens'] as int? ??
+            json['total_tokens'] as int? ??
             0,
         quota: json['quota'] as int? ?? 0,
         costEstimate: (json['costEstimate'] as num? ??
                 json['cost_estimate'] as num? ??
+                json['estimatedCostUsd'] as num? ??
+                json['estimated_cost_usd'] as num? ??
                 0)
             .toDouble(),
       );

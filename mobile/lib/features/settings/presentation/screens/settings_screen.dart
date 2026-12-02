@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
+import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -60,6 +61,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final String transcribeLocale = ref.watch(transcribeLocaleProvider);
     final TranscriptOutputStyle transcribeStyle =
         ref.watch(transcribeStyleProvider);
+    // Signed-in user for the profile card (same AuthNotifier state the
+    // login screens use).
+    final user = ref.watch(authProvider).user;
+    final String profileName = user != null && user.displayName.isNotEmpty
+        ? user.displayName
+        : 'Profile';
+    final String profileDetail =
+        user != null && user.email.isNotEmpty ? user.email : 'Sign-in details are not available yet.';
 
     void setLocale(String value) {
       final Locale? next = value == 'system'
@@ -106,19 +115,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                   ),
                   const SizedBox(width: BlablaXSpace.lg),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(
-                          'Profile',
-                          style: TextStyle(
+                          profileName,
+                          style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        SizedBox(height: 4),
-                        Text('Sign-in details are not available yet.'),
+                        const SizedBox(height: 4),
+                        Text(profileDetail),
                       ],
                     ),
                   ),
@@ -204,26 +213,44 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SectionHeader(title: 'Voice transcription'),
           _SettingsCard(
             children: <Widget>[
-              ListTile(
-                title: const Text('Transcription language'),
-                subtitle: Text(
-                  findTranscriptionLocale(transcribeLocale).accuracyNote,
-                ),
-                trailing: DropdownButton<String>(
-                  value: transcribeLocale,
-                  items: transcriptionLocales
-                      .map(
-                        (TranscriptionLocale l) => DropdownMenuItem<String>(
-                          value: l.id,
-                          child: Text(l.label),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (String? value) {
-                    if (value == null) return;
-                    ref.read(transcribeLocaleProvider.notifier).state = value;
-                    persistTranscribeLocale(value);
-                  },
+              // Language picker. It used to be a ListTile with the
+              // DropdownButton in `trailing`: the dropdown sizes itself
+              // to its widest item (the long dialect labels), squeezing
+              // the title/subtitle to about one character wide — text
+              // rendered one letter per line. The picker is now a
+              // full-width row of its own, with the accuracy note
+              // below it.
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'Transcription language',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    DropdownButton<String>(
+                      value: transcribeLocale,
+                      isExpanded: true,
+                      items: transcriptionLocales
+                          .map(
+                            (TranscriptionLocale l) => DropdownMenuItem<String>(
+                              value: l.id,
+                              child: Text(l.label),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (String? value) {
+                        if (value == null) return;
+                        ref.read(transcribeLocaleProvider.notifier).state = value;
+                        persistTranscribeLocale(value);
+                      },
+                    ),
+                    Text(
+                      findTranscriptionLocale(transcribeLocale).accuracyNote,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ],
                 ),
               ),
               RadioListTile<TranscriptOutputStyle>(
