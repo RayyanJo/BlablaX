@@ -77,7 +77,7 @@ jobs:
         run: flutter build apk --debug --dart-define BLABLAX_API_URL=https://blablax-we.onrender.com/api/v1
 
       - name: Build release APK
-        run: flutter build apk --release --dart-define BLABLAX_API_URL=https://blablax-we.onrender.com/api/v1
+        run: flutter build apk --release --split-per-abi --dart-define BLABLAX_API_URL=https://blablax-we.onrender.com/api/v1
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -96,7 +96,9 @@ jobs:
         with:
           name: blablax-release-apk
           # Same root-path note as above: `uses` steps resolve from the
-          # repo root, not from `defaults.run.working-directory`.
-          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          # repo root, not from `defaults.run.working-directory`. The
+          # split build produces one APK per ABI; all three are uploaded
+          # and the arm64 one is the one for modern phones.
+          path: mobile/build/app/outputs/flutter-apk/app-*-release.apk
           if-no-files-found: error
           retention-days: 30
