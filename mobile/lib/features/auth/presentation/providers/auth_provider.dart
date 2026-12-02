@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
+import 'package:blablax/core/network/live_dio.dart';
 import 'package:blablax/core/storage/secure_storage_service.dart';
 import '../../data/models/auth_models.dart';
 import '../../data/repositories/auth_repository.dart';
@@ -43,26 +44,12 @@ class AuthState {
 
 enum AuthStatus { initial, loading, authenticated, unauthenticated }
 
-// TODO: move this Dio construction into core (ApiClient) once the core agent
-// lands it, and inject the shared instance here instead. The base URL is
-// the local NestJS dev server; configure it via --dart-define
-// BLABLAX_API_URL for other environments.
-// TODO: the shared client must attach the stored access token as an
-// `Authorization: Bearer <token>` header (e.g. via a Dio interceptor that
-// reads SecureStorageService), otherwise authenticated calls such as
-// `GET /users/me` will return 401. This local Dio does not do that yet.
+// Shared live-backend Dio (see core/network/live_dio.dart): base URL from
+// --dart-define BLABLAX_API_URL (with the /api/v1 prefix) and the stored
+// access token attached as `Authorization: Bearer <token>`, so authenticated
+// calls such as `GET /users/me` work.
 final dioProvider = Provider<Dio>((ref) {
-  return Dio(
-    BaseOptions(
-      baseUrl: const String.fromEnvironment(
-        'BLABLAX_API_URL',
-        defaultValue: 'http://localhost:3000',
-      ),
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 15),
-      headers: <String, String>{'Content-Type': 'application/json'},
-    ),
-  );
+  return buildLiveDio();
 });
 
 final authRepositoryProvider = Provider<AuthRepository>((ref) {

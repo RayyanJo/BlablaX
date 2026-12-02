@@ -10,14 +10,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/models/ai_models.dart';
 import '../../data/repositories/ai_repository.dart';
+import 'package:blablax/core/network/live_dio.dart';
 
-// TODO(core): replace this with the real repository provider from core/.
-// It is kept here only so this feature compiles in isolation; it throws
-// until core/ wires Dio + auth. Do not ship with this stub.
+// Wired to the live backend through the shared live Dio (base URL from
+// --dart-define BLABLAX_API_URL, stored access token attached). The
+// repository talks to the backend AI Gateway; no provider keys in the app.
 final aiRepositoryProvider = Provider<AiRepository>((ref) {
-  throw UnimplementedError(
-    'aiRepositoryProvider must be provided by core/ (Dio + auth).',
-  );
+  return AiRepositoryImpl(buildLiveDio());
 });
 
 final modelsProvider = FutureProvider<List<AiModel>>((ref) async {

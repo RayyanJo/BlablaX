@@ -54,6 +54,15 @@ jobs:
       - name: Generate localizations
         run: flutter gen-l10n
 
+      # Point the app at the live backend (Render). The .env file is
+      # gitignored and holds backend URLs only — no secrets. The auth/chat
+      # providers read the same URL from --dart-define BLABLAX_API_URL
+      # (with the /api/v1 prefix) at the build step below.
+      - name: Write live-backend .env
+        working-directory: mobile
+        run: |
+          printf '%s\n' 'BLABLAX_API_BASE_URL=https://blablax-we.onrender.com/api/v1' 'BLABLAX_WS_URL=wss://blablax-we.onrender.com' 'SENTRY_DSN=' > .env
+
       - name: Static analysis
         run: flutter analyze
 
@@ -63,7 +72,7 @@ jobs:
       # No release build yet: uncomment the --release step once the
       # debug APK installs and runs cleanly.
       - name: Build debug APK
-        run: flutter build apk --debug
+        run: flutter build apk --debug --dart-define BLABLAX_API_URL=https://blablax-we.onrender.com/api/v1
 
       # Uncomment once the debug APK installs and runs cleanly:
       # - name: Build release APK

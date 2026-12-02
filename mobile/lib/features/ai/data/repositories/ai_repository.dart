@@ -4,11 +4,16 @@
 // backend AI Gateway; the app only calls the backend with the user's
 // authenticated session (via Dio, configured elsewhere in core/).
 //
-// Endpoints below are PLANNED — they must match the backend AI Gateway
-// spec when it lands. Do not treat these paths as confirmed.
+// Endpoints match the live backend AI Gateway
+// (`POST /ai/stream/free` SSE, `GET /ai/models`): the free-tier stream
+// sends `data: {"delta": "...", "done": false}` frames and ends with
+// `data: [DONE]`; errors arrive as `event: error` frames.
+
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import 'package:blablax/core/errors/app_exceptions.dart';
 import '../models/ai_models.dart';
 
 abstract class AiRepository {
@@ -39,9 +44,10 @@ class AiRepositoryImpl implements AiRepository {
 
   @override
   Future<List<AiModel>> listModels() async {
-    // TODO(backend): confirm GET /ai/models with the AI Gateway spec.
-    final response = await _dio.get<List<dynamic>>('/ai/models');
-    final data = response.data ?? const <dynamic>[];
+    // Backend returns an envelope: {"models": [...]}.
+    final response = await _dio.get<Map<String, dynamic>>('/ai/models');
+    final data =
+        (response.data?['models'] as List<dynamic>?) ?? const <dynamic>[];
     return data
         .map((e) => AiModel.fromJson(e as Map<String, dynamic>))
         .toList();
@@ -94,18 +100,23 @@ class AiRepositoryImpl implements AiRepository {
     required List<AiChatMessage> history,
     String? agentId,
   }) async* {
-    // TODO(backend): SSE/streaming must match the backend AI Gateway spec.
-    // The stream below assumes the backend returns a chunked text/SSE
-    // body. Once the final SSE format is known (event names, `data:` lines,
-    // done marker, error events), replace this naive line-splitting with a
-    // real SSE parser. Do not invent provider-specific parsing here.
+    // Free-tier SSE stream: POST /ai/stream/free. The backend writes
+    // `data: {"delta": "...", "done": false}` frames and ends with
+    // `data: [DONE]`; errors arrive as `event: error` frames. Only the
+    // role/content pairs are sent — the backend gateway maps them to the
+    // provider format. agentId is not part of the gateway contract and is
+    // intentionally not sent.
     final response = await _dio.post<ResponseBody>(
-      '/ai/chat',
+      '/ai/stream/free',
       data: <String, dynamic>{
-        'modelId': modelId,
-        'agentId': agentId,
-        'messages': history.map((m) => m.toJson()).toList(),
-        'stream': true,
+        'model': modelId,
+        'messages': history
+            .map((m) => <String, dynamic>{
+                  'role': m.role.name,
+                  'content': m.content,
+                })
+            .toList(),
+        'arabicHeavy': true,
       },
       options: Options(responseType: ResponseType.stream),
     );
@@ -113,12 +124,43 @@ class AiRepositoryImpl implements AiRepository {
     final stream = response.data?.stream;
     if (stream == null) return;
 
-    // Dio's ResponseBody stream yields List<int> chunks.
+    // Dio's ResponseBody stream yields List<int> chunks; SSE frames are
+    // separated by blank lines and may split across chunks, so buffer
+    // until each frame is complete before parsing it.
+    var buffer = '';
     await for (final chunk in stream) {
-      // TODO(backend): parse SSE frames here once the format is final.
-      // For now each raw chunk is yielded as text; the provider must
-      // normalise it before display.
-      yield String.fromCharCodes(chunk);
+      buffer += String.fromCharCodes(chunk);
+      while (true) {
+        final end = buffer.indexOf('\n\n');
+        if (end == -1) break;
+        final frame = buffer.substring(0, end);
+        buffer = buffer.substring(end + 2);
+        var isError = false;
+        for (final line in frame.split('\n')) {
+          final trimmed = line.trim();
+          if (trimmed.startsWith('event:')) {
+            isError = trimmed.substring(6).trim() == 'error';
+          } else if (trimmed.startsWith('data:')) {
+            final data = trimmed.substring(5).trim();
+            if (data == '[DONE]') return;
+            try {
+              final json = jsonDecode(data) as Map<String, dynamic>;
+              if (isError) {
+                throw AppException(
+                  json['message'] as String? ?? 'AI request failed.',
+                  code: 'ai_error',
+                );
+              }
+              if (json['done'] == true) return;
+              final delta = json['delta'] as String?;
+              if (delta != null && delta.isNotEmpty) yield delta;
+            } catch (e) {
+              if (e is AppException) rethrow;
+              // Ignore malformed frames; the stream ends with [DONE].
+            }
+          }
+        }
+      }
     }
   }
 

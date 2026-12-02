@@ -1,25 +1,15 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
+import 'package:blablax/core/network/live_dio.dart';
 import '../../data/models/message.dart';
 import '../../data/repositories/chat_repository.dart';
 
-// TODO: replace this local Dio with the shared core ApiClient Dio once it
-// lands (see auth_provider.dart). The base URL is the local NestJS dev
-// server; configure it via --dart-define BLABLAX_API_URL. The shared client
-// must attach the stored access token as `Authorization: Bearer <token>`.
+// Shared live-backend Dio (see core/network/live_dio.dart): base URL from
+// --dart-define BLABLAX_API_URL (with the /api/v1 prefix) and the stored
+// access token attached as `Authorization: Bearer <token>`.
 final _chatDioProvider = Provider<Dio>((ref) {
-  return Dio(
-    BaseOptions(
-      baseUrl: const String.fromEnvironment(
-        'BLABLAX_API_URL',
-        defaultValue: 'http://localhost:3000',
-      ),
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 15),
-      headers: <String, String>{'Content-Type': 'application/json'},
-    ),
-  );
+  return buildLiveDio();
 });
 
 final chatRepositoryProvider = Provider<ChatRepository>((ref) {

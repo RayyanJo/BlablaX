@@ -44,6 +44,11 @@ flutter:
   assets:
     - assets/images/
     - assets/icons/
+    # .env holds the backend URLs only (no secrets). CI generates it before
+    # the build (see .github/workflows/android-apk.yml); locally copy
+    # .env.example. main.dart continues with placeholder defaults when the
+    # file is absent, so a missing .env never breaks the build.
+    - .env
 
   # Arabic fonts, bundled (Council proposal 2). Cairo is the primary
   # Arabic face (variable font, weights 200–1000, OFL); Tajawal is the
