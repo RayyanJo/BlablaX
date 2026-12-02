@@ -78,7 +78,7 @@ class _TwoFactorScreenState extends ConsumerState<TwoFactorScreen> {
         );
     if (!mounted) return;
     if (ok) {
-      context.go('/chat');
+      context.go('/');
     }
     // On failure the error is shown inline from authProvider state.
   }

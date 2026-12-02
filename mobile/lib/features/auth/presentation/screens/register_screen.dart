@@ -48,7 +48,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         );
     if (!mounted) return;
     if (ok) {
-      context.go('/chat');
+      context.go('/');
     }
     // On failure the error is shown inline from authProvider state.
   }
@@ -58,7 +58,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         await ref.read(authProvider.notifier).signInWithGoogle();
     if (!mounted) return;
     if (ok) {
-      context.go('/chat');
+      context.go('/');
     }
     // On failure the error is shown inline below from authProvider state;
     // a cancelled account picker is silent by design.

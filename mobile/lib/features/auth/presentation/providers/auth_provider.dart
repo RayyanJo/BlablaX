@@ -5,6 +5,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/network/live_dio.dart';
 import 'package:blablax/core/storage/secure_storage_service.dart';
+import 'package:blablax/core/router/app_router.dart' show authState;
 import '../../data/models/auth_models.dart';
 import '../../data/repositories/auth_repository.dart';
 
@@ -66,7 +67,15 @@ final secureStorageProvider = Provider<SecureStorageService>((ref) {
 /// restores the session on startup via [restoreSession].
 class AuthNotifier extends StateNotifier<AuthState> {
   AuthNotifier(this._repository, this._storage)
-      : super(const AuthState.initial());
+      : super(const AuthState.initial()) {
+    // Keep the router's login flag in sync with the auth state, so the
+    // router lets a signed-in user reach the main screen and sends a
+    // signed-out user back to /login. Runs on every state change
+    // (login, register, Google, 2FA, logout, session restore).
+    addListener((AuthState s) {
+      authState.value = s.isAuthenticated;
+    });
+  }
 
   final AuthRepository _repository;
   final SecureStorageService _storage;
@@ -313,10 +322,13 @@ enum LoginOutcome { success, needsTwoFactor, failed }
 
 final authProvider =
     StateNotifierProvider<AuthNotifier, AuthState>((ref) {
-  return AuthNotifier(
+  final AuthNotifier notifier = AuthNotifier(
     ref.watch(authRepositoryProvider),
     ref.watch(secureStorageProvider),
   );
+  // Restore a saved session once at startup.
+  Future<void>.microtask(notifier.restoreSession);
+  return notifier;
 });
 
 /// Convenience alias requested by the feature spec.

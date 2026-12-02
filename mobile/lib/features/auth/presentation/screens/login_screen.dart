@@ -35,7 +35,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     if (!mounted) return;
     switch (outcome) {
       case LoginOutcome.success:
-        context.go('/chat');
+        context.go('/');
       case LoginOutcome.needsTwoFactor:
         context.go('/2fa');
       case LoginOutcome.failed:
@@ -49,7 +49,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         await ref.read(authProvider.notifier).signInWithGoogle();
     if (!mounted) return;
     if (ok) {
-      context.go('/chat');
+      context.go('/');
     }
     // On failure the error is shown inline below from authProvider state;
     // a cancelled account picker is silent by design.
