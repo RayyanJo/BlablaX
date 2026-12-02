@@ -10,11 +10,11 @@
 #
 # Triggers: push to main touching mobile/, or manual dispatch.
 # Outputs: app-debug.apk as a run artifact (download from the run).
-# Release: uncomment the --release step once the debug APK installs
-# and runs cleanly. The app signs release with debug keys for now
-# (mobile/android/app/build.gradle), so no keystore is needed to test.
-# A real Play Store release needs a proper signing keystore stored
-# as GitHub secrets — never commit one.
+# Release: the release APK is signed with the stable release keystore
+# stored as GitHub secrets (ANDROID_KEYSTORE_*, set up by
+# tools/setup-keystore-secrets.py) — the same key every build, so
+# updates install over the installed app. A real Play Store release
+# needs the same keystore plus a Play Developer account.
 name: Android APK
 
 on:
@@ -71,8 +71,16 @@ jobs:
 
       # Debug APK (244 MB) is too large to download on a slow connection,
       # so also build the release APK: AOT-compiled, no debug symbols,
-      # several times smaller. It signs with the debug keys for now (see
-      # android/app/build.gradle) — fine for sideloading, not for Play.
+      # several times smaller. Release builds are signed with the stable
+      # release keystore (ANDROID_KEYSTORE_* GitHub secrets, set up by
+      # tools/setup-keystore-secrets.py) — the same key every build, so
+      # updates install over the installed app. Without those secrets
+      # the build falls back to debug signing (see build.gradle).
+      - name: Set up release signing
+        run: |
+          printf '%s' "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/app/blablax-release.keystore
+          printf '%s\n' "storePassword=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" "keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}" "keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}" "storeFile=blablax-release.keystore" > android/app/key.properties
+
       - name: Build debug APK
         run: flutter build apk --debug --dart-define BLABLAX_API_URL=https://blablax-we.onrender.com/api/v1 --dart-define GOOGLE_WEB_CLIENT_ID=${{ secrets.GOOGLE_WEB_CLIENT_ID }}
 

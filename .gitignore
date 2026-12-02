@@ -59,3 +59,9 @@ web/
 # Misc (anchored to repo root for the same reason)
 /tmp/
 /temp/
+
+# Release signing — never commit the keystore or its passwords.
+# (CI writes both from the ANDROID_KEYSTORE_* GitHub secrets.)
+**/key.properties
+**/*.keystore
+**/*.jks
