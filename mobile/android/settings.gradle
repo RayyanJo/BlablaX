@@ -22,4 +22,23 @@ plugins {
     id "org.jetbrains.kotlin.android" version "1.8.22" apply false
 }
 
+// Workaround for record_android 1.5.2 (from record 6.2.1): its
+// android/build.gradle reads `flutter.compileSdkVersion`, but the Flutter
+// Gradle plugin only defines the `flutter` extension on the app project,
+// so evaluating the plugin project fails with "Could not get unknown
+// property 'flutter'". Define the values it reads as an extra property
+// for that project only, before it is evaluated. Values match Flutter
+// 3.24.5 (compileSdk 34). record 7.x fixes this upstream with
+// record_android 2.x but needs Flutter >= 3.44, so this stays until the
+// Flutter SDK is upgraded. Remove this block when record is upgraded.
+gradle.beforeProject { Project project ->
+    if (project.name == 'record_android') {
+        project.ext.flutter = [
+            compileSdkVersion: 34,
+            minSdkVersion     : 23,
+            targetSdkVersion  : 34,
+        ]
+    }
+}
+
 include ":app"
