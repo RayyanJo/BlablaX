@@ -22,7 +22,7 @@ the provider's console before relying on it.
 | 1 (primary) | Groq — `openai/gpt-oss-120b` | Reasoning + tool calling + agents | 30 req/min, 1,000 req/day, 8,000 tok/min, 200,000 tok/day |
 | 1 (Arabic) | Groq — `qwen/qwen3.8-27b` | Arabic-heavy chats (strongest Arabic open model) | Same Groq bucket, separate model |
 | 1 (lighter) | Groq — `openai/gpt-oss-20b` | Faster / lighter reasoning | Same Groq bucket |
-| 2 (fallback) | Google Gemini — `gemini-3.8-flash` | Smartest reserve, 1M context, multimodal | Scarce; Google no longer publishes a fixed table — treat as reserve, not primary |
+| 2 (fallback) | Google Gemini — `gemini-2.5-flash` | Smartest reserve, 1M context, multimodal | Scarce; Google no longer publishes a fixed table — treat as reserve, not primary |
 | 3 (emergency) | OpenRouter — `openrouter/free` | Auto-routed free models | 50 req/day at strict $0 |
 | Local only | Ollama (see §5) | Dev / privacy, no cloud | Hardware-limited, not multi-user hosting |
 

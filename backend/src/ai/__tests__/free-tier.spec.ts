@@ -57,7 +57,7 @@ describe('free-tier chain resolution', () => {
     });
     expect(chain).toEqual(FREE_TIER_CHAIN_DEFAULT);
     expect(chain[0]).toEqual({ provider: 'groq', model: 'openai/gpt-oss-120b' });
-    expect(chain[1]).toEqual({ provider: 'gemini', model: 'gemini-3.8-flash' });
+    expect(chain[1]).toEqual({ provider: 'gemini', model: 'gemini-2.5-flash' });
     expect(chain[2]).toEqual({ provider: 'openrouter', model: 'openrouter/free' });
   });
 
@@ -85,10 +85,10 @@ describe('free-tier chain resolution', () => {
   it('honours an explicit free-tier starting model', () => {
     const chain = resolveFreeTierChain({
       arabicHeavy: false,
-      startModel: 'gemini-3.8-flash',
+      startModel: 'gemini-2.5-flash',
       configuredProviders: ['groq', 'gemini', 'openrouter'],
     });
-    expect(chain[0]).toEqual({ provider: 'gemini', model: 'gemini-3.8-flash' });
+    expect(chain[0]).toEqual({ provider: 'gemini', model: 'gemini-2.5-flash' });
     expect(chain).toHaveLength(2);
   });
 });
@@ -202,9 +202,9 @@ describe('free-tier adapters', () => {
     ).rejects.toThrow('OPENROUTER_API_KEY');
   });
 
-  it('Gemini lists gemini-3.8-flash and accepts the GOOGLE_GEMINI_API_KEY alias', async () => {
+  it('Gemini lists gemini-2.5-flash and accepts the GOOGLE_GEMINI_API_KEY alias', async () => {
     const adapter = new GeminiAdapter();
-    expect(GEMINI_MODELS.map((m) => m.id)).toContain('gemini-3.8-flash');
+    expect(GEMINI_MODELS.map((m) => m.id)).toContain('gemini-2.5-flash');
     expect(await adapter.healthCheck()).toEqual(expect.objectContaining({ ok: false }));
     process.env.GOOGLE_GEMINI_API_KEY = 'test-alias-key';
     expect(await adapter.healthCheck()).toEqual(expect.objectContaining({ ok: true }));
@@ -316,7 +316,7 @@ describe('AiGatewayService free-tier (no keys configured)', () => {
     expect(ids).toContain('openai/gpt-oss-120b');
     expect(ids).toContain('openai/gpt-oss-20b');
     expect(ids).toContain('qwen/qwen3.8-27b');
-    expect(ids).toContain('gemini-3.8-flash');
+    expect(ids).toContain('gemini-2.5-flash');
     expect(ids).toContain('openrouter/free');
     expect(ids).toContain('qwen3:8b');
     expect(ids).toContain('gemma3:12b');

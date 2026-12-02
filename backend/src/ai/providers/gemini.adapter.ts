@@ -33,14 +33,12 @@ const ENV_VAR_ALIAS = 'GOOGLE_GEMINI_API_KEY';
 export const GEMINI_MODELS: AiModelInfo[] = [
   { id: 'gemini-2.5-flash', provider: 'gemini', displayName: 'Gemini 2.5 Flash', contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsStreaming: true, supportsVision: true, supportsTools: true, inputPricePer1k: 0.0003, outputPricePer1k: 0.0025, premium: false, enabled: true },
   { id: 'gemini-2.5-pro', provider: 'gemini', displayName: 'Gemini 2.5 Pro', contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsStreaming: true, supportsVision: true, supportsTools: true, inputPricePer1k: 0.00125, outputPricePer1k: 0.01, premium: true, enabled: true },
-  // Free-tier fallback (research 2026-12-01): Gemini 3.8 Flash, 1M context,
-  // function calling + multimodal. Price 0 = free-tier usage, tracked
-  // but never billed. NOTE: the free quota for this model is scarce
-  // and Google no longer publishes a fixed table — treat it as a
-  // reserve, not a primary (see docs/FREE_TIER_SETUP.md). The model id
-  // itself has NOT been verified against a live call (no key exists);
-  // if Google renames it, update this id and the free-tier chain.
-  { id: 'gemini-3.8-flash', provider: 'gemini', displayName: 'Gemini 3.8 Flash (free-tier fallback)', contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsStreaming: true, supportsVision: true, supportsTools: true, inputPricePer1k: 0, outputPricePer1k: 0, premium: false, enabled: true },
+  // NOTE (verified 2026-12-02 against the live model list): there is no
+  // `gemini-3.8-flash` — that id was removed from the registry. The
+  // free-tier fallback is `gemini-2.5-flash` above (see GEMINI_FALLBACK_MODEL
+  // in free-tier.ts). Gemini generation on this key currently returns 402
+  // (prepayment credits depleted), so the gateway treats 402 as a
+  // failover-eligible error and falls through to OpenRouter.
 ];
 
 export class GeminiAdapter implements IAiProvider {

@@ -133,10 +133,12 @@ export class ProviderRequestError extends Error {
     super(message);
     this.name = 'ProviderRequestError';
     this.status = status;
-    // 429 / 5xx / network errors are retryable (and therefore failover-eligible).
-    // 400 / 401 / 403 / 404 are not — retrying another model on the same provider won't help,
-    // but the gateway may still fail over to a different provider on 429/5xx only.
-    this.retryable = status === 429 || status >= 500;
+    // 429 / 402 / 5xx / network errors are retryable (and therefore failover-eligible).
+    // 402 means the provider cannot serve (quota/billing exhausted) — failing
+    // over to the next provider is correct. 400 / 401 / 403 / 404 are not —
+    // retrying another model on the same provider won't help, but the gateway
+    // may still fail over to a different provider on 429/402/5xx only.
+    this.retryable = status === 429 || status === 402 || status >= 500;
   }
 }
 

@@ -12,7 +12,7 @@
  *      refuse with a clear error when exceeded.
  *   4. Rate limit — per-user token bucket; 429 when exhausted.
  *   5. Provider call — try candidates in order; on a retryable failure
- *      (429 / 5xx / network) fail over to the next candidate. Non-retryable
+ *      (429 / 402 / 5xx / network) fail over to the next candidate. Non-retryable
  *      failures (401 / 400) fail fast and are surfaced, not retried.
  *   6. Usage recording — provider-reported tokens only, reconciled after
  *      the call (streaming accumulates usage from the final chunk).
@@ -334,7 +334,7 @@ export class AiGatewayService {
    * History is truncated to the free-tier prompt budget first, then the
    * same pre-flight (E2EE / plan quota / rate limit) runs, plus a
    * per-user daily request cap. A provider with no key is skipped, a
-   * 429/5xx failure fails over, and a repeatedly failing provider is
+   * 429/402/5xx failure fails over, and a repeatedly failing provider is
    * circuit-broken. Never fabricates a reply: with no provider
    * configured it throws a clear error naming the env vars to set.
    */

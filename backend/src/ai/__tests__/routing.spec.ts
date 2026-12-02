@@ -100,6 +100,7 @@ describe('isFailoverEligible', () => {
   it('treats 429 and 5xx as failover-eligible', () => {
     expect(isFailoverEligible(new ProviderRequestError('slow', 429))).toBe(true);
     expect(isFailoverEligible(new ProviderRequestError('bad gateway', 502))).toBe(true);
+    expect(isFailoverEligible(new ProviderRequestError('credits depleted', 402))).toBe(true);
   });
 
   it('treats 401 / 400 as NOT failover-eligible (fail fast)', () => {

@@ -24,7 +24,7 @@
  * Rules enforced by the gateway (not here):
  *   - A provider with no key configured is skipped, never faked.
  *   - A missing key (ProviderKeyMissingError) skips to the next link.
- *   - 429 / 5xx / network errors fail over; 401 / 400 fail fast.
+ *   - 429 / 402 / 5xx / network errors fail over; 401 / 400 fail fast.
  *   - A provider that fails repeatedly is circuit-broken (skipped
  *     for a cooldown) instead of being hammered on every request.
  *   - History is truncated to a prompt-token budget before the call
@@ -43,7 +43,7 @@ export const GROQ_PRIMARY_MODEL = 'openai/gpt-oss-120b';
 /** Arabic-heavy chats (Groq). Strong Arabic support. */
 export const GROQ_ARABIC_MODEL = 'qwen/qwen3.8-27b';
 /** Fallback reserve (Gemini). Smartest, 1M context, scarce free quota. */
-export const GEMINI_FALLBACK_MODEL = 'gemini-3.8-flash';
+export const GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash';
 /** Emergency last link (OpenRouter free auto-router). */
 export const OPENROUTER_EMERGENCY_MODEL = 'openrouter/free';
 
