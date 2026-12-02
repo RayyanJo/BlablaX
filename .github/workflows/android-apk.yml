@@ -54,8 +54,11 @@ jobs:
       - name: Static analysis
         run: flutter analyze
 
-      # No Flutter tests exist yet (mobile has no test/ directory);
-      # add `flutter test` here once the first tests land.
+      - name: Unit tests
+        run: flutter test
+
+      # No release build yet: uncomment the --release step once the
+      # debug APK installs and runs cleanly.
       - name: Build debug APK
         run: flutter build apk --debug
 
