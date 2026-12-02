@@ -142,6 +142,17 @@ describe('RealtimeGateway (class + stores)', () => {
     expect(server._toTarget.emit).toHaveBeenCalledWith('message:new', { id: 'm9' });
   });
 
+  it('emits message:edited / message:deleted / message:reaction to the room', () => {
+    gateway.emitMessageEdited('conv-1', { id: 'm9', content: 'edited' });
+    expect(server.to).toHaveBeenCalledWith('conversation:conv-1');
+    expect(server._toTarget.emit).toHaveBeenCalledWith('message:edited', { conversationId: 'conv-1', message: { id: 'm9', content: 'edited' } });
+    gateway.emitMessageDeleted('conv-1', 'm9');
+    expect(server._toTarget.emit).toHaveBeenCalledWith('message:deleted', { conversationId: 'conv-1', messageId: 'm9' });
+    const reactions = [{ emoji: '❤️', count: 1, userIds: ['user-1'], reactedByMe: true }];
+    gateway.emitMessageReaction('conv-1', 'm9', reactions);
+    expect(server._toTarget.emit).toHaveBeenCalledWith('message:reaction', { conversationId: 'conv-1', messageId: 'm9', reactions });
+  });
+
   it('disconnect marks offline and broadcasts only when the last socket leaves', async () => {
     const c1 = makeSocket({ id: 's1' });
     const c2 = makeSocket({ id: 's2' });
@@ -166,5 +177,24 @@ describe('RealtimeGateway (class + stores)', () => {
     expect(await gateway.isOnline('user-1')).toBe(false);
     await presence.markOnline('user-1', 's1');
     expect(await gateway.isOnline('user-1')).toBe(true);
+  });
+
+  it('lastSeenAt is null while online / never seen, and set when the last socket leaves', async () => {
+    expect(await presence.lastSeenAt('user-1')).toBeNull(); // never seen
+    const c1 = makeSocket({ id: 's1' });
+    await gateway.handleConnection(c1);
+    expect(await presence.lastSeenAt('user-1')).toBeNull(); // online: null
+    const c2 = makeSocket({ id: 's2' });
+    await gateway.handleConnection(c2);
+    await gateway.handleDisconnect(c1);
+    expect(await presence.lastSeenAt('user-1')).toBeNull(); // one socket left
+    const before = Date.now();
+    await gateway.handleDisconnect(c2);
+    const seen = await presence.lastSeenAt('user-1');
+    expect(seen).toBeInstanceOf(Date);
+    expect(seen!.getTime()).toBeGreaterThanOrEqual(before);
+    // Reconnecting clears last-seen again.
+    await gateway.handleConnection(makeSocket({ id: 's3' }));
+    expect(await presence.lastSeenAt('user-1')).toBeNull();
   });
 });

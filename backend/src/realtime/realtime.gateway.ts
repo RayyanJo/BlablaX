@@ -1,12 +1,13 @@
 import { Logger } from '@nestjs/common';
 import { ConnectedSocket, MessageBody, OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
-import { Inject } from '@nestjs/common';
+import { forwardRef, Inject } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { MessagesService } from '../messages/messages.service';
 import { PRESENCE_STORE } from '../database/repositories';
 import type { PresenceStore } from '../database/presence-store';
+import type { RealtimeEmitter } from './realtime-emitter';
 /**
  * Realtime gateway (Socket.IO). Rooms: `conversation:<id>`. Auth: JWT in
  * `auth.token` on handshake; unauthenticated sockets are rejected.
@@ -29,13 +30,15 @@ import type { PresenceStore } from '../database/presence-store';
     credentials: true,
   },
 })
-export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit {
+export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit, RealtimeEmitter {
   @WebSocketServer() server!: Server;
   private readonly logger = new Logger(RealtimeGateway.name);
   constructor(
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
-    private readonly messages: MessagesService,
+    // forwardRef: MessagesService injects the REALTIME_EMITTER token,
+    // which this gateway provides — both sides of the cycle are deferred.
+    @Inject(forwardRef(() => MessagesService)) private readonly messages: MessagesService,
     @Inject(PRESENCE_STORE) private readonly presence: PresenceStore,
   ) {}
   /**
@@ -81,6 +84,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   @SubscribeMessage('conversation:join') join(@ConnectedSocket() client: Socket, @MessageBody() data: { conversationId: string }) { client.join(`conversation:${data.conversationId}`); return { ok: true, room: data.conversationId }; }
   @SubscribeMessage('typing') typing(@ConnectedSocket() client: Socket, @MessageBody() data: { conversationId: string; typing: boolean }) { client.to(`conversation:${data.conversationId}`).emit('typing', { userId: client.data.userId, typing: data.typing }); }
   emitMessage(conversationId: string, message: unknown) { this.server.to(`conversation:${conversationId}`).emit('message:new', message); }
+  emitMessageEdited(conversationId: string, message: unknown) { this.server.to(`conversation:${conversationId}`).emit('message:edited', { conversationId, message }); }
+  emitMessageDeleted(conversationId: string, messageId: string) { this.server.to(`conversation:${conversationId}`).emit('message:deleted', { conversationId, messageId }); }
+  emitMessageReaction(conversationId: string, messageId: string, reactions: unknown) { this.server.to(`conversation:${conversationId}`).emit('message:reaction', { conversationId, messageId, reactions }); }
   async isOnline(userId: string): Promise<boolean> {
     try { return await this.presence.isOnline(userId); } catch (err) { this.logger.warn(`presence isOnline failed for ${userId}: ${(err as Error).message}`); return false; }
   }

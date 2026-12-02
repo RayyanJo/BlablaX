@@ -185,6 +185,13 @@ class _ConversationListScreenState
   Widget build(BuildContext context) {
     final AsyncValue<List<Conversation>> conversationsAsync =
         ref.watch(conversationsProvider);
+    // Deleted messages (local delete or realtime `message:deleted`) are
+    // dropped from search results too — silently, with no placeholder.
+    // The cache may still hold them, so filtering happens at render time.
+    final Set<String> deletedIds = ref.watch(deletedMessageIdsProvider);
+    final List<Message>? visibleServerResults = _serverResults
+        ?.where((Message m) => !deletedIds.contains(m.id))
+        .toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -227,7 +234,7 @@ class _ConversationListScreenState
           if (_query.isNotEmpty) _SearchSuggestions(
             suggestions: _suggestions,
             recentSearches: _recentSearches,
-            serverResults: _serverResults,
+            serverResults: visibleServerResults,
             serverSearching: _serverSearching,
             onSuggestionTap: _applySuggestion,
             onResultTap: (Message message) {

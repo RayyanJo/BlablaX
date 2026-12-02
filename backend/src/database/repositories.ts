@@ -14,7 +14,7 @@
  */
 import type { UserRecord, BlockRecord, ReportRecord, PrivacySettings, UserRole } from '../users/users.service';
 import type { Conversation, Participant } from '../conversations/conversations.service';
-import type { Message } from '../messages/messages.service';
+import type { Message, MessageReaction } from '../messages/messages.service';
 import type { MessageType } from '../messages/dto';
 import type { ConversationType } from '../conversations/dto';
 import type { SessionRecord } from '../auth/auth.service';
@@ -60,6 +60,10 @@ export interface ConversationRepository {
   listForUser(userId: string): Promise<Conversation[]>;
   isParticipant(id: string, userId: string): Promise<boolean>;
   addParticipant(id: string, userId: string, role: Participant['role']): Promise<Conversation | undefined>;
+  /** Set the disappearing-message timer (null = off). Undefined when the conversation does not exist. */
+  setDisappearingSeconds(id: string, seconds: number | null): Promise<Conversation | undefined>;
+  /** All conversations with a timer switched on (for the expiry sweeper). */
+  listDisappearingTimers(): Promise<Array<{ conversationId: string; seconds: number }>>;
 }
 
 export interface MessageRepository {
@@ -69,6 +73,22 @@ export interface MessageRepository {
   updateContent(id: string, content: string): Promise<Message | undefined>;
   softDelete(id: string): Promise<Message | undefined>;
   addReader(id: string, userId: string): Promise<Message | undefined>;
+  /**
+   * Toggle one emoji reaction by one user on one message: inserts the
+   * row when absent, deletes it when present. Returns the message's
+   * grouped reactions afterwards (same shape as reactionsFor).
+   */
+  toggleReaction(messageId: string, userId: string, emoji: string): Promise<MessageReaction[]>;
+  /** Grouped reactions for one message, oldest emoji-group first: [{emoji, count, userIds}]. */
+  reactionsFor(messageId: string): Promise<MessageReaction[]>;
+  /** Grouped reactions for many messages in one call (list enrichment). */
+  reactionsForMany(messageIds: string[]): Promise<Map<string, MessageReaction[]>>;
+  /**
+   * Silently soft-delete (deleted_at + content NULL) up to `limit`
+   * messages in one conversation created at or before `cutoff`
+   * (disappearing-message expiry). Returns how many were deleted.
+   */
+  deleteExpiredForConversation(conversationId: string, cutoff: Date, limit: number): Promise<number>;
   /**
    * Full-text search over message content, scoped to the given
    * conversation ids (the service passes only conversations the caller

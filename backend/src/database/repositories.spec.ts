@@ -143,6 +143,19 @@ describe('In-memory presence + offline queue (fallback path)', () => {
     expect(await p.isOnline('u1')).toBe(false);
   });
 
+  it('lastSeenAt is null while online or never seen, set on last disconnect', async () => {
+    const p = new InMemoryPresenceStore();
+    expect(await p.lastSeenAt('u1')).toBeNull(); // never seen
+    await p.markOnline('u1', 's1');
+    expect(await p.lastSeenAt('u1')).toBeNull(); // online
+    await p.markOffline('u1', 's1');
+    const seen = await p.lastSeenAt('u1');
+    expect(seen).toBeInstanceOf(Date);
+    expect(seen!.getTime()).toBeLessThanOrEqual(Date.now());
+    await p.markOnline('u1', 's2');
+    expect(await p.lastSeenAt('u1')).toBeNull(); // reconnect clears it
+  });
+
   it('offline queue is FIFO and drains once', async () => {
     const q = new InMemoryOfflineQueueStore();
     const m1 = { id: 'm1', conversationId: 'c1', senderId: 'u1', type: MessageType.TEXT, content: 'one', createdAt: new Date(), readBy: ['u1'] };

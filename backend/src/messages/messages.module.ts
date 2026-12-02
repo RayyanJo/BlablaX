@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { MessagesService } from './messages.service';
@@ -8,5 +8,9 @@ import { ConversationsModule } from '../conversations/conversations.module';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { DatabaseModule } from '../database/database.module';
 import { ObservabilityModule } from '../common/observability/observability.module';
-@Module({ imports: [DatabaseModule, ConversationsModule, ObservabilityModule, JwtModule.registerAsync({ inject: [ConfigService], useFactory: (c: ConfigService) => ({ secret: c.get('jwt.accessSecret') }) })], controllers: [MessagesController, MessageSearchController], providers: [MessagesService, JwtAuthGuard], exports: [MessagesService] })
+import { RealtimeModule } from '../realtime/realtime.module';
+// forwardRef: RealtimeModule imports MessagesModule (the gateway drains
+// the offline queue through MessagesService), so the two modules depend
+// on each other — forwardRef on both sides resolves it.
+@Module({ imports: [DatabaseModule, ConversationsModule, ObservabilityModule, forwardRef(() => RealtimeModule), JwtModule.registerAsync({ inject: [ConfigService], useFactory: (c: ConfigService) => ({ secret: c.get('jwt.accessSecret') }) })], controllers: [MessagesController, MessageSearchController], providers: [MessagesService, JwtAuthGuard], exports: [MessagesService] })
 export class MessagesModule {}

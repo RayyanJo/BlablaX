@@ -37,6 +37,26 @@ class ConversationsNotifier extends AsyncNotifier<List<Conversation>> {
     );
   }
 
+  /// Sets the disappearing-messages timer for one conversation
+  /// (`PATCH /conversations/:cid/disappearing`) and updates the cached
+  /// conversation in place. `null` turns the timer off.
+  Future<void> setDisappearing(String conversationId, int? seconds) async {
+    final Conversation updated = await ref
+        .read(chatRepositoryProvider)
+        .setDisappearing(conversationId: conversationId, seconds: seconds);
+    final List<Conversation>? current = state.valueOrNull;
+    if (current == null) return;
+    state = AsyncValue.data(
+      current
+          .map(
+            (Conversation c) => c.id == conversationId
+                ? c.copyWithDisappearing(updated.disappearingSeconds)
+                : c,
+          )
+          .toList(),
+    );
+  }
+
   /// Updates the preview/last-message of one conversation in place after a
   /// message is sent, without refetching the whole list.
   void updateLastMessage(String conversationId, Message message) {
@@ -227,11 +247,156 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       // Read receipts are best-effort; a failure must not break the chat.
     }
   }
+
+  // ---- Phase 1 batch A: reactions, edit, silent delete, realtime ----
+
+  /// Toggles one emoji reaction on a message. Applies the toggle
+  /// optimistically (see [toggleReactionInList]), then replaces the list
+  /// with the server-confirmed reactions; on failure the optimistic
+  /// change is reverted and the error rethrown for the UI to report.
+  Future<void> toggleReaction({
+    required String messageId,
+    required String emoji,
+    required String userId,
+  }) async {
+    final List<Message> current = state.valueOrNull ?? <Message>[];
+    final Message? target =
+        current.where((Message m) => m.id == messageId).firstOrNull;
+    if (target == null) return;
+    final List<MessageReaction> optimistic =
+        toggleReactionInList(target.reactions, emoji, userId);
+    _replaceMessage(target.copyWith(reactions: optimistic));
+    try {
+      final List<MessageReaction> confirmed =
+          await ref.read(chatRepositoryProvider).toggleReaction(
+                conversationId: _conversationId,
+                messageId: messageId,
+                emoji: emoji,
+              );
+      _replaceMessage(target.copyWith(reactions: confirmed));
+    } on AppException {
+      _replaceMessage(target);
+      rethrow;
+    }
+  }
+
+  /// Edits the text of your own message (`PATCH .../messages/:mid`) and
+  /// replaces it in the list with the server-confirmed message (which
+  /// carries `editedAt`, shown as a small "edited" label in the bubble).
+  Future<void> editMessage({
+    required String messageId,
+    required String text,
+  }) async {
+    final String trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    final Message updated = await ref.read(chatRepositoryProvider).editMessage(
+          conversationId: _conversationId,
+          messageId: messageId,
+          text: trimmed,
+        );
+    _replaceMessage(updated);
+  }
+
+  /// Deletes your own message. SILENT: the message is removed from the
+  /// list immediately (and the id is recorded so search results drop it
+  /// too) — no placeholder is ever shown. On failure the list is
+  /// refreshed from the server to restore it, and the error is rethrown.
+  Future<void> deleteMessage(String messageId) async {
+    final List<Message> current = state.valueOrNull ?? <Message>[];
+    state = AsyncValue.data(
+      current.where((Message m) => m.id != messageId).toList(),
+    );
+    ref.read(deletedMessageIdsProvider.notifier).state = <String>{
+      ...ref.read(deletedMessageIdsProvider),
+      messageId,
+    };
+    try {
+      await ref.read(chatRepositoryProvider).deleteMessage(
+            conversationId: _conversationId,
+            messageId: messageId,
+          );
+    } on AppException {
+      await refresh();
+      rethrow;
+    }
+  }
+
+  /// Applies a realtime `message:new` event: inserts the message if it is
+  /// not already in the list (e.g. the optimistic copy is replaced), and
+  /// updates the conversation preview.
+  void applyRealtimeNew(Message message) {
+    final List<Message> current = state.valueOrNull ?? <Message>[];
+    if (current.any((Message m) => m.id == message.id)) {
+      _replaceMessage(message);
+      return;
+    }
+    state = AsyncValue.data(<Message>[...current, message]);
+    ref
+        .read(conversationsProvider.notifier)
+        .updateLastMessage(_conversationId, message);
+  }
+
+  /// Applies a realtime `message:edited` event.
+  void applyRealtimeEdited(Message message) => _replaceMessage(message);
+
+  /// Applies a realtime `message:deleted` event: silent removal, exactly
+  /// like a local delete, and the id is recorded for search results.
+  void applyRealtimeDeleted(String messageId) {
+    final List<Message> current = state.valueOrNull ?? <Message>[];
+    state = AsyncValue.data(
+      current.where((Message m) => m.id != messageId).toList(),
+    );
+    ref.read(deletedMessageIdsProvider.notifier).state = <String>{
+      ...ref.read(deletedMessageIdsProvider),
+      messageId,
+    };
+  }
+
+  /// Applies a realtime `message:reaction` event.
+  void applyRealtimeReaction(
+    String messageId,
+    List<MessageReaction> reactions,
+  ) {
+    final List<Message> current = state.valueOrNull ?? <Message>[];
+    final Message? target =
+        current.where((Message m) => m.id == messageId).firstOrNull;
+    if (target == null) return;
+    _replaceMessage(target.copyWith(reactions: reactions));
+  }
+
+  void _replaceMessage(Message replacement) {
+    final List<Message> current = state.valueOrNull ?? <Message>[];
+    state = AsyncValue.data(
+      current
+          .map((Message m) => m.id == replacement.id ? replacement : m)
+          .toList(),
+    );
+  }
 }
 
+/// Ids of messages known to be deleted (local delete or realtime
+/// `message:deleted`). Search results are filtered against this set so a
+/// deleted message never reappears from a cached search.
+final deletedMessageIdsProvider =
+    StateProvider<Set<String>>((ref) => <String>{});
+
+/// Presence of one user, keyed by user id. Written by the realtime
+/// service from `presence` socket events and from `GET /users/:id/presence`
+/// when a DM opens. Null until the first fetch/event for that user.
+final presenceProvider =
+    StateProvider.family<UserPresence?, String>((ref, String userId) {
+  return null;
+});
+
+/// Whether the realtime socket is currently connected. Presence is only
+/// shown as certain while this is true — when the socket is down the chat
+/// header shows no online / last-seen line at all.
+final socketConnectedProvider = StateProvider<bool>((ref) => false);
+
 /// User ids currently typing in a conversation, keyed by conversation id.
-/// TODO: wire this to the realtime socket typing events; it is currently
-/// only set locally and never populated from the server.
+/// Wired to the realtime socket by [RealtimeChatService]: a `typing`
+/// event adds the user, a `typing: false` event (or a few seconds without
+/// a refresh) removes them. Never populated from fake data.
 final typingUsersProvider =
     StateProvider.family<Set<String>, String>((ref, String conversationId) {
   return <String>{};
@@ -239,7 +404,9 @@ final typingUsersProvider =
 
 /// Display names of users typing in a conversation, for [TypingIndicator].
 /// TODO: resolve user ids to display names via the users endpoint; this
-/// provider currently mirrors [typingUsersProvider] ids as names.
+/// provider currently mirrors [typingUsersProvider] ids as names. The chat
+/// screen maps the DM partner's id to the conversation title before
+/// rendering, so the common one-to-one case already shows a real name.
 final typingNamesProvider =
     Provider.family<List<String>, String>((ref, String conversationId) {
   return ref.watch(typingUsersProvider(conversationId)).toList();

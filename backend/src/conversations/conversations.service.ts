@@ -1,8 +1,10 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ConversationType } from './dto';
 import { CONVERSATION_REPOSITORY, ConversationRepository } from '../database/repositories';
 export interface Participant { userId: string; role: 'owner' | 'admin' | 'member'; joinedAt: Date; }
-export interface Conversation { id: string; type: ConversationType; title?: string; participants: Participant[]; createdBy: string; createdAt: Date; }
+export interface Conversation { id: string; type: ConversationType; title?: string; participants: Participant[]; createdBy: string; createdAt: Date; disappearingSeconds?: number | null; }
+/** Allowed disappearing-message timers: null = off, else 1 day / 7 days / 90 days. */
+export const ALLOWED_DISAPPEARING_SECONDS: ReadonlyArray<number> = [86400, 604800, 7776000];
 /**
  * ConversationsService — business rules only; persistence lives in the
  * injected ConversationRepository (Postgres when DATABASE_URL is set,
@@ -21,5 +23,21 @@ export class ConversationsService {
   isParticipant(id: string, userId: string): Promise<boolean> { return this.repo.isParticipant(id, userId); }
   async addParticipant(id: string, userId: string, role: Participant['role'] = 'member'): Promise<Conversation> {
     const c = await this.repo.addParticipant(id, userId, role); if (!c) throw new NotFoundException('Conversation not found'); return c;
+  }
+  /**
+   * Set the disappearing-message timer for a conversation (null = off).
+   * Any participant may set it (no admin-only rule). The value must be
+   * null or one of ALLOWED_DISAPPEARING_SECONDS, otherwise 400.
+   */
+  async setDisappearing(id: string, seconds: number | null): Promise<Conversation> {
+    if (seconds !== null && (typeof seconds !== 'number' || !ALLOWED_DISAPPEARING_SECONDS.includes(seconds))) {
+      throw new BadRequestException('seconds must be null, 86400, 604800 or 7776000');
+    }
+    await this.get(id);
+    const c = await this.repo.setDisappearingSeconds(id, seconds); if (!c) throw new NotFoundException('Conversation not found'); return c;
+  }
+  /** All conversations with a timer switched on (for the expiry sweeper). */
+  listDisappearingTimers(): Promise<Array<{ conversationId: string; seconds: number }>> {
+    return this.repo.listDisappearingTimers();
   }
 }

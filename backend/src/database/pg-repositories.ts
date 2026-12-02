@@ -22,7 +22,7 @@ import { v4 as uuid } from 'uuid';
 import { normalizeArabicText } from '../messages/arabic-normalize';
 import type { UserRecord, BlockRecord, ReportRecord, PrivacySettings, UserRole } from '../users/users.service';
 import type { Conversation, Participant } from '../conversations/conversations.service';
-import type { Message } from '../messages/messages.service';
+import type { Message, MessageReaction } from '../messages/messages.service';
 import type { SessionRecord } from '../auth/auth.service';
 import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
 import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository } from './repositories';
@@ -40,7 +40,7 @@ function toReport(row: any): ReportRecord {
   return { id: row.id, reporterId: row.reporter_id, targetUserId: row.target_user_id, reason: row.reason, createdAt: row.created_at, status: row.status };
 }
 function toConversation(row: any, participants: Participant[]): Conversation {
-  return { id: row.id, type: row.type, title: row.title ?? undefined, participants, createdBy: row.created_by, createdAt: row.created_at };
+  return { id: row.id, type: row.type, title: row.title ?? undefined, participants, createdBy: row.created_by, createdAt: row.created_at, disappearingSeconds: row.disappearing_seconds ?? null };
 }
 function toMessage(row: any): Message {
   return { id: row.id, conversationId: row.conversation_id, senderId: row.sender_id, type: row.type, content: row.content ?? undefined, mediaId: row.media_id ?? undefined, replyToId: row.reply_to_id ?? undefined, createdAt: row.created_at, editedAt: row.edited_at ?? undefined, deletedAt: row.deleted_at ?? undefined, readBy: row.read_by ?? [] };
@@ -161,7 +161,7 @@ export class PgConversationRepository implements ConversationRepository {
         await client.query('INSERT INTO conversation_participants (conversation_id, user_id, role, joined_at) VALUES ($1, $2, $3, $4)', [id, p.userId, p.role, p.joinedAt]);
       }
     });
-    return { id, type: input.type, title: input.title, participants: [...input.participants], createdBy: input.createdBy, createdAt: new Date() };
+    return { id, type: input.type, title: input.title, participants: [...input.participants], createdBy: input.createdBy, createdAt: new Date(), disappearingSeconds: null };
   }
   private async loadParticipants(conversationId: string): Promise<Participant[]> {
     const { rows } = await this.pool.query('SELECT user_id, role, joined_at FROM conversation_participants WHERE conversation_id = $1 ORDER BY joined_at ASC', [conversationId]);
@@ -189,6 +189,15 @@ export class PgConversationRepository implements ConversationRepository {
       [id, userId, role],
     );
     return this.get(id);
+  }
+  async setDisappearingSeconds(id: string, seconds: number | null): Promise<Conversation | undefined> {
+    const { rows } = await this.pool.query('UPDATE conversations SET disappearing_seconds = $1 WHERE id = $2 RETURNING *', [seconds, id]);
+    if (!rows[0]) return undefined;
+    return toConversation(rows[0], await this.loadParticipants(id));
+  }
+  async listDisappearingTimers(): Promise<Array<{ conversationId: string; seconds: number }>> {
+    const { rows } = await this.pool.query('SELECT id, disappearing_seconds FROM conversations WHERE disappearing_seconds IS NOT NULL');
+    return rows.map((r: any) => ({ conversationId: r.id, seconds: Number(r.disappearing_seconds) }));
   }
 }
 
@@ -227,6 +236,50 @@ export class PgMessageRepository implements MessageRepository {
     );
     if (rows[0]) return toMessage(rows[0]);
     return this.findById(id);
+  }
+  async toggleReaction(messageId: string, userId: string, emoji: string): Promise<MessageReaction[]> {
+    // Toggle atomically: insert when absent, delete when present.
+    await withTx(this.pool, async (client) => {
+      const { rows } = await client.query('SELECT 1 FROM message_reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3', [messageId, userId, emoji]);
+      if (rows.length > 0) await client.query('DELETE FROM message_reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3', [messageId, userId, emoji]);
+      else await client.query('INSERT INTO message_reactions (message_id, user_id, emoji) VALUES ($1, $2, $3)', [messageId, userId, emoji]);
+    });
+    return this.reactionsFor(messageId);
+  }
+  async reactionsFor(messageId: string): Promise<MessageReaction[]> {
+    const { rows } = await this.pool.query(
+      `SELECT emoji, COUNT(*)::int AS count, array_agg(user_id ORDER BY created_at ASC) AS user_ids
+         FROM message_reactions WHERE message_id = $1 GROUP BY emoji ORDER BY MIN(created_at) ASC`,
+      [messageId],
+    );
+    return rows.map((r: any) => ({ emoji: r.emoji, count: Number(r.count), userIds: r.user_ids ?? [] }));
+  }
+  async reactionsForMany(messageIds: string[]): Promise<Map<string, MessageReaction[]>> {
+    const out = new Map<string, MessageReaction[]>();
+    if (messageIds.length === 0) return out;
+    const { rows } = await this.pool.query(
+      `SELECT message_id, emoji, COUNT(*)::int AS count, array_agg(user_id ORDER BY created_at ASC) AS user_ids
+         FROM message_reactions WHERE message_id = ANY($1) GROUP BY message_id, emoji ORDER BY message_id, MIN(created_at) ASC`,
+      [messageIds],
+    );
+    for (const r of rows as any[]) {
+      const list = out.get(r.message_id) ?? [];
+      list.push({ emoji: r.emoji, count: Number(r.count), userIds: r.user_ids ?? [] });
+      out.set(r.message_id, list);
+    }
+    return out;
+  }
+  async deleteExpiredForConversation(conversationId: string, cutoff: Date, limit: number): Promise<number> {
+    // Same silent soft-delete as a manual delete (deleted_at + content
+    // NULL, no tombstone). The inner SELECT bounds the batch; the
+    // outer UPDATE applies it.
+    const { rowCount } = await this.pool.query(
+      `UPDATE messages SET deleted_at = now(), content = NULL WHERE id IN (
+         SELECT id FROM messages WHERE conversation_id = $1 AND deleted_at IS NULL AND created_at <= $2 ORDER BY created_at ASC LIMIT $3
+       )`,
+      [conversationId, cutoff, limit],
+    );
+    return rowCount ?? 0;
   }
   async search(query: string, conversationIds: string[], limit: number): Promise<Message[]> {
     const normalized = normalizeArabicText(query);

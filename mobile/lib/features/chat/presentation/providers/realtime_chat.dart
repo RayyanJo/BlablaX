@@ -1,0 +1,267 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../../core/network/socket_service.dart';
+import '../../data/models/message.dart';
+import 'chat_provider.dart';
+
+/// The single shared socket client. Reused everywhere — never create a
+/// second socket connection.
+final socketServiceProvider = Provider<SocketService>((ref) {
+  return SocketService();
+});
+
+final realtimeChatProvider = Provider<RealtimeChatService>((ref) {
+  return RealtimeChatService(ref);
+});
+
+/// Wires the realtime socket to the chat providers (Phase 1 batch A #6):
+///
+/// - sends `typing` `{conversationId, typing}` while the user types in
+///   the composer (debounced: `true` on first keystroke, `false` after
+///   ~3 s idle and on send);
+/// - listens for `typing` events and updates [typingUsersProvider],
+///   clearing a user after 5 s without a refresh;
+/// - listens for `presence` events and updates [presenceProvider];
+/// - applies live `message:new` / `message:edited` / `message:deleted` /
+///   `message:reaction` events to the open conversation's [ChatNotifier].
+///
+/// The service is global (one socket), while the chat screen tells it
+/// which conversation is currently open via [openConversation] so
+/// `typing` events that carry no `conversationId` can still be routed.
+class RealtimeChatService {
+  RealtimeChatService(this._ref);
+
+  final Ref _ref;
+
+  SocketService get _socket => _ref.read(socketServiceProvider);
+
+  bool _subscribed = false;
+  String? _openConversationId;
+  String _currentUserId = '';
+
+  /// Timers that clear a typing user after 5 s without a refresh,
+  /// keyed by "$conversationId:$userId".
+  final Map<String, Timer> _typingExpiryTimers = <String, Timer>{};
+
+  /// Timer that sends `typing: false` after ~3 s of no keystrokes.
+  Timer? _typingIdleTimer;
+
+  /// Whether a `typing: true` is currently outstanding for the open
+  /// conversation, so we only emit `true` on the transition.
+  bool _typingSent = false;
+
+  /// Connects the socket (no-op when already connected) and registers the
+  /// event handlers once. Safe to call on every chat open.
+  Future<void> ensureConnected() async {
+    await _socket.connect();
+    _ref.read(socketConnectedProvider.notifier).state = _socket.isConnected;
+    if (_subscribed) return;
+    _subscribed = true;
+    _socket.connectionState.listen((SocketConnectionState state) {
+      _ref.read(socketConnectedProvider.notifier).state =
+          state == SocketConnectionState.connected;
+    });
+    _socket.on('message:new', _onMessageNew);
+    _socket.on('message:edited', _onMessageEdited);
+    _socket.on('message:deleted', _onMessageDeleted);
+    _socket.on('message:reaction', _onMessageReaction);
+    _socket.on('typing', _onTyping);
+    _socket.on('presence', _onPresence);
+  }
+
+  /// Marks a conversation as open (and connects the socket). Call from
+  /// the chat screen's initState; call [closeConversation] on dispose.
+  Future<void> openConversation(
+    String conversationId, {
+    required String currentUserId,
+  }) async {
+    _openConversationId = conversationId;
+    _currentUserId = currentUserId;
+    await ensureConnected();
+  }
+
+  void closeConversation(String conversationId) {
+    if (_openConversationId == conversationId) {
+      _openConversationId = null;
+      sendTyping(conversationId, false);
+    }
+    _typingIdleTimer?.cancel();
+    _typingIdleTimer = null;
+    _typingSent = false;
+  }
+
+  // ---- Sending typing ----
+
+  /// Call on every composer text change. Emits `typing: true` on the
+  /// first keystroke and restarts the ~3 s idle timer; when the timer
+  /// fires (or the text is cleared) `typing: false` is sent.
+  void onComposerChanged(String conversationId, String text) {
+    if (text.trim().isEmpty) {
+      sendTyping(conversationId, false);
+      return;
+    }
+    sendTyping(conversationId, true);
+    _typingIdleTimer?.cancel();
+    _typingIdleTimer = Timer(const Duration(seconds: 3), () {
+      sendTyping(conversationId, false);
+    });
+  }
+
+  /// Sends a `typing` event, but only on a transition: repeated `true`
+  /// calls while already typing emit nothing. `false` cancels the idle
+  /// timer and is a no-op when nothing was sent.
+  void sendTyping(String conversationId, bool typing) {
+    _typingIdleTimer?.cancel();
+    _typingIdleTimer = null;
+    if (typing == _typingSent) return;
+    _socket.emit('typing', <String, dynamic>{
+      'conversationId': conversationId,
+      'typing': typing,
+    });
+    _typingSent = typing;
+  }
+
+  // ---- Presence ----
+
+  /// Fetches `GET /users/:id/presence` and stores it, unless a value is
+  /// already known for that user. Best-effort: a failure leaves the
+  /// previous value (or null) in place.
+  Future<void> fetchPresenceIfNeeded(String userId) async {
+    if (userId.isEmpty) return;
+    if (_ref.read(presenceProvider(userId)) != null) return;
+    try {
+      final UserPresence presence =
+          await _ref.read(chatRepositoryProvider).getPresence(userId);
+      _ref.read(presenceProvider(userId).notifier).state = presence;
+    } catch (_) {
+      // Presence is best-effort; the header simply shows no status line.
+    }
+  }
+
+  // ---- Incoming events ----
+
+  Map<String, dynamic>? _asMap(dynamic data) {
+    if (data is Map<String, dynamic>) return data;
+    if (data is Map) {
+      return data.map(
+        (dynamic k, dynamic v) => MapEntry<String, dynamic>(k.toString(), v),
+      );
+    }
+    return null;
+  }
+
+  Message? _messageFrom(dynamic data) {
+    final Map<String, dynamic>? map = _asMap(data);
+    if (map == null) return null;
+    // Payloads arrive either as the message itself or wrapped in
+    // `{conversationId, message}`.
+    final Map<String, dynamic>? wrapped =
+        map['message'] is Map ? _asMap(map['message']) : map;
+    if (wrapped == null || wrapped['id'] == null) return null;
+    try {
+      return Message.fromJson(wrapped);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _onMessageNew(dynamic data) {
+    final Message? message = _messageFrom(data);
+    if (message == null) return;
+    _ref
+        .read(messagesProvider(message.conversationId).notifier)
+        .applyRealtimeNew(message);
+  }
+
+  void _onMessageEdited(dynamic data) {
+    final Message? message = _messageFrom(data);
+    if (message == null) return;
+    _ref
+        .read(messagesProvider(message.conversationId).notifier)
+        .applyRealtimeEdited(message);
+  }
+
+  void _onMessageDeleted(dynamic data) {
+    final Map<String, dynamic>? map = _asMap(data);
+    final String? messageId = map?['messageId'] as String? ??
+        (data is String ? data : null);
+    final String? conversationId = map?['conversationId'] as String? ??
+        _openConversationId;
+    if (messageId == null || conversationId == null) return;
+    _ref
+        .read(messagesProvider(conversationId).notifier)
+        .applyRealtimeDeleted(messageId);
+  }
+
+  void _onMessageReaction(dynamic data) {
+    final Map<String, dynamic>? map = _asMap(data);
+    if (map == null) return;
+    final String? messageId = map['messageId'] as String?;
+    final String? conversationId =
+        map['conversationId'] as String? ?? _openConversationId;
+    if (messageId == null || conversationId == null) return;
+    _ref.read(messagesProvider(conversationId).notifier).applyRealtimeReaction(
+          messageId,
+          parseReactions(map['reactions']),
+        );
+  }
+
+  void _onTyping(dynamic data) {
+    final Map<String, dynamic>? map = _asMap(data);
+    if (map == null) return;
+    final String? userId = map['userId'] as String?;
+    if (userId == null ||
+        userId.isEmpty ||
+        userId == _currentUserId) {
+      return;
+    }
+    final String? conversationId =
+        map['conversationId'] as String? ?? _openConversationId;
+    if (conversationId == null) return;
+    final bool typing = map['typing'] as bool? ?? false;
+    final StateController<Set<String>> controller =
+        _ref.read(typingUsersProvider(conversationId).notifier);
+    final Set<String> current = Set<String>.of(controller.state);
+    final String timerKey = '$conversationId:$userId';
+    _typingExpiryTimers[timerKey]?.cancel();
+    if (typing) {
+      current.add(userId);
+      controller.state = current;
+      // Clear the user if no refresh arrives within 5 s.
+      _typingExpiryTimers[timerKey] = Timer(const Duration(seconds: 5), () {
+        final Set<String> latest =
+            Set<String>.of(_ref.read(typingUsersProvider(conversationId)));
+        latest.remove(userId);
+        _ref.read(typingUsersProvider(conversationId).notifier).state =
+            latest;
+      });
+    } else {
+      current.remove(userId);
+      controller.state = current;
+    }
+  }
+
+  void _onPresence(dynamic data) {
+    final Map<String, dynamic>? map = _asMap(data);
+    if (map == null) return;
+    final String? userId = map['userId'] as String?;
+    if (userId == null || userId.isEmpty) return;
+    final bool online = map['online'] as bool? ?? false;
+    final UserPresence? previous = _ref.read(presenceProvider(userId));
+    DateTime? lastSeenAt = map['lastSeenAt'] == null
+        ? null
+        : DateTime.tryParse(map['lastSeenAt'] as String);
+    lastSeenAt ??= previous?.lastSeenAt;
+    // The server broadcasts `presence` on disconnect, so when a user goes
+    // offline with no `lastSeenAt` in the event, "now" is the best
+    // available estimate of when they were last seen.
+    if (!online && lastSeenAt == null) lastSeenAt = DateTime.now();
+    _ref.read(presenceProvider(userId).notifier).state = UserPresence(
+      userId: userId,
+      online: online,
+      lastSeenAt: lastSeenAt,
+    );
+  }
+}

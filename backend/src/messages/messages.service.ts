@@ -1,4 +1,4 @@
-import { ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, forwardRef, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { MessageType } from './dto';
 import { normalizeArabicText } from './arabic-normalize';
 import { MESSAGE_REPOSITORY, MessageRepository, OFFLINE_QUEUE_STORE } from '../database/repositories';
@@ -6,8 +6,20 @@ import type { OfflineQueueStore } from '../database/offline-queue-store';
 import { InMemoryMessageDeliveryStore, MessageDelivery, MessageDeliveryStore } from './delivery.store';
 import { ConversationsService } from '../conversations/conversations.service';
 import { MetricsService } from '../common/observability/metrics.service';
-export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; }
+import { REALTIME_EMITTER } from '../realtime/realtime-emitter';
+import type { RealtimeEmitter } from '../realtime/realtime-emitter';
+export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; }
+/** One emoji group on a message: the emoji, how many users reacted, and who. */
+export interface MessageReaction { emoji: string; count: number; userIds: string[]; }
+/** A reaction group as returned to a caller, with their own state flagged. */
+export interface MessageReactionView extends MessageReaction { reactedByMe: boolean; }
+/** The quoted original of a reply. Null when there is no quote, or when the original was deleted / is missing / belongs to another conversation (silent-delete rule: deleted content is never surfaced, not even as a quote). */
+export interface QuotedMessage { id: string; senderId: string; content: string; }
 export interface QueuedMessage { message: Message; queuedAt: Date; reason: 'recipient_offline'; }
+/** How often the disappearing-message sweeper runs (5 minutes). */
+export const EXPIRY_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+/** Max messages soft-deleted per conversation per sweep (small batches). */
+export const EXPIRY_SWEEP_BATCH = 100;
 /**
  * MessagesService — business rules only. Message rows live in the injected
  * MessageRepository (Postgres `messages` when DATABASE_URL is set, otherwise
@@ -24,13 +36,40 @@ export interface QueuedMessage { message: Message; queuedAt: Date; reason: 'reci
  * `ts_rank` + `similarity()` over `content_normalized`, migration 002;
  * in-memory: the same trigram Dice coefficient).
  *
+ * Reactions + quote-reply: every message returned by send/list/search/
+ * edit/markRead carries `reactions` ([{emoji, count, userIds,
+ * reactedByMe}]) and `replyTo` (null, or {id, senderId, content} of the
+ * original). A reply quoting a deleted/missing/cross-conversation
+ * message resolves to replyTo null — never a tombstone.
+ *
+ * Silent delete: delete soft-deletes (deleted_at set, content NULL) and
+ * returns {deleted: true, messageId} — never the row, never a
+ * placeholder. List/search already filter deleted rows; the offline
+ * queue is re-checked on drain, so a message deleted after it was
+ * queued is never delivered later.
+ *
+ * Disappearing messages: a conversation's `disappearingSeconds` timer
+ * (null = off) makes messages vanish once created_at + timer passes.
+ * Expiry is enforced twice: a periodic sweep (every 5 minutes, small
+ * batches, `deleteExpiredMessages`) soft-deletes expired rows, and
+ * list/search filter expired messages at read time, so a message past
+ * expiry is never listed even if the sweep has not run yet.
+ *
  * Read receipts: the durable read signal is the message's `readBy`
  * array. The per-participant sent/delivered/read breakdown lives in
  * the delivery store — in-memory only until `message_deliveries` lands
  * in a migration (see delivery.store.ts / MIGRATION_NOTE_002.md).
+ *
+ * Live events: send/edit/delete/reaction fan out through the injected
+ * RealtimeEmitter (`message:new` / `message:edited` /
+ * `message:deleted` / `message:reaction`) when one is wired (the
+ * RealtimeModule provides it; the emitter is @Optional so unit tests
+ * and non-realtime contexts keep working without it).
  */
 @Injectable()
-export class MessagesService {
+export class MessagesService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(MessagesService.name);
+  private expiryTimer?: NodeJS.Timeout;
   /** Delivery store is a field, not a constructor parameter (same pattern
    * as AgentService's store): it has no Postgres implementation yet, so
    * there is no DI token to inject. Swap for a Pg store when the
@@ -42,17 +81,34 @@ export class MessagesService {
     @Inject(OFFLINE_QUEUE_STORE) private readonly queue: OfflineQueueStore,
     @Optional() private readonly convs?: ConversationsService,
     @Optional() private readonly metrics?: MetricsService,
+    // forwardRef: the gateway (which provides this token) injects
+    // MessagesService back, so both sides of the cycle are deferred.
+    @Optional() @Inject(forwardRef(() => REALTIME_EMITTER)) private readonly realtime?: RealtimeEmitter,
   ) {}
+  onModuleInit() {
+    // Disappearing-message sweeper: no separate service/process — a
+    // lightweight interval inside this backend. unref() so it never
+    // keeps the process (or jest) alive on its own.
+    this.expiryTimer = setInterval(() => {
+      this.deleteExpiredMessages().catch((err) => this.logger.warn(`disappearing-message sweep failed: ${(err as Error).message}`));
+    }, EXPIRY_SWEEP_INTERVAL_MS);
+    this.expiryTimer.unref?.();
+  }
+  onModuleDestroy() { if (this.expiryTimer) clearInterval(this.expiryTimer); }
   async send(conversationId: string, senderId: string, type: MessageType, content?: string, mediaId?: string, replyToId?: string, participantIds?: string[]): Promise<Message> {
-    const message = await this.repo.create({ conversationId, senderId, type, content, mediaId, replyToId });
+    const created = await this.repo.create({ conversationId, senderId, type, content, mediaId, replyToId });
     // Delivery rows for every other participant start as 'sent'.
     const recipients = (participantIds ?? []).filter((id) => id !== senderId);
-    if (recipients.length > 0) await this.deliveries.recordSent(message.id, recipients);
+    if (recipients.length > 0) await this.deliveries.recordSent(created.id, recipients);
     this.metrics?.recordMessageSent();
+    const message = await this.enrich(created, senderId);
+    this.realtime?.emitMessage(conversationId, message);
     return message;
   }
-  list(conversationId: string, limit = 50): Promise<Message[]> {
-    return this.repo.list(conversationId, limit);
+  async list(conversationId: string, limit = 50, viewerId?: string): Promise<Message[]> {
+    const messages = await this.repo.list(conversationId, limit);
+    const visible = await this.filterExpired(messages, conversationId);
+    return this.enrichMany(visible, viewerId);
   }
   /**
    * Search message content across ALL conversations the user
@@ -63,20 +119,48 @@ export class MessagesService {
     if (!this.convs) throw new Error('Message search requires ConversationsService (not wired).');
     if (!normalizeArabicText(query)) return [];
     const convs = await this.convs.listForUser(userId);
-    return this.repo.search(query, convs.map((c) => c.id), limit);
+    const results = await this.repo.search(query, convs.map((c) => c.id), limit);
+    const timers = new Map(convs.filter((c) => c.disappearingSeconds).map((c) => [c.id, c.disappearingSeconds as number]));
+    const visible = results.filter((m) => !this.isExpired(m, timers.get(m.conversationId)));
+    return this.enrichMany(visible, userId);
   }
   async edit(id: string, senderId: string, content: string): Promise<Message> {
     const m = await this.require(id); if (m.senderId !== senderId) throw new ForbiddenException('Only the sender can edit');
-    const updated = await this.repo.updateContent(id, content); if (!updated) throw new NotFoundException('Message not found'); return updated;
+    const updated = await this.repo.updateContent(id, content); if (!updated) throw new NotFoundException('Message not found');
+    const message = await this.enrich(updated, senderId);
+    this.realtime?.emitMessageEdited(m.conversationId, message);
+    return message;
   }
-  async delete(id: string, senderId: string): Promise<Message> {
+  /**
+   * Silent delete: soft-deletes the row (deleted_at set, content NULL)
+   * and returns only {deleted: true, messageId} — never the row, never
+   * a tombstone/placeholder. Clients remove the message live via the
+   * `message:deleted` event.
+   */
+  async delete(id: string, senderId: string): Promise<{ deleted: boolean; messageId: string }> {
     const m = await this.require(id); if (m.senderId !== senderId) throw new ForbiddenException('Only the sender can delete');
-    const updated = await this.repo.softDelete(id); if (!updated) throw new NotFoundException('Message not found'); return updated;
+    const updated = await this.repo.softDelete(id); if (!updated) throw new NotFoundException('Message not found');
+    this.realtime?.emitMessageDeleted(m.conversationId, id);
+    return { deleted: true, messageId: id };
+  }
+  /**
+   * Toggle one emoji reaction by the caller on a message (participant-
+   * checked by the controller). Returns the message's grouped reactions
+   * with `reactedByMe` flagged for the caller.
+   */
+  async toggleReaction(messageId: string, conversationId: string, userId: string, emoji: string): Promise<MessageReactionView[]> {
+    const m = await this.require(messageId);
+    if (m.conversationId !== conversationId) throw new NotFoundException('Message not found');
+    if (!emoji || typeof emoji !== 'string') throw new BadRequestException('emoji is required');
+    const groups = await this.repo.toggleReaction(messageId, userId, emoji);
+    const views = this.toViews(groups, userId);
+    this.realtime?.emitMessageReaction(conversationId, messageId, views);
+    return views;
   }
   async markRead(id: string, userId: string): Promise<Message> {
     const updated = await this.repo.addReader(id, userId); if (!updated) throw new NotFoundException('Message not found');
     await this.deliveries.markRead(id, userId);
-    return updated;
+    return this.enrich(updated, userId);
   }
   /** Mark a message delivered to a participant (does not imply read). */
   async markDelivered(id: string, userId: string): Promise<MessageDelivery | undefined> {
@@ -98,7 +182,90 @@ export class MessagesService {
     return { messageId: m.id, readBy: m.readBy, deliveries: await this.deliveries.listForMessage(id) };
   }
   queueForOffline(recipientId: string, message: Message): Promise<void> { return this.queue.enqueue(recipientId, message); }
-  drainOfflineQueue(recipientId: string): Promise<Message[]> { return this.queue.drain(recipientId); }
+  /**
+   * Drain the offline queue, re-checking every queued message against
+   * the repository first: a message deleted (or expired) after it was
+   * queued is dropped here and never delivered later. The current row
+   * is returned, not the stale queued copy (so edits are reflected).
+   */
+  async drainOfflineQueue(recipientId: string): Promise<Message[]> {
+    const queued = await this.queue.drain(recipientId);
+    const out: Message[] = [];
+    for (const q of queued) {
+      const current = await this.repo.findById(q.id);
+      if (!current || current.deletedAt) continue;
+      if (await this.isExpiredForConversation(current)) continue;
+      out.push(current);
+    }
+    return out;
+  }
   queuedForOffline(recipientId: string): Promise<number> { return this.queue.size(recipientId); }
+  /**
+   * Disappearing-message sweep: soft-deletes (same silent soft-delete
+   * as a manual delete) up to EXPIRY_SWEEP_BATCH messages per timed
+   * conversation whose created_at + timer has passed. Returns how many
+   * messages were deleted. Runs every 5 minutes from onModuleInit and
+   * is also callable directly (tests, manual runs).
+   */
+  async deleteExpiredMessages(now = new Date()): Promise<number> {
+    if (!this.convs) return 0;
+    const timers = await this.convs.listDisappearingTimers();
+    let total = 0;
+    for (const t of timers) {
+      const cutoff = new Date(now.getTime() - t.seconds * 1000);
+      total += await this.repo.deleteExpiredForConversation(t.conversationId, cutoff, EXPIRY_SWEEP_BATCH);
+    }
+    if (total > 0) this.logger.log(`disappearing-message sweep deleted ${total} expired message(s)`);
+    return total;
+  }
+  /** Enrich one message with its reactions (for `viewerId`) + quote. */
+  private async enrich(message: Message, viewerId?: string): Promise<Message> {
+    const [enriched] = await this.enrichMany([message], viewerId);
+    return enriched;
+  }
+  /** Enrich many messages: one batched reactions query + cached quote lookups. */
+  private async enrichMany(messages: Message[], viewerId?: string): Promise<Message[]> {
+    if (messages.length === 0) return [];
+    const reactionsById = await this.repo.reactionsForMany(messages.map((m) => m.id));
+    const quoteCache = new Map<string, Message | undefined>();
+    const out: Message[] = [];
+    for (const m of messages) {
+      const groups = reactionsById.get(m.id) ?? [];
+      out.push({ ...m, reactions: this.toViews(groups, viewerId), replyTo: await this.resolveReplyTo(m, quoteCache) });
+    }
+    return out;
+  }
+  private toViews(groups: MessageReaction[], viewerId?: string): MessageReactionView[] {
+    return groups.map((g) => ({ ...g, reactedByMe: !!viewerId && g.userIds.includes(viewerId) }));
+  }
+  /**
+   * Resolve a message's quote. Null when there is no replyToId, when the
+   * original is missing, soft-deleted, or belongs to another
+   * conversation — deleted content is never surfaced, not even as a quote.
+   */
+  private async resolveReplyTo(m: Message, cache: Map<string, Message | undefined>): Promise<QuotedMessage | null> {
+    if (!m.replyToId) return null;
+    if (!cache.has(m.replyToId)) cache.set(m.replyToId, await this.repo.findById(m.replyToId));
+    const orig = cache.get(m.replyToId);
+    if (!orig || orig.deletedAt || orig.conversationId !== m.conversationId) return null;
+    return { id: orig.id, senderId: orig.senderId, content: orig.content ?? '' };
+  }
+  /** True when the message is past its conversation's disappearing timer. */
+  private isExpired(m: Message, seconds?: number | null): boolean {
+    if (!seconds) return false;
+    return m.createdAt.getTime() + seconds * 1000 <= Date.now();
+  }
+  /** Read-time expiry defence for one conversation (list + drain). */
+  private async filterExpired(messages: Message[], conversationId: string): Promise<Message[]> {
+    if (!this.convs || messages.length === 0) return messages;
+    let seconds: number | null = null;
+    try { seconds = (await this.convs.get(conversationId)).disappearingSeconds ?? null; } catch { return messages; }
+    if (!seconds) return messages;
+    return messages.filter((m) => !this.isExpired(m, seconds));
+  }
+  private async isExpiredForConversation(m: Message): Promise<boolean> {
+    if (!this.convs) return false;
+    try { return this.isExpired(m, (await this.convs.get(m.conversationId)).disappearingSeconds ?? null); } catch { return false; }
+  }
   private async require(id: string): Promise<Message> { const m = await this.repo.findById(id); if (!m) throw new NotFoundException('Message not found'); return m; }
 }

@@ -17,6 +17,7 @@ import type { Message } from '../messages/messages.service';
 import type { SessionRecord } from '../auth/auth.service';
 import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
 import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository } from './repositories';
+import type { MessageReaction } from '../messages/messages.service';
 
 export class InMemoryUserRepository implements UserRepository {
   private readonly users = new Map<string, UserRecord>();
@@ -76,7 +77,7 @@ export class InMemoryConversationRepository implements ConversationRepository {
   private readonly convs = new Map<string, Conversation>();
 
   async create(input: { createdBy: string; type: Conversation['type']; title?: string; participants: Participant[] }): Promise<Conversation> {
-    const c: Conversation = { id: uuid(), type: input.type, title: input.title, participants: [...input.participants], createdBy: input.createdBy, createdAt: new Date() };
+    const c: Conversation = { id: uuid(), type: input.type, title: input.title, participants: [...input.participants], createdBy: input.createdBy, createdAt: new Date(), disappearingSeconds: null };
     this.convs.set(c.id, c); return c;
   }
   async get(id: string): Promise<Conversation | undefined> { return this.convs.get(id); }
@@ -91,10 +92,18 @@ export class InMemoryConversationRepository implements ConversationRepository {
     if (!c.participants.some((p) => p.userId === userId)) c.participants.push({ userId, role, joinedAt: new Date() });
     return c;
   }
+  async setDisappearingSeconds(id: string, seconds: number | null): Promise<Conversation | undefined> {
+    const c = this.convs.get(id); if (!c) return undefined; c.disappearingSeconds = seconds; return c;
+  }
+  async listDisappearingTimers(): Promise<Array<{ conversationId: string; seconds: number }>> {
+    return [...this.convs.values()].filter((c) => c.disappearingSeconds).map((c) => ({ conversationId: c.id, seconds: c.disappearingSeconds as number }));
+  }
 }
 
 export class InMemoryMessageRepository implements MessageRepository {
   private readonly messages = new Map<string, Message>();
+  /** messageId -> ("userId\nemoji" -> {emoji, userId, createdAt}) */
+  private readonly reactions = new Map<string, Map<string, { emoji: string; userId: string; createdAt: Date }>>();
 
   async create(input: { conversationId: string; senderId: string; type: Message['type']; content?: string; mediaId?: string; replyToId?: string }): Promise<Message> {
     const m: Message = { id: uuid(), conversationId: input.conversationId, senderId: input.senderId, type: input.type, content: input.content, mediaId: input.mediaId, replyToId: input.replyToId, createdAt: new Date(), readBy: [input.senderId] };
@@ -112,6 +121,46 @@ export class InMemoryMessageRepository implements MessageRepository {
   }
   async addReader(id: string, userId: string): Promise<Message | undefined> {
     const m = this.messages.get(id); if (!m) return undefined; if (!m.readBy.includes(userId)) m.readBy.push(userId); return m;
+  }
+  async toggleReaction(messageId: string, userId: string, emoji: string): Promise<MessageReaction[]> {
+    const byMessage = this.reactions.get(messageId) ?? new Map<string, { emoji: string; userId: string; createdAt: Date }>();
+    const key = `${userId}\n${emoji}`;
+    if (byMessage.has(key)) byMessage.delete(key);
+    else byMessage.set(key, { emoji, userId, createdAt: new Date() });
+    this.reactions.set(messageId, byMessage);
+    return this.reactionsFor(messageId);
+  }
+  async reactionsFor(messageId: string): Promise<MessageReaction[]> {
+    return this.groupReactions(this.reactions.get(messageId));
+  }
+  async reactionsForMany(messageIds: string[]): Promise<Map<string, MessageReaction[]>> {
+    const out = new Map<string, MessageReaction[]>();
+    for (const id of messageIds) out.set(id, this.groupReactions(this.reactions.get(id)));
+    return out;
+  }
+  /** Group one message's reaction rows by emoji, oldest emoji-group first. */
+  private groupReactions(rows?: Map<string, { emoji: string; userId: string; createdAt: Date }>): MessageReaction[] {
+    if (!rows || rows.size === 0) return [];
+    const groups = new Map<string, { userIds: string[]; firstAt: number }>();
+    for (const r of rows.values()) {
+      const g = groups.get(r.emoji) ?? { userIds: [], firstAt: Number.MAX_SAFE_INTEGER };
+      g.userIds.push(r.userId);
+      g.firstAt = Math.min(g.firstAt, r.createdAt.getTime());
+      groups.set(r.emoji, g);
+    }
+    return [...groups.entries()]
+      .sort((a, b) => a[1].firstAt - b[1].firstAt)
+      .map(([emoji, g]) => ({ emoji, count: g.userIds.length, userIds: g.userIds }));
+  }
+  async deleteExpiredForConversation(conversationId: string, cutoff: Date, limit: number): Promise<number> {
+    // Same silent soft-delete as a manual delete (deleted_at + content
+    // NULL, no tombstone), oldest first, bounded batch.
+    const expired = [...this.messages.values()]
+      .filter((m) => m.conversationId === conversationId && !m.deletedAt && m.createdAt.getTime() <= cutoff.getTime())
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .slice(0, limit);
+    for (const m of expired) { m.deletedAt = new Date(); m.content = undefined; }
+    return expired.length;
   }
   async search(query: string, conversationIds: string[], limit = 50): Promise<Message[]> {
     const q = normalizeArabicText(query);

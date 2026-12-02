@@ -62,6 +62,183 @@ extension MessageStatusApi on MessageStatus {
   }
 }
 
+/// One emoji reaction summary on a message, as returned by the backend:
+/// `{emoji, count, userIds, reactedByMe}`.
+class MessageReaction {
+  const MessageReaction({
+    required this.emoji,
+    required this.count,
+    required this.userIds,
+    required this.reactedByMe,
+  });
+
+  factory MessageReaction.fromJson(Map<String, dynamic> json) {
+    final List<dynamic> rawUserIds =
+        (json['userIds'] as List<dynamic>?) ?? const <dynamic>[];
+    return MessageReaction(
+      emoji: (json['emoji'] as String?) ?? '',
+      count: (json['count'] as num?)?.toInt() ?? rawUserIds.length,
+      userIds: rawUserIds.map((dynamic id) => id.toString()).toList(),
+      reactedByMe: json['reactedByMe'] as bool? ?? false,
+    );
+  }
+
+  final String emoji;
+  final int count;
+  final List<String> userIds;
+  final bool reactedByMe;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'emoji': emoji,
+        'count': count,
+        'userIds': userIds,
+        'reactedByMe': reactedByMe,
+      };
+
+  MessageReaction copyWith({
+    String? emoji,
+    int? count,
+    List<String>? userIds,
+    bool? reactedByMe,
+  }) {
+    return MessageReaction(
+      emoji: emoji ?? this.emoji,
+      count: count ?? this.count,
+      userIds: userIds ?? this.userIds,
+      reactedByMe: reactedByMe ?? this.reactedByMe,
+    );
+  }
+}
+
+/// Parses the backend `reactions` array; tolerates a missing/null value.
+List<MessageReaction> parseReactions(dynamic raw) {
+  final List<dynamic> list = (raw as List<dynamic>?) ?? const <dynamic>[];
+  return list
+      .whereType<Map<String, dynamic>>()
+      .map(MessageReaction.fromJson)
+      .toList();
+}
+
+/// Pure optimistic toggle used by [ChatNotifier.toggleReaction] before the
+/// server confirms: adds the emoji for [userId] (or removes it when the
+/// user already reacted with it) and drops entries whose count reaches 0.
+/// `reactedByMe` is computed against [userId] — the caller passes the
+/// signed-in user's id. The server response replaces this optimistic
+/// list, so this is only the instant UI state.
+List<MessageReaction> toggleReactionInList(
+  List<MessageReaction> current,
+  String emoji,
+  String userId,
+) {
+  final List<MessageReaction> updated = <MessageReaction>[];
+  bool found = false;
+  for (final MessageReaction reaction in current) {
+    if (reaction.emoji != emoji) {
+      updated.add(reaction);
+      continue;
+    }
+    found = true;
+    final List<String> userIds = List<String>.of(reaction.userIds);
+    if (userIds.contains(userId)) {
+      userIds.remove(userId);
+    } else {
+      userIds.add(userId);
+    }
+    if (userIds.isNotEmpty) {
+      updated.add(
+        reaction.copyWith(
+          count: userIds.length,
+          userIds: userIds,
+          reactedByMe: userIds.contains(userId),
+        ),
+      );
+    }
+  }
+  if (!found) {
+    updated.add(
+      MessageReaction(
+        emoji: emoji,
+        count: 1,
+        userIds: <String>[userId],
+        reactedByMe: true,
+      ),
+    );
+  }
+  return updated;
+}
+
+/// The quoted original of a reply, as returned by the backend in
+/// `message.replyTo`: `{id, senderId, content}`. It is `null` when the
+/// original was deleted — callers must render no quote at all in that
+/// case, never a "deleted message" placeholder.
+class QuotedMessage {
+  const QuotedMessage({
+    required this.id,
+    required this.senderId,
+    this.content,
+  });
+
+  factory QuotedMessage.fromJson(Map<String, dynamic> json) {
+    return QuotedMessage(
+      id: json['id'] as String,
+      senderId: (json['senderId'] as String?) ?? '',
+      content: (json['content'] as String?) ?? json['text'] as String?,
+    );
+  }
+
+  final String id;
+  final String senderId;
+  final String? content;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'senderId': senderId,
+        if (content != null) 'content': content,
+      };
+}
+
+/// Presence of one user, from `GET /users/:id/presence`:
+/// `{userId, online, lastSeenAt}`.
+class UserPresence {
+  const UserPresence({
+    required this.userId,
+    required this.online,
+    this.lastSeenAt,
+  });
+
+  factory UserPresence.fromJson(Map<String, dynamic> json) {
+    return UserPresence(
+      userId: (json['userId'] as String?) ?? '',
+      online: json['online'] as bool? ?? false,
+      lastSeenAt: json['lastSeenAt'] == null
+          ? null
+          : DateTime.parse(json['lastSeenAt'] as String),
+    );
+  }
+
+  final String userId;
+  final bool online;
+  final DateTime? lastSeenAt;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'userId': userId,
+        'online': online,
+        if (lastSeenAt != null) 'lastSeenAt': lastSeenAt!.toIso8601String(),
+      };
+
+  UserPresence copyWith({
+    String? userId,
+    bool? online,
+    DateTime? lastSeenAt,
+  }) {
+    return UserPresence(
+      userId: userId ?? this.userId,
+      online: online ?? this.online,
+      lastSeenAt: lastSeenAt ?? this.lastSeenAt,
+    );
+  }
+}
+
 class Message {
   const Message({
     required this.id,
@@ -74,12 +251,17 @@ class Message {
     required this.createdAt,
     this.status = MessageStatus.sent,
     this.replyToId,
+    this.reactions = const <MessageReaction>[],
+    this.editedAt,
+    this.replyTo,
   });
 
   factory Message.fromJson(Map<String, dynamic> json) {
     // The backend returns `content` and `mediaId`; accept the app-facing
     // `text` / `mediaUrl` keys too so cached or realtime payloads keep working.
     final String? mediaId = json['mediaId'] as String?;
+    final Map<String, dynamic>? replyToJson =
+        json['replyTo'] as Map<String, dynamic>?;
     return Message(
       id: json['id'] as String,
       conversationId: json['conversationId'] as String,
@@ -98,7 +280,16 @@ class Message {
       // returns `readBy: string[]`. Status is `read` when the payload says
       // so, otherwise `sent` — do not present it as a confirmed delivery.
       status: MessageStatusApi.fromApi(json['status'] as String?),
-      replyToId: json['replyToId'] as String?,
+      replyToId:
+          (json['replyToId'] as String?) ?? replyToJson?['id'] as String?,
+      reactions: parseReactions(json['reactions']),
+      editedAt: json['editedAt'] == null
+          ? null
+          : DateTime.parse(json['editedAt'] as String),
+      // Null when the quoted original was deleted: the UI renders no
+      // quote at all for such a message.
+      replyTo:
+          replyToJson == null ? null : QuotedMessage.fromJson(replyToJson),
     );
   }
 
@@ -113,6 +304,18 @@ class Message {
   final MessageStatus status;
   final String? replyToId;
 
+  /// Emoji reactions on this message (`[{emoji, count, userIds,
+  /// reactedByMe}]`); empty when none.
+  final List<MessageReaction> reactions;
+
+  /// Set when the message was edited; null when never edited. The UI
+  /// shows a small "edited" label from this, never from anything else.
+  final DateTime? editedAt;
+
+  /// The quoted original for a reply; null for non-replies and when the
+  /// original was deleted.
+  final QuotedMessage? replyTo;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'conversationId': conversationId,
@@ -124,6 +327,10 @@ class Message {
         'createdAt': createdAt.toIso8601String(),
         'status': status.name,
         if (replyToId != null) 'replyToId': replyToId,
+        if (reactions.isNotEmpty)
+          'reactions': reactions.map((MessageReaction r) => r.toJson()).toList(),
+        if (editedAt != null) 'editedAt': editedAt!.toIso8601String(),
+        if (replyTo != null) 'replyTo': replyTo!.toJson(),
       };
 
   Message copyWith({
@@ -137,7 +344,14 @@ class Message {
     DateTime? createdAt,
     MessageStatus? status,
     String? replyToId,
+    List<MessageReaction>? reactions,
+    DateTime? editedAt,
+    QuotedMessage? replyTo,
   }) {
+    // Note: `editedAt` and `replyTo` cannot be cleared back to null via
+    // copyWith (a null argument keeps the current value). Nothing in the
+    // app needs to clear them: edits only set `editedAt`, and a deleted
+    // original removes the whole message instead of clearing its quote.
     return Message(
       id: id ?? this.id,
       conversationId: conversationId ?? this.conversationId,
@@ -149,6 +363,9 @@ class Message {
       createdAt: createdAt ?? this.createdAt,
       status: status ?? this.status,
       replyToId: replyToId ?? this.replyToId,
+      reactions: reactions ?? this.reactions,
+      editedAt: editedAt ?? this.editedAt,
+      replyTo: replyTo ?? this.replyTo,
     );
   }
 }
@@ -164,6 +381,7 @@ class Conversation {
     required this.updatedAt,
     required this.participantIds,
     this.isMuted = false,
+    this.disappearingSeconds,
   });
 
   factory Conversation.fromJson(Map<String, dynamic> json) {
@@ -197,6 +415,7 @@ class Conversation {
           : DateTime.parse(json['updatedAt'] as String),
       participantIds: participantIds,
       isMuted: json['isMuted'] as bool? ?? false,
+      disappearingSeconds: (json['disappearingSeconds'] as num?)?.toInt(),
     );
   }
 
@@ -210,6 +429,10 @@ class Conversation {
   final List<String> participantIds;
   final bool isMuted;
 
+  /// Disappearing-messages timer for this conversation in seconds, or
+  /// null when the timer is off.
+  final int? disappearingSeconds;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'title': title,
@@ -220,6 +443,8 @@ class Conversation {
         'updatedAt': updatedAt.toIso8601String(),
         'participantIds': participantIds,
         'isMuted': isMuted,
+        if (disappearingSeconds != null)
+          'disappearingSeconds': disappearingSeconds,
       };
 
   Conversation copyWith({
@@ -232,7 +457,11 @@ class Conversation {
     DateTime? updatedAt,
     List<String>? participantIds,
     bool? isMuted,
+    int? disappearingSeconds,
   }) {
+    // `disappearingSeconds` cannot be cleared to null via copyWith (a
+    // null argument keeps the current value). Use
+    // [copyWithDisappearing] to turn the timer off.
     return Conversation(
       id: id ?? this.id,
       title: title ?? this.title,
@@ -243,6 +472,23 @@ class Conversation {
       updatedAt: updatedAt ?? this.updatedAt,
       participantIds: participantIds ?? this.participantIds,
       isMuted: isMuted ?? this.isMuted,
+      disappearingSeconds: disappearingSeconds ?? this.disappearingSeconds,
+    );
+  }
+
+  /// Like [copyWith] but can set [disappearingSeconds] to null (timer off).
+  Conversation copyWithDisappearing(int? disappearingSeconds) {
+    return Conversation(
+      id: id,
+      title: title,
+      isGroup: isGroup,
+      avatarUrl: avatarUrl,
+      lastMessage: lastMessage,
+      unreadCount: unreadCount,
+      updatedAt: updatedAt,
+      participantIds: participantIds,
+      isMuted: isMuted,
+      disappearingSeconds: disappearingSeconds,
     );
   }
 }

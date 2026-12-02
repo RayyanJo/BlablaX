@@ -33,9 +33,18 @@ class _TypingIndicatorState extends State<TypingIndicator>
   @override
   Widget build(BuildContext context) {
     if (widget.usernames.isEmpty) return const SizedBox.shrink();
-    final String label = widget.usernames.length == 1
-        ? '${widget.usernames.first} is typing…'
-        : '${widget.usernames.join(', ')} are typing…';
+    final bool isArabic =
+        Localizations.localeOf(context).languageCode == 'ar';
+    final String label;
+    if (widget.usernames.length == 1) {
+      label = isArabic
+          ? '${widget.usernames.first} يكتب الآن…'
+          : '${widget.usernames.first} is typing…';
+    } else {
+      label = isArabic
+          ? '${widget.usernames.join('، ')} يكتبون الآن…'
+          : '${widget.usernames.join(', ')} are typing…';
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: Row(

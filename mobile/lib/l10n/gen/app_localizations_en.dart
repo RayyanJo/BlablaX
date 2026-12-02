@@ -61,8 +61,39 @@ class AppLocalizationsEn extends AppLocalizations {
   String get delete => 'Delete';
 
   @override
+  String get deleteMessageConfirm => 'Delete this message permanently?';
+
+  @override
+  String get disappearing24h => '24 hours';
+
+  @override
+  String get disappearing7d => '7 days';
+
+  @override
+  String get disappearing90d => '90 days';
+
+  @override
+  String get disappearingActive24h => 'Messages in this chat disappear after 24 hours';
+
+  @override
+  String get disappearingActive7d => 'Messages in this chat disappear after 7 days';
+
+  @override
+  String get disappearingActive90d => 'Messages in this chat disappear after 90 days';
+
+  @override
+  String get disappearingMessages => 'Disappearing messages';
+
+  @override
+  String get disappearingOff => 'Off';
+  @override
   String get email => 'Email';
 
+  @override
+  String get edit => 'Edit';
+
+  @override
+  String get edited => 'Edited';
   @override
   String get emptyChats => 'No chats yet';
 
@@ -83,6 +114,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get language => 'Language';
+
+  @override
+  String lastSeen(String time) {
+    return 'Last seen $time';
+  }
 
   @override
   String get lightMode => 'Light mode';
@@ -135,6 +171,8 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get register => 'Register';
 
+  @override
+  String get reply => 'Reply';
   @override
   String get retry => 'Retry';
 

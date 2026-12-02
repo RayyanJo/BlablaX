@@ -59,6 +59,43 @@ abstract class ChatRepository {
     required String messageId,
   });
 
+  /// Toggles one emoji reaction on a message
+  /// (`POST /conversations/:cid/messages/:mid/reactions` {"emoji"}).
+  /// Returns the message's full reaction list after the toggle.
+  Future<List<MessageReaction>> toggleReaction({
+    required String conversationId,
+    required String messageId,
+    required String emoji,
+  });
+
+  /// Edits the text of your own message (`PATCH
+  /// /conversations/:cid/messages/:mid`). Returns the updated message.
+  Future<Message> editMessage({
+    required String conversationId,
+    required String messageId,
+    required String text,
+  });
+
+  /// Deletes your own message (`DELETE /conversations/:cid/messages/:mid`).
+  /// The message disappears silently — the server returns only
+  /// `{"deleted": true, "messageId"}` and the app shows no placeholder.
+  Future<void> deleteMessage({
+    required String conversationId,
+    required String messageId,
+  });
+
+  /// Sets the disappearing-messages timer for a conversation (`PATCH
+  /// /conversations/:cid/disappearing` {"seconds"}). `null` turns it off;
+  /// 86400 = 24 hours, 604800 = 7 days, 7776000 = 90 days. Returns the
+  /// updated conversation (with `disappearingSeconds`).
+  Future<Conversation> setDisappearing({
+    required String conversationId,
+    required int? seconds,
+  });
+
+  /// Presence of one user (`GET /users/:id/presence`).
+  Future<UserPresence> getPresence(String userId);
+
   /// Requests a presigned S3 upload URL, then uploads [bytes] to it.
   /// TODO: needs the S3 presigned upload flow from the backend
   /// (`POST /media/presign` returns the upload URL — confirm its exact
@@ -225,6 +262,84 @@ class ChatRepositoryImpl implements ChatRepository {
       await _dio.post<void>(
         '/conversations/$conversationId/messages/$messageId/read',
       );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<List<MessageReaction>> toggleReaction({
+    required String conversationId,
+    required String messageId,
+    required String emoji,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.post<Map<String, dynamic>>(
+        '/conversations/$conversationId/messages/$messageId/reactions',
+        data: <String, dynamic>{'emoji': emoji},
+      );
+      return parseReactions(res.data?['reactions']);
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<Message> editMessage({
+    required String conversationId,
+    required String messageId,
+    required String text,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.patch<Map<String, dynamic>>(
+        '/conversations/$conversationId/messages/$messageId',
+        data: <String, dynamic>{'content': text},
+      );
+      return Message.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> deleteMessage({
+    required String conversationId,
+    required String messageId,
+  }) async {
+    try {
+      await _dio.delete<void>(
+        '/conversations/$conversationId/messages/$messageId',
+      );
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<Conversation> setDisappearing({
+    required String conversationId,
+    required int? seconds,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.patch<Map<String, dynamic>>(
+        '/conversations/$conversationId/disappearing',
+        data: <String, dynamic>{'seconds': seconds},
+      );
+      return Conversation.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<UserPresence> getPresence(String userId) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.get<Map<String, dynamic>>('/users/$userId/presence');
+      return UserPresence.fromJson(res.data ?? <String, dynamic>{});
     } on DioException catch (e) {
       throw _mapError(e);
     }

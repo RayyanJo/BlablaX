@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
+import 'package:blablax/l10n/gen/app_localizations.dart';
 import '../../../ai/data/transcription_service.dart';
 import '../../data/models/message.dart';
 import 'voice_note_bubble.dart';
@@ -24,11 +25,31 @@ class MessageBubble extends StatelessWidget {
     this.transcriptLocaleLabel,
     this.isTranscribing = false,
     this.onTranscribe,
+    this.onLongPress,
+    this.onToggleReaction,
+    this.onQuoteTap,
+    this.replySenderName,
     super.key,
   });
 
   final Message message;
   final bool isMine;
+
+  /// Called on long-press: the chat screen opens the actions sheet
+  /// (emoji picker + Reply / Edit / Delete). Null disables long-press.
+  final VoidCallback? onLongPress;
+
+  /// Called when a reaction chip is tapped (toggles that emoji for the
+  /// signed-in user). Null hides the tap affordance.
+  final ValueChanged<String>? onToggleReaction;
+
+  /// Called with the quoted message's id when the quote above the bubble
+  /// is tapped, so the chat screen can scroll to the original.
+  final ValueChanged<String>? onQuoteTap;
+
+  /// Display name of the quoted message's sender ("You" / conversation
+  /// title in a DM). Falls back to the sender id when null.
+  final String? replySenderName;
 
   /// Called when the user taps retry on a failed message. If null, the
   /// retry affordance is not shown.
@@ -79,6 +100,128 @@ class MessageBubble extends StatelessWidget {
       case MessageStatus.failed:
         return const Icon(Icons.error_outline, size: 16, color: Colors.red);
     }
+  }
+
+  /// The quoted original above a reply bubble. Rendered only when
+  /// [Message.replyTo] is non-null — when the original was deleted the
+  /// backend sends `replyTo: null` and no quote (and no placeholder) is
+  /// shown at all.
+  Widget _quote(BuildContext context) {
+    final QuotedMessage quoted = message.replyTo!;
+    final String senderName = replySenderName ?? quoted.senderId;
+    final String content = (quoted.content == null || quoted.content!.isEmpty)
+        ? ''
+        : quoted.content!;
+    return InkWell(
+      onTap: onQuoteTap == null ? null : () => onQuoteTap!(quoted.id),
+      borderRadius: BorderRadius.circular(BlablaXRadius.sm),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: (isMine
+                  ? Colors.white
+                  : Theme.of(context).colorScheme.onSurface)
+              .withOpacity(0.12),
+          borderRadius: BorderRadius.circular(BlablaXRadius.sm),
+          border: Border(
+            left: BorderSide(
+              color: isMine
+                  ? Colors.white.withOpacity(0.7)
+                  : BlablaXColors.teal,
+              width: 3,
+            ),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              senderName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: isMine
+                        ? Colors.white
+                        : BlablaXColors.teal,
+                  ),
+            ),
+            if (content.isNotEmpty)
+              Text(
+                content,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: isMine
+                          ? Colors.white.withOpacity(0.85)
+                          : Theme.of(context)
+                              .colorScheme
+                              .onSurfaceVariant,
+                    ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Reaction chips under the bubble (emoji + count). A chip the user
+  /// reacted with is highlighted; tapping any chip toggles that emoji.
+  Widget _reactions(BuildContext context) {
+    if (message.reactions.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        children: message.reactions.map((MessageReaction reaction) {
+          final bool mine = reaction.reactedByMe;
+          return InkWell(
+            onTap: onToggleReaction == null
+                ? null
+                : () => onToggleReaction!(reaction.emoji),
+            borderRadius: BorderRadius.circular(BlablaXRadius.pill),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: mine
+                    ? BlablaXColors.teal.withOpacity(0.35)
+                    : (isMine
+                            ? Colors.black
+                            : Theme.of(context).colorScheme.onSurface)
+                        .withOpacity(0.12),
+                borderRadius: BorderRadius.circular(BlablaXRadius.pill),
+                border: mine
+                    ? Border.all(color: BlablaXColors.teal, width: 1)
+                    : null,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(reaction.emoji, style: const TextStyle(fontSize: 13)),
+                  const SizedBox(width: 3),
+                  Text(
+                    '${reaction.count}',
+                    style:
+                        Theme.of(context).textTheme.bodySmall?.copyWith(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: isMine
+                                  ? Colors.white
+                                  : Theme.of(context)
+                                      .colorScheme
+                                      .onSurface,
+                            ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
   }
 
   Widget _content(BuildContext context) {
@@ -174,7 +317,9 @@ class MessageBubble extends StatelessWidget {
 
     return Align(
       alignment: alignment,
-      child: Container(
+      child: GestureDetector(
+        onLongPress: onLongPress,
+        child: Container(
         constraints: BoxConstraints(
           maxWidth: MediaQuery.of(context).size.width * 0.78,
         ),
@@ -208,7 +353,9 @@ class MessageBubble extends StatelessWidget {
                 isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
+              if (message.replyTo != null) _quote(context),
               _content(context),
+              _reactions(context),
               const SizedBox(height: 4),
               // Status corner: FIXED bottom-end position, high contrast,
               // no animation (Council proposal 2). The time + ticks sit in
@@ -230,6 +377,25 @@ class MessageBubble extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
+                      if (message.editedAt != null)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: Text(
+                            AppLocalizations.of(context).edited,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color: isMine
+                                      ? Colors.white.withOpacity(0.85)
+                                      : Theme.of(context)
+                                          .colorScheme
+                                          .onSurface,
+                                  fontSize: 11,
+                                  fontStyle: FontStyle.italic,
+                                ),
+                          ),
+                        ),
                       Text(
                         _timeLabel(message.createdAt),
                         style:
@@ -257,6 +423,7 @@ class MessageBubble extends StatelessWidget {
                 ),
             ],
           ),
+        ),
         ),
       ),
     );

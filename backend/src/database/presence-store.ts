@@ -5,6 +5,9 @@
  *  - `RedisPresenceStore` — used when `REDIS_URL` is set. One Redis hash
  *    `blablax:presence:sockets` maps userId -> live socket count (HINCRBY,
  *    atomic across instances). A user is online while the count is >= 1.
+ *    A second hash `blablax:presence:lastseen` records the ISO timestamp
+ *    when the user's last socket disconnects (written only then, cleared
+ *    on reconnect); `lastSeenAt` returns null while online or never seen.
  *    Presence therefore survives a single-instance restart only if the
  *    sockets reconnect (counts are per live connection, not durable
  *    sessions) — but it IS shared across horizontally scaled instances,
@@ -25,23 +28,36 @@ export interface PresenceStore {
   markOffline(userId: string, socketId: string): Promise<void>;
   isOnline(userId: string): Promise<boolean>;
   listOnline(): Promise<string[]>;
+  /**
+   * When the user was last seen online. Null while the user is online
+   * and null when the user has never been seen (no record): the
+   * timestamp is written only when the user's LAST socket disconnects.
+   */
+  lastSeenAt(userId: string): Promise<Date | null>;
 }
 
 const REDIS_PRESENCE_KEY = 'blablax:presence:sockets';
+const REDIS_LAST_SEEN_KEY = 'blablax:presence:lastseen';
 
 export class InMemoryPresenceStore implements PresenceStore {
   private readonly presence = new Map<string, Set<string>>(); // userId -> socketIds
+  private readonly lastSeen = new Map<string, Date>(); // userId -> last disconnect
 
   async markOnline(userId: string, socketId: string): Promise<void> {
     const set = this.presence.get(userId) || new Set<string>();
     set.add(socketId); this.presence.set(userId, set);
+    this.lastSeen.delete(userId); // online again: no "last seen" while online
   }
   async markOffline(userId: string, socketId: string): Promise<void> {
     const set = this.presence.get(userId); set?.delete(socketId);
-    if (set && set.size === 0) this.presence.delete(userId);
+    if (set && set.size === 0) { this.presence.delete(userId); this.lastSeen.set(userId, new Date()); }
   }
   async isOnline(userId: string): Promise<boolean> { return this.presence.has(userId); }
   async listOnline(): Promise<string[]> { return [...this.presence.keys()]; }
+  async lastSeenAt(userId: string): Promise<Date | null> {
+    if (this.presence.has(userId)) return null;
+    return this.lastSeen.get(userId) ?? null;
+  }
 }
 
 export class RedisPresenceStore implements PresenceStore {
@@ -49,15 +65,24 @@ export class RedisPresenceStore implements PresenceStore {
 
   async markOnline(userId: string, _socketId: string): Promise<void> {
     await this.redis.hincrby(REDIS_PRESENCE_KEY, userId, 1);
+    await this.redis.hdel(REDIS_LAST_SEEN_KEY, userId); // online again
   }
   async markOffline(userId: string, _socketId: string): Promise<void> {
     const remaining = await this.redis.hincrby(REDIS_PRESENCE_KEY, userId, -1);
-    if (remaining <= 0) await this.redis.hdel(REDIS_PRESENCE_KEY, userId);
+    if (remaining <= 0) {
+      await this.redis.hdel(REDIS_PRESENCE_KEY, userId);
+      await this.redis.hset(REDIS_LAST_SEEN_KEY, userId, new Date().toISOString());
+    }
   }
   async isOnline(userId: string): Promise<boolean> {
     return (await this.redis.hexists(REDIS_PRESENCE_KEY, userId)) === 1;
   }
   async listOnline(): Promise<string[]> {
     return this.redis.hkeys(REDIS_PRESENCE_KEY);
+  }
+  async lastSeenAt(userId: string): Promise<Date | null> {
+    if (await this.isOnline(userId)) return null;
+    const raw = await this.redis.hget(REDIS_LAST_SEEN_KEY, userId);
+    return raw ? new Date(raw) : null;
   }
 }

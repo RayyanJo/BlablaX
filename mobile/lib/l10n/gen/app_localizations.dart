@@ -203,11 +203,77 @@ abstract class AppLocalizations {
   /// **'Delete'**
   String get delete;
 
+  /// No description provided for @deleteMessageConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this message permanently?'**
+  String get deleteMessageConfirm;
+
+  /// No description provided for @disappearing24h.
+  ///
+  /// In en, this message translates to:
+  /// **'24 hours'**
+  String get disappearing24h;
+
+  /// No description provided for @disappearing7d.
+  ///
+  /// In en, this message translates to:
+  /// **'7 days'**
+  String get disappearing7d;
+
+  /// No description provided for @disappearing90d.
+  ///
+  /// In en, this message translates to:
+  /// **'90 days'**
+  String get disappearing90d;
+
+  /// No description provided for @disappearingActive24h.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages in this chat disappear after 24 hours'**
+  String get disappearingActive24h;
+
+  /// No description provided for @disappearingActive7d.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages in this chat disappear after 7 days'**
+  String get disappearingActive7d;
+
+  /// No description provided for @disappearingActive90d.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages in this chat disappear after 90 days'**
+  String get disappearingActive90d;
+
+  /// No description provided for @disappearingMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Disappearing messages'**
+  String get disappearingMessages;
+
+  /// No description provided for @disappearingOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get disappearingOff;
+
   /// No description provided for @email.
   ///
   /// In en, this message translates to:
   /// **'Email'**
   String get email;
+
+  /// No description provided for @edit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get edit;
+
+  /// No description provided for @edited.
+  ///
+  /// In en, this message translates to:
+  /// **'Edited'**
+  String get edited;
 
   /// No description provided for @emptyChats.
   ///
@@ -255,6 +321,12 @@ abstract class AppLocalizations {
   ///
   /// In en, this message translates to:
   /// **'Light mode'**
+  /// No description provided for @lastSeen.
+  ///
+  /// In en, this message translates to:
+  /// **'Last seen {time}'**
+  String lastSeen(String time);
+
   String get lightMode;
 
   /// No description provided for @loading.
@@ -352,6 +424,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Register'**
   String get register;
+
+  /// No description provided for @reply.
+  ///
+  /// In en, this message translates to:
+  /// **'Reply'**
+  String get reply;
 
   /// Shared by chat and common sections.
   ///
