@@ -1,0 +1,74 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.buildlog/
+.history
+.svn/
+migrate_working_dir/
+
+# IntelliJ related
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# The .vscode folder contains launch configuration and tasks you configure in
+# VS Code which you may wish to be included in version control, so this line
+# is commented out by default.
+#.vscode/
+
+# Flutter/Dart/Pub related
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+coverage/
+pubspec.lock
+# Symlinks to other packages or applications are usually kept in version control
+# but not when the user has configured them to point to a local copy.
+**/ios/.generated/
+**/android/.generated/
+
+# Exceptions to above rules.
+!**/ios/**/default.mode-v1
+!**/ios/**/default.mode-v2
+!**/ios/**/default.pbxproj
+!**/ios/**/default.pbxproj
+!**/ios/**/project.pbxproj
+!**/android/**/gradle-wrapper.jar
+!**/android/.gradle
+!**/android/captures/
+!**/android/gradlew
+!**/android/gradlew.bat
+!**/android/local.properties
+!**/android/**/GeneratedPluginRegistrant.java
+!**/android/**/GeneratedPluginRegistrant.kt
+!**/macos/Flutter/GeneratedPluginRegistrant.swift
+!**/macos/Runner.xcodeproj/project.pbxproj
+
+# The following should be ignored, except for pubspec.lock and .flutter-plugins
+# on the master branch, which should be committed.
+
+# Code generation
+*.g.dart
+*.freezed.dart
+*.mocks.dart
+
+# BlablaX secrets — never commit real environment files.
+.env
+.env.local
+.env.*.local
+
+# Generated localizations are build output; source .arb files are committed.
+lib/l10n/gen/
+
+# Note: lib/l10n/*.arb files are intentionally NOT ignored.

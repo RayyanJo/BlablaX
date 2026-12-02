@@ -1,0 +1,483 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:blablax/core/theme/design_tokens.dart';
+import 'package:blablax/core/utils/arabic_normalize.dart';
+import 'package:blablax/shared/widgets/premium_widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../data/models/message.dart';
+import '../providers/chat_provider.dart';
+
+/// One cached backend search result (Council proposal 1: cache recent
+/// results to reduce server calls). Entries expire after 60 seconds.
+class _CachedSearch {
+  _CachedSearch(this.results, this.at);
+
+  final List<Message> results;
+  final DateTime at;
+}
+
+const String _recentSearchesPrefsKey = 'blablax_recent_searches';
+
+class ConversationListScreen extends ConsumerStatefulWidget {
+  const ConversationListScreen({super.key});
+
+  @override
+  ConsumerState<ConversationListScreen> createState() =>
+      _ConversationListScreenState();
+}
+
+class _ConversationListScreenState
+    extends ConsumerState<ConversationListScreen> {
+  final _searchController = TextEditingController();
+  String _query = '';
+  Timer? _debounce;
+  List<String> _suggestions = <String>[];
+  List<String> _recentSearches = <String>[];
+  List<Message>? _serverResults;
+  bool _serverSearching = false;
+  final Map<String, _CachedSearch> _searchCache = <String, _CachedSearch>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRecentSearches();
+  }
+
+  Future<void> _loadRecentSearches() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _recentSearches =
+          prefs.getStringList(_recentSearchesPrefsKey) ?? <String>[];
+    });
+  }
+
+  Future<void> _saveRecentSearch(String term) async {
+    final String normalized = normalizeArabicText(term);
+    if (normalized.isEmpty) return;
+    final List<String> updated = <String>[
+      normalized,
+      ..._recentSearches.where((String s) => s != normalized),
+    ].take(5).toList();
+    setState(() => _recentSearches = updated);
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_recentSearchesPrefsKey, updated);
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  /// Instant suggestions as the user types (Council proposal 1): matching
+  /// conversation titles + recent searches, all matched on normalised
+  /// text so "احمد" suggests "أحمد". The backend search runs debounced
+  /// (300 ms) and is cached for 60 s per normalised query.
+  void _onQueryChanged(String value) {
+    final String raw = value.trim();
+    setState(() {
+      _query = raw.toLowerCase();
+      _serverResults = null;
+    });
+    _debounce?.cancel();
+    final String normalized = normalizeArabicText(raw);
+    if (normalized.length < 2) {
+      setState(() => _suggestions = <String>[]);
+      return;
+    }
+    final List<Conversation> conversations =
+        ref.read(conversationsProvider).valueOrNull ?? <Conversation>[];
+    final List<String> suggestions = <String>[];
+    for (final Conversation c in conversations) {
+      if (normalizeArabicText(c.title).contains(normalized) &&
+          !suggestions.contains(c.title)) {
+        suggestions.add(c.title);
+      }
+    }
+    for (final String recent in _recentSearches) {
+      if (recent.contains(normalized) && !suggestions.contains(recent)) {
+        suggestions.add(recent);
+      }
+    }
+    setState(() => _suggestions = suggestions.take(5).toList());
+    _debounce = Timer(const Duration(milliseconds: 300), () {
+      _runServerSearch(normalized);
+    });
+  }
+
+  Future<void> _runServerSearch(String normalizedQuery) async {
+    final _CachedSearch? cached = _searchCache[normalizedQuery];
+    if (cached != null &&
+        DateTime.now().difference(cached.at).inSeconds < 60) {
+      if (!mounted) return;
+      setState(() => _serverResults = cached.results);
+      return;
+    }
+    setState(() => _serverSearching = true);
+    try {
+      final List<Message> results = await ref
+          .read(chatRepositoryProvider)
+          .searchMessages(normalizedQuery);
+      _searchCache[normalizedQuery] =
+          _CachedSearch(results, DateTime.now());
+      if (!mounted) return;
+      setState(() {
+        _serverResults = results;
+        _serverSearching = false;
+      });
+    } catch (_) {
+      // Search is best-effort: a failed server search must not break the
+      // conversation list — local filtering below still works.
+      if (!mounted) return;
+      setState(() => _serverSearching = false);
+    }
+  }
+
+  void _applySuggestion(String suggestion) {
+    _searchController.text = suggestion;
+    _saveRecentSearch(suggestion);
+    _onQueryChanged(suggestion);
+  }
+
+  void _newChat() {
+    // TODO: new-chat flow (pick a contact / start a DM) is not implemented
+    // yet — there is no contact-picker screen or user-search endpoint wired
+    // in this feature. Show that honestly instead of opening a fake chat.
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Not implemented yet')),
+    );
+  }
+
+  Widget _avatar(Conversation conversation) {
+    final String title = conversation.title.isEmpty
+        ? 'BlablaX'
+        : conversation.title;
+    // Gradient ring marks unread conversations; no online dot is shown
+    // because presence is not part of the Conversation model yet.
+    return PremiumAvatar(
+      label: title,
+      imageUrl: conversation.avatarUrl,
+      showRing: conversation.unreadCount > 0,
+    );
+  }
+
+  String _timeLabel(DateTime updatedAt) {
+    final DateTime now = DateTime.now();
+    final Duration diff = now.difference(updatedAt);
+    if (diff.inDays == 0) {
+      return '${updatedAt.hour.toString().padLeft(2, '0')}:${updatedAt.minute.toString().padLeft(2, '0')}';
+    }
+    if (diff.inDays < 7) {
+      const List<String> days = <String>[
+        'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun',
+      ];
+      return days[updatedAt.weekday - 1];
+    }
+    return '${updatedAt.day}/${updatedAt.month}/${updatedAt.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AsyncValue<List<Conversation>> conversationsAsync =
+        ref.watch(conversationsProvider);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('BlablaX'),
+        actions: <Widget>[
+          IconButton(
+            icon: const Icon(Icons.edit_square),
+            tooltip: 'New chat',
+            onPressed: _newChat,
+          ),
+        ],
+      ),
+      floatingActionButton: GradientActionButton(
+        icon: Icons.add_comment_rounded,
+        tooltip: 'New chat',
+        onPressed: _newChat,
+      ),
+      body: Column(
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              BlablaXSpace.screenPadding,
+              BlablaXSpace.sm,
+              BlablaXSpace.screenPadding,
+              BlablaXSpace.sm,
+            ),
+            child: TextField(
+              controller: _searchController,
+              onChanged: _onQueryChanged,
+              onSubmitted: (String value) {
+                _saveRecentSearch(value);
+                _runServerSearch(normalizeArabicText(value));
+              },
+              decoration: const InputDecoration(
+                hintText: 'Search conversations',
+                prefixIcon: Icon(Icons.search),
+              ),
+            ),
+          ),
+          if (_query.isNotEmpty) _SearchSuggestions(
+            suggestions: _suggestions,
+            recentSearches: _recentSearches,
+            serverResults: _serverResults,
+            serverSearching: _serverSearching,
+            onSuggestionTap: _applySuggestion,
+            onResultTap: (Message message) {
+              _saveRecentSearch(_query);
+              context.go('/chat/${message.conversationId}');
+            },
+          ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: () =>
+                  ref.read(conversationsProvider.notifier).refresh(),
+              child: conversationsAsync.when(
+                loading: () => ListView.builder(
+                  itemCount: 6,
+                  itemBuilder: (BuildContext context, int index) {
+                    return const ListTile(
+                      leading: CircleAvatar(),
+                      title: _SkeletonBar(width: 140),
+                      subtitle: _SkeletonBar(width: 200),
+                    );
+                  },
+                ),
+                error: (Object error, StackTrace stackTrace) => ListView(
+                  children: <Widget>[
+                    const SizedBox(height: 64),
+                    Icon(
+                      Icons.error_outline,
+                      size: 48,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                    const SizedBox(height: 16),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 32),
+                      child: Text(
+                        'Could not load conversations.\n${error.toString()}',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Center(
+                      child: FilledButton(
+                        onPressed: () => ref
+                            .read(conversationsProvider.notifier)
+                            .refresh(),
+                        child: const Text('Retry'),
+                      ),
+                    ),
+                  ],
+                ),
+                data: (List<Conversation> conversations) {
+                  final String normalizedQuery = normalizeArabicText(_query);
+                  final List<Conversation> filtered = _query.isEmpty
+                      ? conversations
+                      : conversations
+                          .where(
+                            (Conversation c) => normalizeArabicText(c.title)
+                                .contains(normalizedQuery),
+                          )
+                          .toList();
+                  if (filtered.isEmpty) {
+                    return ListView(
+                      children: const <Widget>[
+                        SizedBox(height: 64),
+                        Icon(Icons.chat_bubble_outline, size: 48),
+                        SizedBox(height: 16),
+                        Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 32),
+                          child: Text(
+                            'No conversations yet.\nStart a new chat to send your first message.',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ],
+                    );
+                  }
+                  return ListView.builder(
+                    itemCount: filtered.length,
+                    itemBuilder: (BuildContext context, int index) {
+                      final Conversation conversation = filtered[index];
+                      final Message? last = conversation.lastMessage;
+                      return ListTile(
+                        leading: _avatar(conversation),
+                        title: Text(
+                          conversation.title.isEmpty
+                              ? 'Conversation'
+                              : conversation.title,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: conversation.unreadCount > 0
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          last?.text ?? 'No messages yet',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: conversation.unreadCount > 0
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: conversation.unreadCount > 0
+                                ? Theme.of(context).colorScheme.onSurface
+                                : null,
+                          ),
+                        ),
+                        trailing: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: <Widget>[
+                            Text(
+                              _timeLabel(conversation.updatedAt),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: conversation.unreadCount > 0
+                                    ? BlablaXColors.teal
+                                    : Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                fontWeight: conversation.unreadCount > 0
+                                    ? FontWeight.w700
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            UnreadBadge(count: conversation.unreadCount),
+                          ],
+                        ),
+                        onTap: () =>
+                            context.go('/chat/${conversation.id}'),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Instant search suggestions + server results (Council proposal 1).
+///
+/// Shows matching conversation titles and recent searches as tappable
+/// chips, then ranked message results from `GET /messages/search` when
+/// they arrive. Empty while the query is too short or nothing matches.
+class _SearchSuggestions extends StatelessWidget {
+  const _SearchSuggestions({
+    required this.suggestions,
+    required this.recentSearches,
+    required this.serverResults,
+    required this.serverSearching,
+    required this.onSuggestionTap,
+    required this.onResultTap,
+  });
+
+  final List<String> suggestions;
+  final List<String> recentSearches;
+  final List<Message>? serverResults;
+  final bool serverSearching;
+  final ValueChanged<String> onSuggestionTap;
+  final ValueChanged<Message> onResultTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final List<String> chips = <String>[
+      ...suggestions,
+      ...recentSearches.where((String r) => !suggestions.contains(r)).take(3),
+    ];
+    if (chips.isEmpty && serverResults == null && !serverSearching) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        BlablaXSpace.screenPadding,
+        0,
+        BlablaXSpace.screenPadding,
+        BlablaXSpace.sm,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (chips.isNotEmpty)
+            Wrap(
+              spacing: BlablaXSpace.sm,
+              runSpacing: BlablaXSpace.sm,
+              children: chips
+                  .map(
+                    (String chip) => ActionChip(
+                      label: Text(chip),
+                      avatar: recentSearches.contains(chip)
+                          ? const Icon(Icons.history, size: 16)
+                          : const Icon(Icons.search, size: 16),
+                      onPressed: () => onSuggestionTap(chip),
+                    ),
+                  )
+                  .toList(),
+            ),
+          if (serverSearching)
+            const Padding(
+              padding: EdgeInsets.only(top: BlablaXSpace.sm),
+              child: LinearProgressIndicator(),
+            ),
+          if (serverResults != null && serverResults!.isNotEmpty)
+            ...<Widget>[
+              const SizedBox(height: BlablaXSpace.sm),
+              Text(
+                'Messages (${serverResults!.length})',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+              ...serverResults!
+                  .take(5)
+                  .map(
+                    (Message m) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.chat_bubble_outline),
+                      title: Text(
+                        m.text ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () => onResultTap(m),
+                    ),
+                  ),
+            ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SkeletonBar extends StatelessWidget {
+  const _SkeletonBar({required this.width});
+
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      height: 12,
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(6),
+      ),
+    );
+  }
+}

@@ -1,0 +1,56 @@
+import { Inject, Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { USER_REPOSITORY, UserRepository } from '../database/repositories';
+import { isPlanName } from '../subscriptions/plans';
+export type UserRole = 'user' | 'moderator' | 'admin';
+export interface PrivacySettings { showLastSeen: boolean; allowAiInGroups: boolean; allowMessagesFromStrangers: boolean; }
+export interface UserRecord { id: string; email: string; displayName: string; bio?: string; avatarUrl?: string; role: UserRole; passwordHash: string; privacy: PrivacySettings; createdAt: Date; banned?: boolean; /** Subscription plan; 'free' when unset. Quota dimensions only — no prices (see src/subscriptions/plans.ts). */ plan?: string; }
+export interface BlockRecord { id: string; blockerId: string; targetUserId: string; reason?: string; createdAt: Date; }
+export interface ReportRecord { id: string; reporterId: string; targetUserId: string; reason: string; createdAt: Date; status: 'open' | 'reviewed' | 'actioned'; }
+/**
+ * UsersService — business rules + exceptions only; persistence lives in the
+ * injected UserRepository (Postgres when DATABASE_URL is set, otherwise the
+ * clearly-labelled in-memory fallback — see src/database/).
+ */
+@Injectable()
+export class UsersService {
+  constructor(@Inject(USER_REPOSITORY) private readonly repo: UserRepository) {}
+  create(data: { email: string; displayName: string; passwordHash: string }): Promise<UserRecord> {
+    return this.repo.create(data);
+  }
+  findByEmail(email: string): Promise<UserRecord | undefined> { return this.repo.findByEmail(email); }
+  findById(id: string): Promise<UserRecord | undefined> { return this.repo.findById(id); }
+  list(): Promise<UserRecord[]> { return this.repo.list(); }
+  /** Case-insensitive match on email / displayName. */
+  search(query: string): Promise<UserRecord[]> { return this.repo.search(query); }
+  async setPlan(id: string, plan: string): Promise<UserRecord> {
+    if (!isPlanName(plan)) throw new BadRequestException(`Unknown plan "${plan}".`);
+    const u = await this.repo.setPlan(id, plan); if (!u) throw new NotFoundException('User not found'); return u;
+  }
+  async updateProfile(id: string, patch: Partial<Pick<UserRecord, 'displayName' | 'bio' | 'avatarUrl'>>): Promise<UserRecord> {
+    const u = await this.repo.updateProfile(id, patch); if (!u) throw new NotFoundException('User not found'); return u;
+  }
+  async updatePrivacy(id: string, patch: Partial<PrivacySettings>): Promise<PrivacySettings> {
+    const p = await this.repo.updatePrivacy(id, patch); if (!p) throw new NotFoundException('User not found'); return p;
+  }
+  async setRole(id: string, role: UserRole): Promise<UserRecord> {
+    const u = await this.repo.setRole(id, role); if (!u) throw new NotFoundException('User not found'); return u;
+  }
+  async setBanned(id: string, banned: boolean): Promise<UserRecord> {
+    const u = await this.repo.setBanned(id, banned); if (!u) throw new NotFoundException('User not found'); return u;
+  }
+  async block(blockerId: string, targetUserId: string, reason?: string): Promise<BlockRecord> {
+    await this.require(blockerId); await this.require(targetUserId);
+    return this.repo.block(blockerId, targetUserId, reason);
+  }
+  isBlocked(a: string, b: string): Promise<boolean> { return this.repo.isBlocked(a, b); }
+  async report(reporterId: string, targetUserId: string, reason: string): Promise<ReportRecord> {
+    await this.require(reporterId); await this.require(targetUserId);
+    return this.repo.report(reporterId, targetUserId, reason);
+  }
+  listReports(): Promise<ReportRecord[]> { return this.repo.listReports(); }
+  async resolveReport(id: string, status: 'reviewed' | 'actioned'): Promise<ReportRecord> {
+    const r = await this.repo.resolveReport(id, status); if (!r) throw new NotFoundException('Report not found'); return r;
+  }
+  publicView(u: UserRecord) { const { passwordHash: _h, ...rest } = u; return rest; }
+  private async require(id: string): Promise<UserRecord> { const u = await this.repo.findById(id); if (!u) throw new NotFoundException('User not found'); return u; }
+}

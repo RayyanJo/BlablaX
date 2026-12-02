@@ -1,0 +1,53 @@
+# BlablaX CI
+#
+# Backend (NestJS) is tested and built on every push / pull request.
+# Flutter steps are EXPLICITLY SKIPPED: neither this VM nor the CI
+# runner used here has the Flutter/Dart SDK installed, so the mobile
+# app is not compiled, analysed, or tested by this workflow. Do not
+# read a green run as evidence the Flutter app builds — see
+# mobile/BUILD_STATUS.md. When a Flutter SDK is available in CI, add a
+# separate `flutter` job (flutter pub get, flutter analyze, flutter test)
+# and delete this note.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend (Node 22)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  flutter:
+    name: Flutter (skipped — no SDK in this environment)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Flutter checks are not run here
+        run: |
+          echo "SKIPPED: no Flutter/Dart SDK is installed in this CI environment."
+          echo "The mobile app is scaffold-only and uncompiled; see mobile/BUILD_STATUS.md."
+          echo "Add a Flutter SDK setup step to run: flutter pub get, flutter analyze, flutter test."

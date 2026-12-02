@@ -1,0 +1,166 @@
+/**
+ * BlablaX — In-memory repository implementations (Phase 3–4 fallback).
+ *
+ * CLEARLY LABELLED FALLBACK: these are used ONLY when `DATABASE_URL` is
+ * not set (see DatabaseModule). Data lives in process memory and is LOST
+ * on restart. They implement the same interfaces as the Pg repositories
+ * so services behave identically in both modes (same return shapes, same
+ * `undefined`-for-missing semantics); only durability differs.
+ *
+ * Do NOT present data stored here as durable.
+ */
+import { v4 as uuid } from 'uuid';
+import { normalizeArabicText, rankSearchResults } from '../messages/arabic-normalize';
+import type { UserRecord, BlockRecord, ReportRecord, PrivacySettings, UserRole } from '../users/users.service';
+import type { Conversation, Participant } from '../conversations/conversations.service';
+import type { Message } from '../messages/messages.service';
+import type { SessionRecord } from '../auth/auth.service';
+import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
+import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository } from './repositories';
+
+export class InMemoryUserRepository implements UserRepository {
+  private readonly users = new Map<string, UserRecord>();
+  private readonly blocks = new Map<string, BlockRecord>();
+  private readonly reports: ReportRecord[] = [];
+
+  async create(data: { email: string; displayName: string; passwordHash: string }): Promise<UserRecord> {
+    const user: UserRecord = { id: uuid(), email: data.email, displayName: data.displayName, role: 'user', plan: 'free', passwordHash: data.passwordHash, privacy: { showLastSeen: true, allowAiInGroups: false, allowMessagesFromStrangers: true }, createdAt: new Date() };
+    this.users.set(user.id, user);
+    return user;
+  }
+  async findByEmail(email: string): Promise<UserRecord | undefined> { return [...this.users.values()].find((u) => u.email === email); }
+  async findById(id: string): Promise<UserRecord | undefined> { return this.users.get(id); }
+  async list(): Promise<UserRecord[]> { return [...this.users.values()]; }
+  async search(query: string): Promise<UserRecord[]> {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    return [...this.users.values()].filter((u) => u.email.toLowerCase().includes(q) || u.displayName.toLowerCase().includes(q));
+  }
+  async updateProfile(id: string, patch: Partial<Pick<UserRecord, 'displayName' | 'bio' | 'avatarUrl'>>): Promise<UserRecord | undefined> {
+    const u = this.users.get(id); if (!u) return undefined; Object.assign(u, patch); return u;
+  }
+  async updatePrivacy(id: string, patch: Partial<PrivacySettings>): Promise<PrivacySettings | undefined> {
+    const u = this.users.get(id); if (!u) return undefined; Object.assign(u.privacy, patch); return u.privacy;
+  }
+  async setRole(id: string, role: UserRole): Promise<UserRecord | undefined> {
+    const u = this.users.get(id); if (!u) return undefined; u.role = role; return u;
+  }
+  async setBanned(id: string, banned: boolean): Promise<UserRecord | undefined> {
+    const u = this.users.get(id); if (!u) return undefined; u.banned = banned; return u;
+  }
+  async setPlan(id: string, plan: string): Promise<UserRecord | undefined> {
+    const u = this.users.get(id); if (!u) return undefined; u.plan = plan; return u;
+  }
+  async block(blockerId: string, targetUserId: string, reason?: string): Promise<BlockRecord> {
+    const r: BlockRecord = { id: uuid(), blockerId, targetUserId, reason, createdAt: new Date() };
+    this.blocks.set(r.id, r); return r;
+  }
+  async isBlocked(a: string, b: string): Promise<boolean> {
+    return [...this.blocks.values()].some((x) => (x.blockerId === a && x.targetUserId === b) || (x.blockerId === b && x.targetUserId === a));
+  }
+  async report(reporterId: string, targetUserId: string, reason: string): Promise<ReportRecord> {
+    const r: ReportRecord = { id: uuid(), reporterId, targetUserId, reason, createdAt: new Date(), status: 'open' };
+    this.reports.push(r); return r;
+  }
+  async listReports(): Promise<ReportRecord[]> { return [...this.reports]; }
+  async resolveReport(id: string, status: 'reviewed' | 'actioned'): Promise<ReportRecord | undefined> {
+    const r = this.reports.find((x) => x.id === id); if (!r) return undefined; r.status = status; return r;
+  }
+}
+
+export class InMemoryConversationRepository implements ConversationRepository {
+  private readonly convs = new Map<string, Conversation>();
+
+  async create(input: { createdBy: string; type: Conversation['type']; title?: string; participants: Participant[] }): Promise<Conversation> {
+    const c: Conversation = { id: uuid(), type: input.type, title: input.title, participants: [...input.participants], createdBy: input.createdBy, createdAt: new Date() };
+    this.convs.set(c.id, c); return c;
+  }
+  async get(id: string): Promise<Conversation | undefined> { return this.convs.get(id); }
+  async listForUser(userId: string): Promise<Conversation[]> {
+    return [...this.convs.values()].filter((c) => c.participants.some((p) => p.userId === userId));
+  }
+  async isParticipant(id: string, userId: string): Promise<boolean> {
+    const c = this.convs.get(id); return !!c?.participants.some((p) => p.userId === userId);
+  }
+  async addParticipant(id: string, userId: string, role: Participant['role'] = 'member'): Promise<Conversation | undefined> {
+    const c = this.convs.get(id); if (!c) return undefined;
+    if (!c.participants.some((p) => p.userId === userId)) c.participants.push({ userId, role, joinedAt: new Date() });
+    return c;
+  }
+}
+
+export class InMemoryMessageRepository implements MessageRepository {
+  private readonly messages = new Map<string, Message>();
+
+  async create(input: { conversationId: string; senderId: string; type: Message['type']; content?: string; mediaId?: string; replyToId?: string }): Promise<Message> {
+    const m: Message = { id: uuid(), conversationId: input.conversationId, senderId: input.senderId, type: input.type, content: input.content, mediaId: input.mediaId, replyToId: input.replyToId, createdAt: new Date(), readBy: [input.senderId] };
+    this.messages.set(m.id, m); return m;
+  }
+  async findById(id: string): Promise<Message | undefined> { return this.messages.get(id); }
+  async list(conversationId: string, limit = 50): Promise<Message[]> {
+    return [...this.messages.values()].filter((m) => m.conversationId === conversationId && !m.deletedAt).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).slice(-limit);
+  }
+  async updateContent(id: string, content: string): Promise<Message | undefined> {
+    const m = this.messages.get(id); if (!m) return undefined; m.content = content; m.editedAt = new Date(); return m;
+  }
+  async softDelete(id: string): Promise<Message | undefined> {
+    const m = this.messages.get(id); if (!m) return undefined; m.deletedAt = new Date(); m.content = undefined; return m;
+  }
+  async addReader(id: string, userId: string): Promise<Message | undefined> {
+    const m = this.messages.get(id); if (!m) return undefined; if (!m.readBy.includes(userId)) m.readBy.push(userId); return m;
+  }
+  async search(query: string, conversationIds: string[], limit = 50): Promise<Message[]> {
+    const q = normalizeArabicText(query);
+    if (!q || conversationIds.length === 0) return [];
+    const allowed = new Set(conversationIds);
+    // Newest first, then ranked: rankSearchResults is a stable sort, so
+    // equal scores keep recency order.
+    const candidates = [...this.messages.values()]
+      .filter((m) => !m.deletedAt && allowed.has(m.conversationId))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    return rankSearchResults(candidates, (m) => m.content ?? '', q)
+      .slice(0, limit)
+      .map((h) => h.item);
+  }
+}
+
+export class InMemorySessionRepository implements SessionRepository {
+  private readonly sessions = new Map<string, SessionRecord>();
+
+  async create(session: SessionRecord): Promise<SessionRecord> { this.sessions.set(session.id, { ...session }); return session; }
+  async findById(id: string): Promise<SessionRecord | undefined> { return this.sessions.get(id); }
+  async deleteById(id: string): Promise<boolean> { return this.sessions.delete(id); }
+  async listByUser(userId: string): Promise<SessionRecord[]> {
+    return [...this.sessions.values()].filter((s) => s.userId === userId);
+  }
+}
+
+export class InMemoryMediaRepository implements MediaRepository {
+  private readonly assets = new Map<string, MediaAsset>();
+  private readonly attachments: Attachment[] = [];
+
+  async create(input: { s3Key: string; ownerId: string; mimeType: string; fileName: string; fileSizeBytes: number; mediaType: MediaType }): Promise<MediaAsset> {
+    const a: MediaAsset = { id: uuid(), s3Key: input.s3Key, ownerId: input.ownerId, mimeType: input.mimeType, fileName: input.fileName, fileSizeBytes: input.fileSizeBytes, mediaType: input.mediaType, isE2eeEncrypted: false, status: 'uploading', createdAt: new Date(), updatedAt: new Date() };
+    this.assets.set(a.id, a); return a;
+  }
+  async findById(id: string): Promise<MediaAsset | undefined> { return this.assets.get(id); }
+  async findByS3Key(s3Key: string): Promise<MediaAsset | undefined> { return [...this.assets.values()].find((a) => a.s3Key === s3Key); }
+  async listByOwner(ownerId: string): Promise<MediaAsset[]> {
+    return [...this.assets.values()].filter((a) => a.ownerId === ownerId && !a.deletedAt);
+  }
+  async markReady(id: string): Promise<MediaAsset | undefined> { return this.setStatus(id, 'ready'); }
+  async markFailed(id: string): Promise<MediaAsset | undefined> { return this.setStatus(id, 'failed'); }
+  async softDelete(id: string): Promise<MediaAsset | undefined> {
+    const a = this.assets.get(id); if (!a) return undefined; a.status = 'deleted'; a.deletedAt = new Date(); a.updatedAt = new Date(); return a;
+  }
+  async attachToMessage(messageId: string, mediaAssetId: string, position = 0): Promise<Attachment> {
+    const att: Attachment = { id: uuid(), messageId, mediaAssetId, position, createdAt: new Date() };
+    this.attachments.push(att); return att;
+  }
+  async listAttachments(messageId: string): Promise<Attachment[]> {
+    return this.attachments.filter((a) => a.messageId === messageId).sort((a, b) => a.position - b.position);
+  }
+  private setStatus(id: string, status: MediaAsset['status']): MediaAsset | undefined {
+    const a = this.assets.get(id); if (!a) return undefined; a.status = status; a.updatedAt = new Date(); return a;
+  }
+}

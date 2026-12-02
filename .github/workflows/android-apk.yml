@@ -1,0 +1,72 @@
+# BlablaX — Android APK build (GitHub Actions, free tier)
+#
+# Builds the Flutter APK on GitHub's free runners. This workflow is
+# NOT run on the BlablaX dev VM: that sandbox cannot build an APK
+# (Java TLS to plugins.gradle.org stalls through the egress proxy
+# and the host has < 1 GiB free RAM — see mobile/BUILD_STATUS.md).
+# On a public GitHub repository, standard Linux runners are free and
+# unlimited; on a private repository they are metered (2,000 min/mo
+# on the Free plan, research 2026-12-01 — verify current terms).
+#
+# Triggers: push to main touching mobile/, or manual dispatch.
+# Outputs: app-debug.apk as a run artifact (download from the run).
+# Release: uncomment the --release step once the debug APK installs
+# and runs cleanly. The app signs release with debug keys for now
+# (mobile/android/app/build.gradle), so no keystore is needed to test.
+# A real Play Store release needs a proper signing keystore stored
+# as GitHub secrets — never commit one.
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android-apk.yml'
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Flutter APK (debug)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter 3.24.5
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Static analysis
+        run: flutter analyze
+
+      # No Flutter tests exist yet (mobile has no test/ directory);
+      # add `flutter test` here once the first tests land.
+      - name: Build debug APK
+        run: flutter build apk --debug
+
+      # Uncomment once the debug APK installs and runs cleanly:
+      # - name: Build release APK
+      #   run: flutter build apk --release
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: blablax-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30

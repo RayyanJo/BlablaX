@@ -1,0 +1,170 @@
+/**
+ * Realtime gateway tests (Phase 9–10).
+ *
+ * Coverage: the gateway CLASS + its store interactions, driven with
+ * fake sockets (no network). What this covers:
+ * - auth handshake: no token / bad token -> socket disconnected, no
+ *   presence recorded, no queue drained.
+ * - valid token -> presence marked online, `presence` broadcast,
+ *   offline queue drained exactly once and emitted as
+ *   `messages:offline`; empty queue -> no emit.
+ * - joining a conversation room, typing broadcast to the room only,
+ *   emitMessage fan-out, disconnect -> presence offline + broadcast
+ *   only when the last socket leaves.
+ * - store failures (presence / queue) are logged and never break the
+ *   connection.
+ *
+ * What this does NOT cover (recorded honestly): the live Socket.IO
+ * transport — see realtime.gateway.e2e.spec.ts, which boots the real
+ * app and connects with a real socket.io-client. The two specs
+ * together cover handshake, rooms, typing, presence and queue drain.
+ */
+import { RealtimeGateway } from './realtime.gateway';
+import { InMemoryPresenceStore } from '../database/presence-store';
+import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
+
+function makeSocket(overrides: Record<string, any> = {}): any {
+  const toTarget = { emit: jest.fn() };
+  return {
+    id: overrides.id || 'socket-1',
+    handshake: { auth: { token: overrides.token ?? 'valid-token' } },
+    data: {},
+    join: jest.fn(),
+    emit: jest.fn(),
+    to: jest.fn(() => toTarget),
+    disconnect: jest.fn(),
+    _toTarget: toTarget,
+  };
+}
+
+function makeServer(): any {
+  const toTarget = { emit: jest.fn() };
+  return { emit: jest.fn(), to: jest.fn(() => toTarget), _toTarget: toTarget };
+}
+
+describe('RealtimeGateway (class + stores)', () => {
+  let gateway: RealtimeGateway;
+  let presence: InMemoryPresenceStore;
+  let server: any;
+  let messages: any;
+  let jwt: any;
+
+  beforeEach(() => {
+    presence = new InMemoryPresenceStore();
+    server = makeServer();
+    messages = { drainOfflineQueue: jest.fn(async () => []) };
+    jwt = {
+      verify: jest.fn((token: string) => {
+        if (token === 'valid-token') return { sub: 'user-1' };
+        throw new Error('bad token');
+      }),
+    };
+    const config = { get: (k: string) => (k === 'jwt.accessSecret' ? 'test-secret' : undefined) };
+    gateway = new RealtimeGateway(jwt as unknown as JwtService, config as unknown as ConfigService, messages, presence);
+    gateway.server = server;
+  });
+
+  it('rejects a socket with no token: disconnects, records no presence', async () => {
+    const client = makeSocket({ token: '' });
+    await gateway.handleConnection(client);
+    expect(client.disconnect).toHaveBeenCalledWith(true);
+    expect(await presence.isOnline('user-1')).toBe(false);
+    expect(server.emit).not.toHaveBeenCalled();
+    expect(messages.drainOfflineQueue).not.toHaveBeenCalled();
+  });
+
+  it('rejects a socket with a bad token', async () => {
+    const client = makeSocket({ token: 'garbage' });
+    await gateway.handleConnection(client);
+    expect(client.disconnect).toHaveBeenCalledWith(true);
+    expect(await presence.isOnline('user-1')).toBe(false);
+  });
+
+  it('accepts a valid token: marks presence, broadcasts online, drains the offline queue once', async () => {
+    const queued = [{ id: 'm1' }, { id: 'm2' }];
+    messages.drainOfflineQueue = jest.fn(async () => queued);
+    const client = makeSocket();
+    await gateway.handleConnection(client);
+    expect(client.disconnect).not.toHaveBeenCalled();
+    expect(client.data.userId).toBe('user-1');
+    expect(await presence.isOnline('user-1')).toBe(true);
+    expect(server.emit).toHaveBeenCalledWith('presence', { userId: 'user-1', online: true });
+    expect(messages.drainOfflineQueue).toHaveBeenCalledWith('user-1');
+    expect(client.emit).toHaveBeenCalledWith('messages:offline', queued);
+    // Second drain returns nothing (queue is drained, not re-emitted).
+    expect(messages.drainOfflineQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('emits nothing when the offline queue is empty', async () => {
+    const client = makeSocket();
+    await gateway.handleConnection(client);
+    expect(client.emit).not.toHaveBeenCalledWith('messages:offline', expect.anything());
+  });
+
+  it('still connects when presence marking fails (logged, not faked)', async () => {
+    const failingPresence = { markOnline: jest.fn(async () => { throw new Error('redis down'); }), markOffline: jest.fn(), isOnline: jest.fn(async () => false), listOnline: jest.fn(async () => []) };
+    const g = new RealtimeGateway(jwt as unknown as JwtService, { get: () => 'test-secret' } as unknown as ConfigService, messages, failingPresence as any);
+    g.server = server;
+    const client = makeSocket();
+    await gateway.handleConnection(client); // sanity: baseline still works
+    await g.handleConnection(client);
+    expect(client.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('still connects when the offline-queue drain fails', async () => {
+    messages.drainOfflineQueue = jest.fn(async () => { throw new Error('queue down'); });
+    const client = makeSocket();
+    await gateway.handleConnection(client);
+    expect(client.disconnect).not.toHaveBeenCalled();
+    expect(await presence.isOnline('user-1')).toBe(true);
+  });
+
+  it('joins a conversation room and returns the room', () => {
+    const client = makeSocket();
+    client.data.userId = 'user-1';
+    const res = gateway.join(client, { conversationId: 'conv-1' });
+    expect(client.join).toHaveBeenCalledWith('conversation:conv-1');
+    expect(res).toEqual({ ok: true, room: 'conv-1' });
+  });
+
+  it('broadcasts typing to the room only, with the sender id', () => {
+    const client = makeSocket();
+    client.data.userId = 'user-1';
+    gateway.typing(client, { conversationId: 'conv-1', typing: true });
+    expect(client.to).toHaveBeenCalledWith('conversation:conv-1');
+    expect(client._toTarget.emit).toHaveBeenCalledWith('typing', { userId: 'user-1', typing: true });
+  });
+
+  it('emitMessage fans out to the conversation room', () => {
+    gateway.emitMessage('conv-1', { id: 'm9' });
+    expect(server.to).toHaveBeenCalledWith('conversation:conv-1');
+    expect(server._toTarget.emit).toHaveBeenCalledWith('message:new', { id: 'm9' });
+  });
+
+  it('disconnect marks offline and broadcasts only when the last socket leaves', async () => {
+    const c1 = makeSocket({ id: 's1' });
+    const c2 = makeSocket({ id: 's2' });
+    await gateway.handleConnection(c1);
+    await gateway.handleConnection(c2);
+    server.emit.mockClear();
+    await gateway.handleDisconnect(c1);
+    expect(await presence.isOnline('user-1')).toBe(true);
+    expect(server.emit).not.toHaveBeenCalledWith('presence', { userId: 'user-1', online: false });
+    await gateway.handleDisconnect(c2);
+    expect(await presence.isOnline('user-1')).toBe(false);
+    expect(server.emit).toHaveBeenCalledWith('presence', { userId: 'user-1', online: false });
+  });
+
+  it('disconnect of an unauthenticated socket is a no-op', async () => {
+    const client = makeSocket({ token: '' });
+    await gateway.handleDisconnect(client);
+    expect(server.emit).not.toHaveBeenCalled();
+  });
+
+  it('isOnline reflects the presence store and fails closed', async () => {
+    expect(await gateway.isOnline('user-1')).toBe(false);
+    await presence.markOnline('user-1', 's1');
+    expect(await gateway.isOnline('user-1')).toBe(true);
+  });
+});

@@ -1,0 +1,354 @@
+/**
+ * BlablaX — Postgres repository implementations (Phase 3–4).
+ *
+ * Real persistence against migrations/001_init.sql. All queries are
+ * parameterised; no query is faked. A repository only constructs a query —
+ * if Postgres is unreachable the pg driver throws (connection refused /
+ * timeout) and the caller sees a real error, never a fabricated success.
+ * Instances are created ONLY when `DATABASE_URL` is set (DatabaseModule);
+ * constructing one does not open a connection (the pool is lazy).
+ *
+ * Schema notes (see BUILD_STATUS.md Phase 3–4 for the full list):
+ *  - `users.email` is CITEXT, so `findByEmail` is case-insensitive here
+ *    (the in-memory fallback is case-sensitive — documented divergence).
+ *  - `ai_usage` in 001_init.sql is the Phase 1 simplification of the
+ *    `usage_records` billing table in DATABASE_SCHEMA.md §9.43; the extra
+ *    `agent_id` / `conversation_id` / `request_id` columns were added to
+ *    001 so PgUsageStore is lossless. `totalTokens` is derived
+ *    (prompt + completion) — it is not a stored column.
+ */
+import type { Pool, PoolClient } from 'pg';
+import { v4 as uuid } from 'uuid';
+import { normalizeArabicText } from '../messages/arabic-normalize';
+import type { UserRecord, BlockRecord, ReportRecord, PrivacySettings, UserRole } from '../users/users.service';
+import type { Conversation, Participant } from '../conversations/conversations.service';
+import type { Message } from '../messages/messages.service';
+import type { SessionRecord } from '../auth/auth.service';
+import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
+import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository } from './repositories';
+import type { UsageStore, UsageRecord } from '../ai/usage.service';
+
+/* ---------- row mappers (snake_case -> camelCase) ---------- */
+
+function toUser(row: any): UserRecord {
+  return { id: row.id, email: row.email, displayName: row.display_name, bio: row.bio ?? undefined, avatarUrl: row.avatar_url ?? undefined, role: row.role, plan: row.plan ?? 'free', passwordHash: row.password_hash, privacy: row.privacy, createdAt: row.created_at, banned: row.banned };
+}
+function toBlock(row: any): BlockRecord {
+  return { id: row.id, blockerId: row.blocker_id, targetUserId: row.target_user_id, reason: row.reason ?? undefined, createdAt: row.created_at };
+}
+function toReport(row: any): ReportRecord {
+  return { id: row.id, reporterId: row.reporter_id, targetUserId: row.target_user_id, reason: row.reason, createdAt: row.created_at, status: row.status };
+}
+function toConversation(row: any, participants: Participant[]): Conversation {
+  return { id: row.id, type: row.type, title: row.title ?? undefined, participants, createdBy: row.created_by, createdAt: row.created_at };
+}
+function toMessage(row: any): Message {
+  return { id: row.id, conversationId: row.conversation_id, senderId: row.sender_id, type: row.type, content: row.content ?? undefined, mediaId: row.media_id ?? undefined, replyToId: row.reply_to_id ?? undefined, createdAt: row.created_at, editedAt: row.edited_at ?? undefined, deletedAt: row.deleted_at ?? undefined, readBy: row.read_by ?? [] };
+}
+function toSession(row: any): SessionRecord {
+  return { id: row.id, userId: row.user_id, device: row.device ?? undefined, createdAt: row.created_at, lastSeenAt: row.last_seen_at, refreshTokenHash: row.refresh_token_hash };
+}
+function toMediaAsset(row: any): MediaAsset {
+  return { id: row.id, s3Key: row.s3_key, s3Etag: row.s3_etag ?? undefined, ownerId: row.owner_id, mediaType: row.media_type, mimeType: row.mime_type, fileName: row.file_name ?? undefined, fileSizeBytes: Number(row.file_size_bytes), widthPx: row.width_px ?? undefined, heightPx: row.height_px ?? undefined, durationMs: row.duration_ms ?? undefined, thumbnailS3Key: row.thumbnail_s3_key ?? undefined, isE2eeEncrypted: row.is_e2ee_encrypted, status: row.status, deletedAt: row.deleted_at ?? undefined, createdAt: row.created_at, updatedAt: row.updated_at };
+}
+function toAttachment(row: any): Attachment {
+  return { id: row.id, messageId: row.message_id, mediaAssetId: row.media_asset_id, position: row.position, caption: row.caption ?? undefined, createdAt: row.created_at };
+}
+function toUsage(row: any): UsageRecord {
+  const prompt = Number(row.prompt_tokens); const completion = Number(row.completion_tokens);
+  return { id: row.id, userId: row.user_id, agentId: row.agent_id ?? null, conversationId: row.conversation_id ?? null, provider: row.provider, model: row.model, promptTokens: prompt, completionTokens: completion, totalTokens: prompt + completion, estimatedCostUsd: parseFloat(row.estimated_cost_usd ?? '0'), requestId: row.request_id ?? undefined, createdAt: row.created_at };
+}
+
+async function withTx<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try { await client.query('BEGIN'); const out = await fn(client); await client.query('COMMIT'); return out; }
+  catch (err) { await client.query('ROLLBACK'); throw err; }
+  finally { client.release(); }
+}
+
+export class PgUserRepository implements UserRepository {
+  constructor(private readonly pool: Pool) {}
+  async create(data: { email: string; displayName: string; passwordHash: string }): Promise<UserRecord> {
+    const { rows } = await this.pool.query('INSERT INTO users (email, display_name, password_hash) VALUES ($1, $2, $3) RETURNING *', [data.email, data.displayName, data.passwordHash]);
+    return toUser(rows[0]);
+  }
+  async findByEmail(email: string): Promise<UserRecord | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM users WHERE email = $1', [email]);
+    return rows[0] ? toUser(rows[0]) : undefined;
+  }
+  async findById(id: string): Promise<UserRecord | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM users WHERE id = $1', [id]);
+    return rows[0] ? toUser(rows[0]) : undefined;
+  }
+  async list(): Promise<UserRecord[]> {
+    const { rows } = await this.pool.query('SELECT * FROM users ORDER BY created_at ASC');
+    return rows.map(toUser);
+  }
+  async search(query: string): Promise<UserRecord[]> {
+    // Parameterised ILIKE; the % wildcards are part of the bound value, not the SQL text.
+    const pattern = `%${query.trim()}%`;
+    const { rows } = await this.pool.query('SELECT * FROM users WHERE email ILIKE $1 OR display_name ILIKE $1 ORDER BY created_at ASC', [pattern]);
+    return rows.map(toUser);
+  }
+  async updateProfile(id: string, patch: Partial<Pick<UserRecord, 'displayName' | 'bio' | 'avatarUrl'>>): Promise<UserRecord | undefined> {
+    const sets: string[] = []; const vals: unknown[] = [];
+    if (patch.displayName !== undefined) { vals.push(patch.displayName); sets.push(`display_name = $${vals.length}`); }
+    if (patch.bio !== undefined) { vals.push(patch.bio); sets.push(`bio = $${vals.length}`); }
+    if (patch.avatarUrl !== undefined) { vals.push(patch.avatarUrl); sets.push(`avatar_url = $${vals.length}`); }
+    if (sets.length === 0) return this.findById(id);
+    vals.push(id);
+    const { rows } = await this.pool.query(`UPDATE users SET ${sets.join(', ')}, updated_at = now() WHERE id = $${vals.length} RETURNING *`, vals);
+    return rows[0] ? toUser(rows[0]) : undefined;
+  }
+  async updatePrivacy(id: string, patch: Partial<PrivacySettings>): Promise<PrivacySettings | undefined> {
+    const { rows } = await this.pool.query('UPDATE users SET privacy = privacy || $1::jsonb, updated_at = now() WHERE id = $2 RETURNING privacy', [JSON.stringify(patch), id]);
+    return rows[0]?.privacy;
+  }
+  async setRole(id: string, role: UserRole): Promise<UserRecord | undefined> {
+    const { rows } = await this.pool.query('UPDATE users SET role = $1, updated_at = now() WHERE id = $2 RETURNING *', [role, id]);
+    return rows[0] ? toUser(rows[0]) : undefined;
+  }
+  async setBanned(id: string, banned: boolean): Promise<UserRecord | undefined> {
+    const { rows } = await this.pool.query('UPDATE users SET banned = $1, updated_at = now() WHERE id = $2 RETURNING *', [banned, id]);
+    return rows[0] ? toUser(rows[0]) : undefined;
+  }
+  async setPlan(id: string, plan: string): Promise<UserRecord | undefined> {
+    const { rows } = await this.pool.query('UPDATE users SET plan = $1, updated_at = now() WHERE id = $2 RETURNING *', [plan, id]);
+    return rows[0] ? toUser(rows[0]) : undefined;
+  }
+  async block(blockerId: string, targetUserId: string, reason?: string): Promise<BlockRecord> {
+    const { rows } = await this.pool.query(
+      'INSERT INTO blocks (blocker_id, target_user_id, reason) VALUES ($1, $2, $3) ON CONFLICT (blocker_id, target_user_id) DO NOTHING RETURNING *',
+      [blockerId, targetUserId, reason ?? null],
+    );
+    if (rows[0]) return toBlock(rows[0]);
+    const existing = await this.pool.query('SELECT * FROM blocks WHERE blocker_id = $1 AND target_user_id = $2', [blockerId, targetUserId]);
+    return toBlock(existing.rows[0]);
+  }
+  async isBlocked(a: string, b: string): Promise<boolean> {
+    const { rows } = await this.pool.query('SELECT 1 FROM blocks WHERE (blocker_id = $1 AND target_user_id = $2) OR (blocker_id = $2 AND target_user_id = $1) LIMIT 1', [a, b]);
+    return rows.length > 0;
+  }
+  async report(reporterId: string, targetUserId: string, reason: string): Promise<ReportRecord> {
+    const { rows } = await this.pool.query('INSERT INTO reports (reporter_id, target_user_id, reason) VALUES ($1, $2, $3) RETURNING *', [reporterId, targetUserId, reason]);
+    return toReport(rows[0]);
+  }
+  async listReports(): Promise<ReportRecord[]> {
+    const { rows } = await this.pool.query('SELECT * FROM reports ORDER BY created_at ASC');
+    return rows.map(toReport);
+  }
+  async resolveReport(id: string, status: 'reviewed' | 'actioned'): Promise<ReportRecord | undefined> {
+    const { rows } = await this.pool.query('UPDATE reports SET status = $1 WHERE id = $2 RETURNING *', [status, id]);
+    return rows[0] ? toReport(rows[0]) : undefined;
+  }
+}
+
+export class PgConversationRepository implements ConversationRepository {
+  constructor(private readonly pool: Pool) {}
+  async create(input: { createdBy: string; type: Conversation['type']; title?: string; participants: Participant[] }): Promise<Conversation> {
+    const id = uuid();
+    await withTx(this.pool, async (client) => {
+      await client.query('INSERT INTO conversations (id, type, title, created_by) VALUES ($1, $2, $3, $4)', [id, input.type, input.title ?? null, input.createdBy]);
+      for (const p of input.participants) {
+        await client.query('INSERT INTO conversation_participants (conversation_id, user_id, role, joined_at) VALUES ($1, $2, $3, $4)', [id, p.userId, p.role, p.joinedAt]);
+      }
+    });
+    return { id, type: input.type, title: input.title, participants: [...input.participants], createdBy: input.createdBy, createdAt: new Date() };
+  }
+  private async loadParticipants(conversationId: string): Promise<Participant[]> {
+    const { rows } = await this.pool.query('SELECT user_id, role, joined_at FROM conversation_participants WHERE conversation_id = $1 ORDER BY joined_at ASC', [conversationId]);
+    return rows.map((r: any) => ({ userId: r.user_id, role: r.role, joinedAt: r.joined_at }));
+  }
+  async get(id: string): Promise<Conversation | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM conversations WHERE id = $1', [id]);
+    if (!rows[0]) return undefined;
+    return toConversation(rows[0], await this.loadParticipants(id));
+  }
+  async listForUser(userId: string): Promise<Conversation[]> {
+    const { rows } = await this.pool.query(
+      'SELECT c.* FROM conversations c JOIN conversation_participants p ON p.conversation_id = c.id WHERE p.user_id = $1 ORDER BY c.created_at ASC',
+      [userId],
+    );
+    return Promise.all(rows.map(async (r: any) => toConversation(r, await this.loadParticipants(r.id))));
+  }
+  async isParticipant(id: string, userId: string): Promise<boolean> {
+    const { rows } = await this.pool.query('SELECT 1 FROM conversation_participants WHERE conversation_id = $1 AND user_id = $2 LIMIT 1', [id, userId]);
+    return rows.length > 0;
+  }
+  async addParticipant(id: string, userId: string, role: Participant['role']): Promise<Conversation | undefined> {
+    await this.pool.query(
+      'INSERT INTO conversation_participants (conversation_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT (conversation_id, user_id) DO NOTHING',
+      [id, userId, role],
+    );
+    return this.get(id);
+  }
+}
+
+export class PgMessageRepository implements MessageRepository {
+  constructor(private readonly pool: Pool) {}
+  async create(input: { conversationId: string; senderId: string; type: Message['type']; content?: string; mediaId?: string; replyToId?: string }): Promise<Message> {
+    const { rows } = await this.pool.query(
+      'INSERT INTO messages (conversation_id, sender_id, type, content, media_id, reply_to_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
+      [input.conversationId, input.senderId, input.type, input.content ?? null, input.mediaId ?? null, input.replyToId ?? null],
+    );
+    return toMessage(rows[0]);
+  }
+  async findById(id: string): Promise<Message | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM messages WHERE id = $1', [id]);
+    return rows[0] ? toMessage(rows[0]) : undefined;
+  }
+  async list(conversationId: string, limit: number): Promise<Message[]> {
+    const { rows } = await this.pool.query(
+      'SELECT * FROM messages WHERE conversation_id = $1 AND deleted_at IS NULL ORDER BY created_at ASC LIMIT $2',
+      [conversationId, limit],
+    );
+    return rows.map(toMessage);
+  }
+  async updateContent(id: string, content: string): Promise<Message | undefined> {
+    const { rows } = await this.pool.query('UPDATE messages SET content = $1, edited_at = now() WHERE id = $2 RETURNING *', [content, id]);
+    return rows[0] ? toMessage(rows[0]) : undefined;
+  }
+  async softDelete(id: string): Promise<Message | undefined> {
+    const { rows } = await this.pool.query('UPDATE messages SET deleted_at = now(), content = NULL WHERE id = $1 RETURNING *', [id]);
+    return rows[0] ? toMessage(rows[0]) : undefined;
+  }
+  async addReader(id: string, userId: string): Promise<Message | undefined> {
+    const { rows } = await this.pool.query(
+      "UPDATE messages SET read_by = array_append(read_by, $1) WHERE id = $2 AND NOT (read_by @> ARRAY[$1]::uuid[]) RETURNING *",
+      [userId, id],
+    );
+    if (rows[0]) return toMessage(rows[0]);
+    return this.findById(id);
+  }
+  async search(query: string, conversationIds: string[], limit: number): Promise<Message[]> {
+    const normalized = normalizeArabicText(query);
+    if (!normalized || conversationIds.length === 0) return [];
+    // Ranked search over the normalised column (migration 002 adds
+    // `content_normalized`, the pg_trgm extension and the GIN indexes;
+    // this query fails on a database where 002 has not been applied —
+    // that is intentional: it must never silently fall back to ILIKE).
+    // `plainto_tsquery('simple', ...)` needs no language dictionary:
+    // Arabic has no Postgres text-search dictionary, so 'simple' (no
+    // stemming, no stop-words) is the correct configuration here.
+    // The % wildcards are part of the bound parameter, never SQL text.
+    const { rows } = await this.pool.query(
+      `SELECT * FROM messages
+        WHERE conversation_id = ANY($2)
+          AND deleted_at IS NULL
+          AND (
+            content_normalized ILIKE $1
+            OR similarity(content_normalized, $3) > 0.3
+          )
+        ORDER BY
+          ts_rank(to_tsvector('simple', COALESCE(content_normalized, '')), plainto_tsquery('simple', $3)) DESC,
+          similarity(content_normalized, $3) DESC,
+          created_at DESC
+        LIMIT $4`,
+      [`%${normalized}%`, conversationIds, normalized, limit],
+    );
+    return rows.map(toMessage);
+  }
+}
+
+export class PgSessionRepository implements SessionRepository {
+  constructor(private readonly pool: Pool) {}
+  async create(session: SessionRecord): Promise<SessionRecord> {
+    const { rows } = await this.pool.query(
+      'INSERT INTO sessions (id, user_id, device, refresh_token_hash, created_at, last_seen_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
+      [session.id, session.userId, session.device ?? null, session.refreshTokenHash, session.createdAt, session.lastSeenAt],
+    );
+    return toSession(rows[0]);
+  }
+  async findById(id: string): Promise<SessionRecord | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM sessions WHERE id = $1', [id]);
+    return rows[0] ? toSession(rows[0]) : undefined;
+  }
+  async deleteById(id: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query('DELETE FROM sessions WHERE id = $1', [id]);
+    return (rowCount ?? 0) > 0;
+  }
+  async listByUser(userId: string): Promise<SessionRecord[]> {
+    const { rows } = await this.pool.query('SELECT * FROM sessions WHERE user_id = $1 ORDER BY created_at DESC', [userId]);
+    return rows.map(toSession);
+  }
+}
+
+export class PgMediaRepository implements MediaRepository {
+  constructor(private readonly pool: Pool) {}
+  async create(input: { s3Key: string; ownerId: string; mimeType: string; fileName: string; fileSizeBytes: number; mediaType: MediaType }): Promise<MediaAsset> {
+    const { rows } = await this.pool.query(
+      "INSERT INTO media_assets (s3_key, owner_id, media_type, mime_type, file_name, file_size_bytes, status) VALUES ($1, $2, $3, $4, $5, $6, 'uploading') RETURNING *",
+      [input.s3Key, input.ownerId, input.mediaType, input.mimeType, input.fileName, input.fileSizeBytes],
+    );
+    return toMediaAsset(rows[0]);
+  }
+  async findById(id: string): Promise<MediaAsset | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM media_assets WHERE id = $1', [id]);
+    return rows[0] ? toMediaAsset(rows[0]) : undefined;
+  }
+  async findByS3Key(s3Key: string): Promise<MediaAsset | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM media_assets WHERE s3_key = $1', [s3Key]);
+    return rows[0] ? toMediaAsset(rows[0]) : undefined;
+  }
+  async listByOwner(ownerId: string): Promise<MediaAsset[]> {
+    const { rows } = await this.pool.query('SELECT * FROM media_assets WHERE owner_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC', [ownerId]);
+    return rows.map(toMediaAsset);
+  }
+  private async setStatus(id: string, status: string): Promise<MediaAsset | undefined> {
+    const { rows } = await this.pool.query('UPDATE media_assets SET status = $1, updated_at = now() WHERE id = $2 RETURNING *', [status, id]);
+    return rows[0] ? toMediaAsset(rows[0]) : undefined;
+  }
+  async markReady(id: string): Promise<MediaAsset | undefined> { return this.setStatus(id, 'ready'); }
+  async markFailed(id: string): Promise<MediaAsset | undefined> { return this.setStatus(id, 'failed'); }
+  async softDelete(id: string): Promise<MediaAsset | undefined> {
+    const { rows } = await this.pool.query("UPDATE media_assets SET status = 'deleted', deleted_at = now(), updated_at = now() WHERE id = $1 RETURNING *", [id]);
+    return rows[0] ? toMediaAsset(rows[0]) : undefined;
+  }
+  async attachToMessage(messageId: string, mediaAssetId: string, position = 0): Promise<Attachment> {
+    const { rows } = await this.pool.query(
+      'INSERT INTO attachments (message_id, media_asset_id, position) VALUES ($1, $2, $3) RETURNING *',
+      [messageId, mediaAssetId, position],
+    );
+    return toAttachment(rows[0]);
+  }
+  async listAttachments(messageId: string): Promise<Attachment[]> {
+    const { rows } = await this.pool.query('SELECT * FROM attachments WHERE message_id = $1 ORDER BY position ASC', [messageId]);
+    return rows.map(toAttachment);
+  }
+}
+
+/**
+ * Postgres UsageStore for the AI gateway (table `ai_usage`).
+ * Added in Phase 3–4 without changing any adapter behaviour: UsageService
+ * keeps the same interface; only the store behind it changes when
+ * DATABASE_URL is set. `agent_id` / `conversation_id` / `request_id` are
+ * stored in the extra nullable columns added to 001_init.sql in this phase.
+ */
+export class PgUsageStore implements UsageStore {
+  constructor(private readonly pool: Pool) {}
+
+  async record(record: Omit<UsageRecord, 'id' | 'createdAt'>): Promise<UsageRecord> {
+    const { rows } = await this.pool.query(
+      'INSERT INTO ai_usage (user_id, agent_id, conversation_id, provider, model, prompt_tokens, completion_tokens, estimated_cost_usd, request_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *',
+      [record.userId, record.agentId ?? null, record.conversationId ?? null, record.provider, record.model, record.promptTokens, record.completionTokens, record.estimatedCostUsd, record.requestId ?? null],
+    );
+    return toUsage(rows[0]);
+  }
+
+  async sumForUser(userId: string, from: Date, to: Date) { return this.sum('user_id = $1', [userId, from, to]); }
+  async sumForAgent(agentId: string, from: Date, to: Date) { return this.sum('agent_id = $1', [agentId, from, to]); }
+  async sumAll(from: Date, to: Date) { return this.sum('TRUE', [from, to]); }
+
+  async listAll(): Promise<UsageRecord[]> {
+    const { rows } = await this.pool.query('SELECT * FROM ai_usage ORDER BY created_at ASC');
+    return rows.map(toUsage);
+  }
+
+  private async sum(where: string, params: unknown[]) {
+    const { rows } = await this.pool.query(
+      `SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0)::bigint AS tokens, COALESCE(SUM(estimated_cost_usd), 0) AS cost, COUNT(*)::bigint AS n FROM ai_usage WHERE ${where} AND created_at >= $${params.length - 1} AND created_at <= $${params.length}`,
+      params,
+    );
+    return { totalTokens: Number(rows[0].tokens), estimatedCostUsd: parseFloat(rows[0].cost ?? '0'), requestCount: Number(rows[0].n) };
+  }
+}

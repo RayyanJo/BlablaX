@@ -1,0 +1,87 @@
+import { Logger } from '@nestjs/common';
+import { ConnectedSocket, MessageBody, OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
+import { Inject } from '@nestjs/common';
+import { Server, Socket } from 'socket.io';
+import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
+import { MessagesService } from '../messages/messages.service';
+import { PRESENCE_STORE } from '../database/repositories';
+import type { PresenceStore } from '../database/presence-store';
+/**
+ * Realtime gateway (Socket.IO). Rooms: `conversation:<id>`. Auth: JWT in
+ * `auth.token` on handshake; unauthenticated sockets are rejected.
+ *
+ * Presence lives in the injected PresenceStore: Redis (`blablax:presence:*`)
+ * when REDIS_URL is set (shared across instances), otherwise the
+ * clearly-labelled in-memory fallback (process-local, lost on restart).
+ * Presence operations are best-effort: a Redis failure is logged and the
+ * socket still connects/disconnects — presence is never faked from a
+ * store that did not confirm it.
+ * Offline queue: on connect, queued messages for that user are drained
+ * from the MessagesService's OfflineQueueStore (Redis when configured)
+ * and emitted once.
+ */
+@WebSocketGateway({
+  cors: {
+    // Same allow-list as HTTP CORS (CORS_ORIGINS env, localhost
+    // default) — the previous `origin: true` accepted any origin.
+    origin: (process.env.CORS_ORIGINS || 'http://localhost:3000').split(',').map((s) => s.trim()).filter(Boolean),
+    credentials: true,
+  },
+})
+export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit {
+  @WebSocketServer() server!: Server;
+  private readonly logger = new Logger(RealtimeGateway.name);
+  constructor(
+    private readonly jwt: JwtService,
+    private readonly config: ConfigService,
+    private readonly messages: MessagesService,
+    @Inject(PRESENCE_STORE) private readonly presence: PresenceStore,
+  ) {}
+  /**
+   * Handshake auth (Phase 9–10): the JWT is verified in a Socket.IO
+   * middleware BEFORE the socket connects, so an unauthenticated
+   * client gets `connect_error` and never observes a `connect`
+   * event. handleConnection re-verifies as defence-in-depth (and is
+   * what the class-level unit tests exercise with fake sockets,
+   * which never pass through this middleware).
+   */
+  afterInit(server: Server) {
+    server.use((socket: Socket, next: (err?: Error) => void) => {
+      const token = (socket.handshake.auth?.token as string) || '';
+      try {
+        const payload = this.jwt.verify(token, { secret: this.config.get('jwt.accessSecret') });
+        socket.data.userId = payload.sub;
+        next();
+      } catch {
+        next(new Error('Authentication required'));
+      }
+    });
+  }
+  async handleConnection(client: Socket) {
+    const token = (client.handshake.auth?.token as string) || '';
+    try { const payload = this.jwt.verify(token, { secret: this.config.get('jwt.accessSecret') }); client.data.userId = payload.sub; } catch { this.logger.warn(`socket rejected: bad token`); client.disconnect(true); return; }
+    const userId: string = client.data.userId;
+    try { await this.presence.markOnline(userId, client.id); } catch (err) { this.logger.warn(`presence markOnline failed for ${userId}: ${(err as Error).message}`); }
+    this.server.emit('presence', { userId, online: true });
+    try {
+      const queued = await this.messages.drainOfflineQueue(userId);
+      if (queued.length) client.emit('messages:offline', queued);
+    } catch (err) { this.logger.warn(`offline-queue drain failed for ${userId}: ${(err as Error).message}`); }
+    this.logger.log(`user ${userId} connected (${client.id})`);
+  }
+  async handleDisconnect(client: Socket) {
+    const userId: string | undefined = client.data.userId;
+    if (!userId) return;
+    try { await this.presence.markOffline(userId, client.id); } catch (err) { this.logger.warn(`presence markOffline failed for ${userId}: ${(err as Error).message}`); return; }
+    let online = false;
+    try { online = await this.presence.isOnline(userId); } catch (err) { this.logger.warn(`presence isOnline failed for ${userId}: ${(err as Error).message}`); }
+    if (!online) this.server.emit('presence', { userId, online: false });
+  }
+  @SubscribeMessage('conversation:join') join(@ConnectedSocket() client: Socket, @MessageBody() data: { conversationId: string }) { client.join(`conversation:${data.conversationId}`); return { ok: true, room: data.conversationId }; }
+  @SubscribeMessage('typing') typing(@ConnectedSocket() client: Socket, @MessageBody() data: { conversationId: string; typing: boolean }) { client.to(`conversation:${data.conversationId}`).emit('typing', { userId: client.data.userId, typing: data.typing }); }
+  emitMessage(conversationId: string, message: unknown) { this.server.to(`conversation:${conversationId}`).emit('message:new', message); }
+  async isOnline(userId: string): Promise<boolean> {
+    try { return await this.presence.isOnline(userId); } catch (err) { this.logger.warn(`presence isOnline failed for ${userId}: ${(err as Error).message}`); return false; }
+  }
+}

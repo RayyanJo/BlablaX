@@ -1,0 +1,8 @@
+# Localization configuration.
+# Generated files live in lib/l10n/gen — they are generated, do not hand-write them.
+arb-dir: lib/l10n
+template-arb-file: app_en.arb
+output-localization-file: app_localizations.dart
+nullable-getter: false
+synthetic-package: false
+output-dir: lib/l10n/gen
