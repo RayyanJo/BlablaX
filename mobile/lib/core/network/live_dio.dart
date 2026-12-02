@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../storage/secure_storage_service.dart';
+import 'retry_interceptor.dart';
 
 /// Dio pointed at the BlablaX backend.
 ///
@@ -23,8 +24,12 @@ Dio buildLiveDio({SecureStorageService? secureStorage}) {
         'BLABLAX_API_URL',
         defaultValue: 'http://localhost:3000',
       ),
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 30),
+      // Generous timeouts for slow connections and for the free tier's
+      // cold start (the first request after ~15 min idle can take ~50 s
+      // while the host wakes the service). DNS failures are retried by
+      // [RetryOnConnectionErrorInterceptor] below.
+      connectTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(seconds: 60),
       headers: const <String, String>{
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -42,5 +47,8 @@ Dio buildLiveDio({SecureStorageService? secureStorage}) {
       },
     ),
   );
+  // Added last so its onError runs first: retry DNS/connection failures
+  // (up to 3 attempts) before the error reaches the caller.
+  dio.interceptors.add(RetryOnConnectionErrorInterceptor(dio));
   return dio;
 }

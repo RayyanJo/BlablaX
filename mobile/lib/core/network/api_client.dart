@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import '../constants/app_constants.dart';
 import '../errors/app_exceptions.dart';
 import '../storage/secure_storage_service.dart';
+import 'retry_interceptor.dart';
 
 /// Dio HTTP client for the BlablaX API.
 ///
@@ -16,8 +17,10 @@ class ApiClient {
             Dio(
               BaseOptions(
                 baseUrl: ApiConfig.baseUrl,
-                connectTimeout: const Duration(seconds: 15),
-                receiveTimeout: const Duration(seconds: 30),
+                // Generous timeouts for slow connections and for the free
+                // tier's cold start (see live_dio.dart for the reasoning).
+                connectTimeout: const Duration(seconds: 30),
+                receiveTimeout: const Duration(seconds: 60),
                 headers: const {
                   'Content-Type': 'application/json',
                   'Accept': 'application/json',
@@ -57,6 +60,9 @@ class ApiClient {
         },
       ),
     );
+    // Added last so its onError runs first: retry DNS/connection failures
+    // (up to 3 attempts) before the error reaches the caller.
+    _dio.interceptors.add(RetryOnConnectionErrorInterceptor(_dio));
   }
 
   final Dio _dio;
