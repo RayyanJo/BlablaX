@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- INTERNET was missing from the main manifest: only the
+         debug/profile manifests declared it, so DEBUG builds could use
+         the network but RELEASE builds could not open any socket at all
+         (Dart reports that as "Failed host lookup"). Found 2026-12-02
+         by Ibrahim; verified with aapt2 on the release APKs. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="blablax"
         android:name="${applicationName}"
