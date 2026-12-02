@@ -73,6 +73,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: blablax-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          # NOTE: `defaults.run.working-directory` applies only to `run`
+          # steps. A `uses` step resolves paths from the repo root, so
+          # the APK path needs the `mobile/` prefix (run 46865645341
+          # built the APK fine but the upload found no file).
+          path: mobile/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
           retention-days: 30
