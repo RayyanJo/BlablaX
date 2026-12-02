@@ -5,6 +5,13 @@
          (Dart reports that as "Failed host lookup"). Found 2026-12-02
          by Ibrahim; verified with aapt2 on the release APKs. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Camera: video calls (WebRTC) and the camera button in chat.
+         Was also missing; the call screen already has a camera toggle. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <!-- Push notifications (Firebase, upcoming step): declared now so
+         the permission exists when push is wired; the app asks the
+         user at runtime on Android 13+. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application
         android:label="blablax"
         android:name="${applicationName}"
