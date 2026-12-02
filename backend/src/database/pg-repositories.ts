@@ -31,7 +31,7 @@ import type { UsageStore, UsageRecord } from '../ai/usage.service';
 /* ---------- row mappers (snake_case -> camelCase) ---------- */
 
 function toUser(row: any): UserRecord {
-  return { id: row.id, email: row.email, displayName: row.display_name, bio: row.bio ?? undefined, avatarUrl: row.avatar_url ?? undefined, role: row.role, plan: row.plan ?? 'free', passwordHash: row.password_hash, privacy: row.privacy, createdAt: row.created_at, banned: row.banned };
+  return { id: row.id, email: row.email, displayName: row.display_name, bio: row.bio ?? undefined, avatarUrl: row.avatar_url ?? undefined, role: row.role, plan: row.plan ?? 'free', passwordHash: row.password_hash ?? null, privacy: row.privacy, createdAt: row.created_at, banned: row.banned, googleId: row.google_id ?? undefined, provider: row.provider ?? 'email' };
 }
 function toBlock(row: any): BlockRecord {
   return { id: row.id, blockerId: row.blocker_id, targetUserId: row.target_user_id, reason: row.reason ?? undefined, createdAt: row.created_at };
@@ -68,12 +68,20 @@ async function withTx<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Pr
 
 export class PgUserRepository implements UserRepository {
   constructor(private readonly pool: Pool) {}
-  async create(data: { email: string; displayName: string; passwordHash: string }): Promise<UserRecord> {
-    const { rows } = await this.pool.query('INSERT INTO users (email, display_name, password_hash) VALUES ($1, $2, $3) RETURNING *', [data.email, data.displayName, data.passwordHash]);
+  async create(data: { email: string; displayName: string; passwordHash?: string | null; googleId?: string; provider?: string }): Promise<UserRecord> {
+    const { rows } = await this.pool.query('INSERT INTO users (email, display_name, password_hash, google_id, provider) VALUES ($1, $2, $3, $4, $5) RETURNING *', [data.email, data.displayName, data.passwordHash ?? null, data.googleId ?? null, data.provider ?? 'email']);
     return toUser(rows[0]);
   }
   async findByEmail(email: string): Promise<UserRecord | undefined> {
     const { rows } = await this.pool.query('SELECT * FROM users WHERE email = $1', [email]);
+    return rows[0] ? toUser(rows[0]) : undefined;
+  }
+  async findByGoogleId(googleId: string): Promise<UserRecord | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM users WHERE google_id = $1', [googleId]);
+    return rows[0] ? toUser(rows[0]) : undefined;
+  }
+  async linkGoogleId(id: string, googleId: string): Promise<UserRecord | undefined> {
+    const { rows } = await this.pool.query("UPDATE users SET google_id = $1, provider = 'google', updated_at = now() WHERE id = $2 RETURNING *", [googleId, id]);
     return rows[0] ? toUser(rows[0]) : undefined;
   }
   async findById(id: string): Promise<UserRecord | undefined> {

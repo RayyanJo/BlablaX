@@ -1,5 +1,5 @@
 /**
- * BlablaX — `npm run migrate`: applies migrations 001 and 002 to Postgres,
+ * BlablaX — `npm run migrate`: applies migrations 001, 002 and 003 to Postgres,
  * in order.
  *
  * - 001_init.sql: base tables (users, conversations, messages, ...).
@@ -8,6 +8,9 @@
  *   (CREATE EXTENSION / ADD COLUMN / CREATE INDEX ... IF NOT EXISTS).
  *   Until 002 is applied, PgMessageRepository.search fails loudly, so
  *   the Render build runs this script on every deploy.
+ * - 003_google_auth.sql: Google sign-in — `google_id` + `provider` on
+ *   users, `password_hash` nullable (Google accounts have no password).
+ *   Idempotent (IF NOT EXISTS / DROP NOT NULL no-op on re-run).
  *
  * Usage:  DATABASE_URL=postgres://blablax:<password>@localhost:5432/blablax npm run migrate
  * (or `docker compose up` — the compose stack applies 001 on first start.)
@@ -21,7 +24,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Pool } from 'pg';
 
-const MIGRATIONS = ['001_init.sql', '002_search_trgm.sql'];
+const MIGRATIONS = ['001_init.sql', '002_search_trgm.sql', '003_google_auth.sql'];
 
 async function main(): Promise<void> {
   const url = process.env.DATABASE_URL;

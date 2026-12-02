@@ -50,6 +50,14 @@ export default () => ({
     apnsTeamId: process.env.APNS_TEAM_ID || '',
     apnsKeyP8: process.env.APNS_KEY_P8 || '',
   },
+  // Google sign-in ("Continue with Google"): the OAuth WEB client id from
+  // Google Cloud Console. Empty = Google sign-in is not configured —
+  // POST /auth/google refuses with 503 rather than accepting a token
+  // whose audience it cannot check (see src/auth/auth.service.ts).
+  // The Android OAuth client (package com.blablax.blablax + the release
+  // keystore SHA-1) is what lets the app show the account picker; this
+  // WEB client id is the token audience the backend checks.
+  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   // 2FA (Phase 9–10): key that encrypts TOTP secrets at rest (AES-256-GCM).
   // Must be 64 hex chars (32 bytes). Empty = an ephemeral per-process key
   // is generated at boot: 2FA then works within one run but secrets are

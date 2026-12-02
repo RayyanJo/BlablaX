@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../providers/auth_provider.dart';
+import '../widgets/google_sign_in_button.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -41,6 +42,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         // The error is shown inline below from authProvider state.
         break;
     }
+  }
+
+  Future<void> _signInWithGoogle() async {
+    final bool ok =
+        await ref.read(authProvider.notifier).signInWithGoogle();
+    if (!mounted) return;
+    if (ok) {
+      context.go('/chat');
+    }
+    // On failure the error is shown inline below from authProvider state;
+    // a cancelled account picker is silent by design.
   }
 
   @override
@@ -150,6 +162,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 TextButton(
                   onPressed: isLoading ? null : () => context.go('/register'),
                   child: const Text("Don't have an account? Create one"),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: <Widget>[
+                    const Expanded(child: Divider()),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Text(
+                        'or',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ),
+                    const Expanded(child: Divider()),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                GoogleSignInButton(
+                  isLoading: isLoading,
+                  onPressed: _signInWithGoogle,
                 ),
               ],
             ),

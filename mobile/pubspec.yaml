@@ -24,6 +24,10 @@ dependencies:
   flutter_secure_storage: 9.2.2
   cached_network_image: 3.4.1
   flutter_dotenv: 5.2.1
+  # Google sign-in ("Continue with Google"): native account picker on
+  # Android; the app sends the Google ID token to POST /auth/google.
+  # 6.2.1 is the last line that supports Flutter 3.24 (7.x needs newer).
+  google_sign_in: ^6.2.1
   flutter_webrtc: 0.11.7
   record: ^6.2.1
   shared_preferences: 2.3.2

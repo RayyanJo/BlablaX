@@ -3,7 +3,7 @@ import { USER_REPOSITORY, UserRepository } from '../database/repositories';
 import { isPlanName } from '../subscriptions/plans';
 export type UserRole = 'user' | 'moderator' | 'admin';
 export interface PrivacySettings { showLastSeen: boolean; allowAiInGroups: boolean; allowMessagesFromStrangers: boolean; }
-export interface UserRecord { id: string; email: string; displayName: string; bio?: string; avatarUrl?: string; role: UserRole; passwordHash: string; privacy: PrivacySettings; createdAt: Date; banned?: boolean; /** Subscription plan; 'free' when unset. Quota dimensions only — no prices (see src/subscriptions/plans.ts). */ plan?: string; }
+export interface UserRecord { id: string; email: string; displayName: string; bio?: string; avatarUrl?: string; role: UserRole; /** Null for Google-only accounts (no password). */ passwordHash: string | null; privacy: PrivacySettings; createdAt: Date; banned?: boolean; /** Subscription plan; 'free' when unset. Quota dimensions only — no prices (see src/subscriptions/plans.ts). */ plan?: string; /** Google `sub` for accounts created or linked via Google sign-in. */ googleId?: string; /** 'email' (default) or 'google'. */ provider?: string; }
 export interface BlockRecord { id: string; blockerId: string; targetUserId: string; reason?: string; createdAt: Date; }
 export interface ReportRecord { id: string; reporterId: string; targetUserId: string; reason: string; createdAt: Date; status: 'open' | 'reviewed' | 'actioned'; }
 /**
@@ -14,10 +14,12 @@ export interface ReportRecord { id: string; reporterId: string; targetUserId: st
 @Injectable()
 export class UsersService {
   constructor(@Inject(USER_REPOSITORY) private readonly repo: UserRepository) {}
-  create(data: { email: string; displayName: string; passwordHash: string }): Promise<UserRecord> {
+  create(data: { email: string; displayName: string; passwordHash?: string | null; googleId?: string; provider?: string }): Promise<UserRecord> {
     return this.repo.create(data);
   }
   findByEmail(email: string): Promise<UserRecord | undefined> { return this.repo.findByEmail(email); }
+  findByGoogleId(googleId: string): Promise<UserRecord | undefined> { return this.repo.findByGoogleId(googleId); }
+  linkGoogleId(id: string, googleId: string): Promise<UserRecord | undefined> { return this.repo.linkGoogleId(id, googleId); }
   findById(id: string): Promise<UserRecord | undefined> { return this.repo.findById(id); }
   list(): Promise<UserRecord[]> { return this.repo.list(); }
   /** Case-insensitive match on email / displayName. */

@@ -23,12 +23,16 @@ export class InMemoryUserRepository implements UserRepository {
   private readonly blocks = new Map<string, BlockRecord>();
   private readonly reports: ReportRecord[] = [];
 
-  async create(data: { email: string; displayName: string; passwordHash: string }): Promise<UserRecord> {
-    const user: UserRecord = { id: uuid(), email: data.email, displayName: data.displayName, role: 'user', plan: 'free', passwordHash: data.passwordHash, privacy: { showLastSeen: true, allowAiInGroups: false, allowMessagesFromStrangers: true }, createdAt: new Date() };
+  async create(data: { email: string; displayName: string; passwordHash?: string | null; googleId?: string; provider?: string }): Promise<UserRecord> {
+    const user: UserRecord = { id: uuid(), email: data.email, displayName: data.displayName, role: 'user', plan: 'free', passwordHash: data.passwordHash ?? null, privacy: { showLastSeen: true, allowAiInGroups: false, allowMessagesFromStrangers: true }, createdAt: new Date(), googleId: data.googleId, provider: data.provider ?? 'email' };
     this.users.set(user.id, user);
     return user;
   }
   async findByEmail(email: string): Promise<UserRecord | undefined> { return [...this.users.values()].find((u) => u.email === email); }
+  async findByGoogleId(googleId: string): Promise<UserRecord | undefined> { return [...this.users.values()].find((u) => u.googleId === googleId); }
+  async linkGoogleId(id: string, googleId: string): Promise<UserRecord | undefined> {
+    const u = this.users.get(id); if (!u) return undefined; u.googleId = googleId; u.provider = 'google'; return u;
+  }
   async findById(id: string): Promise<UserRecord | undefined> { return this.users.get(id); }
   async list(): Promise<UserRecord[]> { return [...this.users.values()]; }
   async search(query: string): Promise<UserRecord[]> {

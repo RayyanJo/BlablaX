@@ -30,8 +30,12 @@ export const PRESENCE_STORE = 'PRESENCE_STORE';
 export const OFFLINE_QUEUE_STORE = 'OFFLINE_QUEUE_STORE';
 
 export interface UserRepository {
-  create(data: { email: string; displayName: string; passwordHash: string }): Promise<UserRecord>;
+  create(data: { email: string; displayName: string; passwordHash?: string | null; googleId?: string; provider?: string }): Promise<UserRecord>;
   findByEmail(email: string): Promise<UserRecord | undefined>;
+  /** Find by the Google `sub` (google_id). Undefined when never linked. */
+  findByGoogleId(googleId: string): Promise<UserRecord | undefined>;
+  /** Link a Google identity to an existing account (sets google_id + provider). */
+  linkGoogleId(id: string, googleId: string): Promise<UserRecord | undefined>;
   findById(id: string): Promise<UserRecord | undefined>;
   list(): Promise<UserRecord[]>;
   /** Case-insensitive match on email / displayName (Pg: ILIKE). */

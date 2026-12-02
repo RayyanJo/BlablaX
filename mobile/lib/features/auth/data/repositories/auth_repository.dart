@@ -28,6 +28,11 @@ abstract class AuthRepository {
     required String password,
   });
 
+  /// Signs in with a Google ID token (from the native Google account
+  /// picker). The backend verifies the token and creates or links the
+  /// account; returns the same session shape as [login]/[register].
+  Future<AuthSession> loginWithGoogle({required String idToken});
+
   Future<void> logout({required String refreshToken});
 
   Future<AuthSession> refreshSession({
@@ -98,6 +103,20 @@ class AuthRepositoryImpl implements AuthRepository {
           'displayName': displayName,
           'password': password,
         },
+      );
+      return AuthSession.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<AuthSession> loginWithGoogle({required String idToken}) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.post<Map<String, dynamic>>(
+        '/auth/google',
+        data: <String, dynamic>{'idToken': idToken},
       );
       return AuthSession.fromJson(res.data ?? <String, dynamic>{});
     } on DioException catch (e) {

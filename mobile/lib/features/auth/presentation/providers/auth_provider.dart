@@ -1,5 +1,7 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/network/live_dio.dart';
 import 'package:blablax/core/storage/secure_storage_service.dart';
@@ -166,6 +168,69 @@ class AuthNotifier extends StateNotifier<AuthState> {
         error: 'Something went wrong. Please try again.',
       );
       return LoginOutcome.failed;
+    }
+  }
+
+  /// Signs in with Google ("Continue with Google").
+  /// Opens the native account picker; on success the Google ID token is
+  /// sent to POST /auth/google and the session is stored exactly like
+  /// the email login (same secure-storage flow, no second mechanism).
+  /// Returns true on success. A user-cancelled account picker returns
+  /// false silently (no error banner); real failures set [AuthState.error].
+  Future<bool> signInWithGoogle() async {
+    // The WEB OAuth client id from Google Cloud Console, baked in by CI
+    // with --dart-define GOOGLE_WEB_CLIENT_ID. Empty until Ibrahim
+    // creates the OAuth client and the value is configured.
+    const String webClientId = String.fromEnvironment(
+      'GOOGLE_WEB_CLIENT_ID',
+      defaultValue: '',
+    );
+    if (webClientId.isEmpty) {
+      state = const AuthState.unauthenticated(
+        error: 'Google sign-in is not set up yet.',
+      );
+      return false;
+    }
+    state = AuthState.loading(user: state.user);
+    try {
+      final GoogleSignInAccount? account =
+          await GoogleSignIn(serverClientId: webClientId).signIn();
+      if (account == null) {
+        // User dismissed the account picker — not an error.
+        state = const AuthState.unauthenticated();
+        return false;
+      }
+      final GoogleSignInAuthentication auth = await account.authentication;
+      final String? idToken = auth.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        state = const AuthState.unauthenticated(
+          error: 'Google did not return a sign-in token. Please try again.',
+        );
+        return false;
+      }
+      final AuthSession session =
+          await _repository.loginWithGoogle(idToken: idToken);
+      await _persist(session);
+      state = AuthState.authenticated(session.user);
+      return true;
+    } on AppException catch (e) {
+      state = AuthState.unauthenticated(error: e.message);
+      return false;
+    } on PlatformException catch (e) {
+      // ApiException 10 (DEVELOPER_ERROR) means the Android OAuth client
+      // for this package + signing key is missing in Google Cloud.
+      final String detail = e.toString();
+      state = AuthState.unauthenticated(
+        error: detail.contains('ApiException: 10')
+            ? 'Google sign-in is not configured for this app yet.'
+            : 'Google sign-in failed. Please try again.',
+      );
+      return false;
+    } catch (_) {
+      state = const AuthState.unauthenticated(
+        error: 'Google sign-in failed. Please try again.',
+      );
+      return false;
     }
   }
 

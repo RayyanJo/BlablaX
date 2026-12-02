@@ -5,6 +5,8 @@ import * as bcrypt from 'bcryptjs';
 import { v4 as uuid } from 'uuid';
 import { UsersService, UserRecord } from '../users/users.service';
 import { SESSION_REPOSITORY, SessionRepository } from '../database/repositories';
+/** Decoded payload of Google's tokeninfo response (only the fields we check). */
+export interface GoogleTokenInfo { iss: string; aud: string; sub: string; email: string; email_verified?: boolean | string; name?: string; exp?: number | string; }
 import { TwoFactorService, TwoFactorSetupResult } from './two-factor.service';
 import { SecurityAuditService } from '../common/security/security-audit.service';
 export interface TokenPair { accessToken: string; refreshToken: string; userId: string; }
@@ -82,9 +84,68 @@ export class AuthService {
     if (!ok) throw new UnauthorizedException('Invalid two-factor code');
     return { user, tokens: await this.issueTokens(user, device) };
   }
+  /**
+   * Google sign-in ("Continue with Google").
+   * Verifies the Google ID token against Google's tokeninfo endpoint and
+   * checks issuer, audience (the configured GOOGLE_CLIENT_ID) and that
+   * the email is verified. Provisioning: existing Google `sub` wins,
+   * then an existing account with the same email is linked to the Google
+   * identity, otherwise a new Google account (role `user`, no password)
+   * is created. Issues the same access+refresh pair as `login`.
+   * Google's own authentication (including its 2FA) already verified the
+   * user, so no app-level TOTP challenge is issued for Google sign-in.
+   * Fails closed with 503 when GOOGLE_CLIENT_ID is not configured.
+   */
+  async loginWithGoogle(idToken: string): Promise<{ user: UserRecord; tokens: TokenPair }> {
+    const clientId = this.config.get<string>('googleClientId');
+    if (!clientId) {
+      throw new HttpException(
+        { message: 'Google sign-in is not configured (GOOGLE_CLIENT_ID is not set)', code: 'google_not_configured' },
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+    const info = await this.verifyGoogleIdToken(idToken);
+    if (info.iss !== 'accounts.google.com' && info.iss !== 'https://accounts.google.com') throw new UnauthorizedException('Invalid Google token');
+    if (info.aud !== clientId) throw new UnauthorizedException('Invalid Google token');
+    if (!(info.email_verified === true || info.email_verified === 'true')) throw new UnauthorizedException('Invalid Google token');
+    if (!info.sub || !info.email) throw new UnauthorizedException('Invalid Google token');
+    if (info.exp !== undefined && Number(info.exp) * 1000 < Date.now()) throw new UnauthorizedException('Invalid Google token');
+    let user = await this.users.findByGoogleId(info.sub);
+    if (!user) {
+      user = await this.users.findByEmail(info.email);
+      if (user) {
+        const linked = await this.users.linkGoogleId(user.id, info.sub);
+        if (linked) user = linked;
+      }
+    }
+    if (!user) {
+      const displayName = (info.name ?? '').trim() || info.email.split('@')[0];
+      user = await this.users.create({ email: info.email, displayName, passwordHash: null, googleId: info.sub, provider: 'google' });
+    }
+    return { user, tokens: await this.issueTokens(user, 'google') };
+  }
+  /** Verifies a Google ID token via Google's tokeninfo endpoint (no SDK). */
+  private async verifyGoogleIdToken(idToken: string): Promise<GoogleTokenInfo> {
+    const url = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`;
+    let res: Response;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10_000);
+      try { res = await fetch(url, { signal: controller.signal }); } finally { clearTimeout(timer); }
+    } catch {
+      throw new HttpException(
+        { message: 'Could not verify the Google token', code: 'google_verification_failed' },
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
+    if (!res.ok) throw new UnauthorizedException('Invalid Google token');
+    return (await res.json()) as GoogleTokenInfo;
+  }
   private async validateCredentials(email: string, password: string): Promise<UserRecord> {
     const user = await this.users.findByEmail(email);
-    if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+    // Google-only accounts have a null passwordHash and can never log in
+    // with a password — bcrypt.compare(null) would throw, so guard first.
+    if (!user || !user.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) {
       this.securityAudit?.append('auth.login_failed', email, {
         reason: user ? 'wrong_password' : 'unknown_account',
       });
