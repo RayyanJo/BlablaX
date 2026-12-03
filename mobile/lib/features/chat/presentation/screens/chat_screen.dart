@@ -1018,9 +1018,9 @@ class _InputBarState extends State<_InputBar> {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
-          BlablaXSpace.md,
           BlablaXSpace.xs,
-          BlablaXSpace.md,
+          BlablaXSpace.xs,
+          BlablaXSpace.xs,
           BlablaXSpace.sm,
         ),
         child: Row(
@@ -1059,11 +1059,11 @@ class _InputBarState extends State<_InputBar> {
                             Directionality.of(context),
                         // Auto-expanding composer: a single-line field
                         // clipped long messages so the user could not see
-                        // what they were typing. Grows to 5 lines, then
+                        // what they were typing. Grows to 7 lines, then
                         // scrolls internally; Enter inserts a newline and
                         // sending stays on the send button.
                         minLines: 1,
-                        maxLines: 5,
+                        maxLines: 7,
                         keyboardType: TextInputType.multiline,
                         textInputAction: TextInputAction.newline,
                         decoration: InputDecoration(
@@ -1141,9 +1141,9 @@ class VoiceReviewBar extends StatelessWidget {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
-          BlablaXSpace.md,
           BlablaXSpace.xs,
-          BlablaXSpace.md,
+          BlablaXSpace.xs,
+          BlablaXSpace.xs,
           BlablaXSpace.sm,
         ),
         child: Row(
