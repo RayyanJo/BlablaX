@@ -89,6 +89,14 @@
   "archivedEmpty": "No archived chats",
   "archivedEmptyHint": "Archived chats will appear here.",
   "aiChatLabel": "AI chat",
+  "dolphinMessage": "🐬 Dolphin",
+  "dolphinSend": "Send a dolphin",
+  "emptyChatsHint": "Start a new chat — or send a dolphin to say hello.",
+  "emptyMessages": "No messages yet",
+  "emptyMessagesHint": "Say hello — or send a dolphin.",
+  "searchInChat": "Search in chat",
+  "searchNoMatches": "No matches in this chat",
+  "splashSlogan": "Talk beyond words.",
   "lastSeen": "Last seen {time}",
   "@lastSeen": {
     "placeholders": {

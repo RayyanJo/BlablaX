@@ -89,6 +89,14 @@
   "archivedEmpty": "لا توجد محادثات مؤرشفة",
   "archivedEmptyHint": "ستظهر المحادثات المؤرشفة هنا.",
   "aiChatLabel": "محادثة الذكاء الاصطناعي",
+  "dolphinMessage": "🐬 دولفين",
+  "dolphinSend": "أرسل دولفيناً",
+  "emptyChatsHint": "ابدأ محادثة جديدة — أو أرسل دولفيناً للترحيب.",
+  "emptyMessages": "لا توجد رسائل بعد",
+  "emptyMessagesHint": "قل مرحباً — أو أرسل دولفيناً.",
+  "searchInChat": "بحث في المحادثة",
+  "searchNoMatches": "لا نتائج في هذه المحادثة",
+  "splashSlogan": "محادثة تفهمك",
   "lastSeen": "آخر ظهور {time}",
   "@lastSeen": {
     "placeholders": {

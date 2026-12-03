@@ -14,7 +14,7 @@ export class MessagesController {
     const conv = await this.convs.get(c);
     return this.msgs.send(c, u, dto.type, dto.content, dto.mediaId, dto.replyToId, conv.participants.map((p) => p.userId));
   }
-  @Get() async list(@Param('conversationId') c: string, @CurrentUser('sub') u: string, @Query('limit') limit?: string) { await this.assertMember(c, u); return this.msgs.list(c, limit ? parseInt(limit, 10) : 50, u); }
+  @Get() async list(@Param('conversationId') c: string, @CurrentUser('sub') u: string, @Query('limit') limit?: string, @Query('before') before?: string) { await this.assertMember(c, u); return this.msgs.list(c, limit ? parseInt(limit, 10) : 50, u, before); }
   @Patch(':id') edit(@Param('id') id: string, @CurrentUser('sub') u: string, @Body() dto: EditMessageDto) { return this.msgs.edit(id, u, dto.content); }
   @Delete(':id') remove(@Param('id') id: string, @CurrentUser('sub') u: string) { return this.msgs.delete(id, u); }
   @Post(':id/read') read(@Param('id') id: string, @CurrentUser('sub') u: string) { return this.msgs.markRead(id, u); }

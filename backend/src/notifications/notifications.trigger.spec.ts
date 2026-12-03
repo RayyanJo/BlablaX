@@ -130,6 +130,18 @@ describe('Push trigger — new message notifies recipients (FCM mocked)', () => 
     expect((sent.notification as { body: string }).body).toBe('Sent a photo');
   });
 
+  it('uses a label (not content) for dolphin messages', async () => {
+    const res = await http(t)
+      .post(`/api/v1/conversations/${convId}/messages`)
+      .set('Authorization', `Bearer ${a.token}`)
+      .send({ type: 'dolphin' });
+    expect(res.status).toBe(201);
+    expect(res.body.type).toBe('dolphin');
+    await waitFor(() => mockSend.mock.calls.length === 1);
+    const sent = mockSend.mock.calls[0][0] as Record<string, unknown>;
+    expect((sent.notification as { body: string }).body).toBe('Sent a dolphin');
+  });
+
   it('a failing push never breaks message delivery', async () => {
     mockSend.mockRejectedValueOnce(
       Object.assign(new Error('provider down'), { code: 'messaging/internal-error' }),

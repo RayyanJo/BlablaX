@@ -20,6 +20,7 @@ import { Pool } from 'pg';
 import { PgUserRepository, PgConversationRepository, PgMessageRepository, PgSessionRepository, PgMediaRepository, PgUsageStore } from './pg-repositories';
 import { ConversationType } from '../conversations/dto';
 import { MessageType } from '../messages/dto';
+import type { Message } from '../messages/messages.service';
 
 const connectionString = process.env.DATABASE_URL || '';
 const describeIfDb = connectionString ? describe : describe.skip;
@@ -108,6 +109,30 @@ describeIfDb('Postgres repositories (integration — requires reachable DATABASE
     expect((await msgRepo.addReader(m.id, b.id))?.readBy).toContain(b.id);
     await msgRepo.softDelete(m.id);
     expect(await msgRepo.list(conv.id, 50)).toHaveLength(0);
+  });
+
+  it('messages: history paging returns the latest page first and walks back with before (fix #5)', async () => {
+    if (skipIfDown('messages history paging')) return;
+    const a = await userRepo.create({ email: uniqEmail(), displayName: 'Pg Aya', passwordHash: 'hash-a' });
+    created.users.push(a.id);
+    const conv = await convRepo.create({ createdBy: a.id, type: ConversationType.GROUP, title: 'Pg Paging', participants: [{ userId: a.id, role: 'owner', joinedAt: new Date() }] });
+    created.conversations.push(conv.id);
+    const createdMsgs: Message[] = [];
+    for (let i = 1; i <= 7; i++) {
+      const m = await msgRepo.create({ conversationId: conv.id, senderId: a.id, type: MessageType.TEXT, content: `pg ${i}` });
+      created.messages.push(m.id);
+      createdMsgs.push(m);
+    }
+    // Pg stamps created_at with microsecond now(): sequential inserts
+    // are strictly ordered, so the full list is insertion order.
+    const all = await msgRepo.list(conv.id, 100);
+    expect(all.map((m) => m.content)).toEqual(['pg 1', 'pg 2', 'pg 3', 'pg 4', 'pg 5', 'pg 6', 'pg 7']);
+    const page1 = await msgRepo.list(conv.id, 5);
+    expect(page1.map((m) => m.content)).toEqual(['pg 3', 'pg 4', 'pg 5', 'pg 6', 'pg 7']);
+    const page2 = await msgRepo.list(conv.id, 5, { id: page1[0].id, createdAt: page1[0].createdAt });
+    expect(page2.map((m) => m.content)).toEqual(['pg 1', 'pg 2']);
+    expect([...page2, ...page1].map((m) => m.id)).toEqual(all.map((m) => m.id));
+    expect(await msgRepo.list(conv.id, 5, { id: page2[0].id, createdAt: page2[0].createdAt })).toEqual([]);
   });
 
   it('media: asset + attachment round-trip', async () => {

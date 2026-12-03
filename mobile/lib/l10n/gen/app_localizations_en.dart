@@ -256,6 +256,30 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aiChatLabel => 'AI chat';
 
   @override
+  String get dolphinMessage => '🐬 Dolphin';
+
+  @override
+  String get dolphinSend => 'Send a dolphin';
+
+  @override
+  String get emptyChatsHint => 'Start a new chat — or send a dolphin to say hello.';
+
+  @override
+  String get emptyMessages => 'No messages yet';
+
+  @override
+  String get emptyMessagesHint => 'Say hello — or send a dolphin.';
+
+  @override
+  String get searchInChat => 'Search in chat';
+
+  @override
+  String get searchNoMatches => 'No matches in this chat';
+
+  @override
+  String get splashSlogan => 'Talk beyond words.';
+
+  @override
   String lastSeen(String time) {
     return 'Last seen $time';
   }

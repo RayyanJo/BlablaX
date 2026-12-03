@@ -218,15 +218,19 @@ class ChatRepositoryImpl implements ChatRepository {
     int limit = 50,
   }) async {
     try {
-      // The backend list endpoint accepts `?limit=` only; there is no
-      // cursor/`before` parameter yet.
-      // TODO: add server-side pagination (`before` cursor) to the backend
-      // spec; until then `before` is accepted for API compatibility and
-      // ignored, and only the latest `limit` messages are returned.
+      // Cursor pagination (bug 50): `GET .../messages?limit=50`
+      // returns the LATEST 50 messages in chronological order, and
+      // `before=<oldest loaded message id>` returns the page before
+      // it. The response stays a bare array — parsed the same way.
+      // The `before` value is only sent when set, so the initial
+      // load is exactly `?limit=50`.
       final Response<List<dynamic>> res =
           await _dio.get<List<dynamic>>(
         '/conversations/$conversationId/messages',
-        queryParameters: <String, dynamic>{'limit': limit},
+        queryParameters: <String, dynamic>{
+          'limit': limit,
+          if (before != null) 'before': before,
+        },
       );
       final List<dynamic> data = res.data ?? const <dynamic>[];
       return data

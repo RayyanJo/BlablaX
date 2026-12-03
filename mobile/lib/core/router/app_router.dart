@@ -10,6 +10,7 @@ import '../../features/ai/presentation/screens/agent_list_screen.dart';
 import '../../features/ai/presentation/screens/ai_chat_screen.dart';
 import '../../features/auth/presentation/screens/login_screen.dart';
 import '../../features/auth/presentation/screens/register_screen.dart';
+import '../../features/auth/presentation/screens/splash_screen.dart';
 import '../../features/auth/presentation/screens/two_factor_screen.dart';
 import '../../features/calls/presentation/screens/call_screen.dart';
 import '../../features/chat/presentation/screens/archived_conversations_screen.dart';
@@ -22,10 +23,10 @@ import '../../features/settings/presentation/screens/settings_screen.dart';
 
 import 'auth_state.dart';
 
-const _publicRoutes = ['/login', '/register', '/2fa'];
+const _publicRoutes = ['/login', '/register', '/2fa', '/splash'];
 
 final GoRouter appRouter = GoRouter(
-  initialLocation: '/',
+  initialLocation: '/splash',
   refreshListenable: authState,
   redirect: (context, state) {
     final isAuthenticated = authState.value;
@@ -38,6 +39,10 @@ final GoRouter appRouter = GoRouter(
     return null;
   },
   routes: [
+    GoRoute(
+      path: '/splash',
+      builder: (context, state) => const SplashScreen(),
+    ),
     GoRoute(
       path: '/login',
       builder: (context, state) => const LoginScreen(),

@@ -21,6 +21,7 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../data/models/message.dart';
 import '../providers/chat_provider.dart';
 import '../providers/realtime_chat.dart';
+import '../widgets/dolphin_widgets.dart';
 import '../widgets/emoji_picker_panel.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/offline_banner.dart';
@@ -140,6 +141,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Whether the emoji/sticker picker panel is open below the composer.
   bool _emojiPickerVisible = false;
 
+  /// In-chat search (item 44 header): true while the header shows the
+  /// search field; [_searchQuery] filters the loaded messages
+  /// client-side (a dolphin has no text, so it never matches — same
+  /// rule as the backend search). Empty query shows everything.
+  bool _searching = false;
+  String _searchQuery = '';
+  final TextEditingController _searchController = TextEditingController();
+
   /// Whether the picker panel is actually on screen right now. The
   /// flag alone is not enough: a voice-note review draft hides the
   /// panel (see build) while the flag stays true, and gating Back on
@@ -157,6 +166,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     super.initState();
     _realtimeChat = ref.read(realtimeChatProvider);
     WidgetsBinding.instance.addObserver(this);
+    _scrollController.addListener(_onListScrolled);
     _messageController.addListener(_onComposerChanged);
     _composerFocusNode.addListener(_onComposerFocusChanged);
     // A foreground push for this conversation is suppressed while it is
@@ -266,6 +276,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
+  /// Scroll-up pagination (bug 50): the list is reversed, so the
+  /// oldest messages sit at [ScrollPosition.maxScrollExtent]. When
+  /// the user scrolls near that end, load the next older page. Not
+  /// while searching — the filtered list is not the full history.
+  /// The reversed list anchors on the newest message, so prepending
+  /// older messages does not move what is on screen.
+  void _onListScrolled() {
+    if (!_scrollController.hasClients) return;
+    if (_searchQuery.isNotEmpty) return;
+    final ScrollPosition position = _scrollController.position;
+    if (position.pixels >= position.maxScrollExtent - 200) {
+      unawaited(
+        ref
+            .read(messagesProvider(_conversationId).notifier)
+            .loadOlderMessages(),
+      );
+    }
+  }
+
   /// Keeps the newest message visible when new content arrives or the
   /// viewport shrinks — but only while the user is already near it, so
   /// reading older history is never yanked away.
@@ -293,9 +322,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _scrollController.removeListener(_onListScrolled);
     _messageController.removeListener(_onComposerChanged);
     _composerFocusNode.removeListener(_onComposerFocusChanged);
     _composerFocusNode.dispose();
+    _searchController.dispose();
     _draftSaveTimer?.cancel();
     // Leaving the screen keeps the unsent text for next time (a blank
     // composer removes the stored draft).
@@ -383,6 +414,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Message failed to send: ${e.message}')),
+      );
+    }
+  }
+
+  /// Sends the dolphin quick-reaction (item 42): a real `dolphin`
+  /// message via [ChatNotifier.sendDolphin]. The composer is empty by
+  /// definition here (the button only shows while it is), so there is
+  /// no draft to clear.
+  Future<void> _sendDolphin() async {
+    final String currentUserId =
+        ref.read(authProvider).user?.id ?? '';
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+    try {
+      await ref
+          .read(messagesProvider(_conversationId).notifier)
+          .sendDolphin(senderId: currentUserId);
+    } on AppException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Dolphin failed to send: ${e.message}')),
       );
     }
   }
@@ -874,7 +925,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       (AsyncValue<List<Message>>? previous, AsyncValue<List<Message>> next) {
         final int previousCount = previous?.valueOrNull?.length ?? 0;
         final int nextCount = next.valueOrNull?.length ?? 0;
-        if (nextCount > previousCount) {
+        // While searching, the filtered list must not jump: the user
+        // is reading matches, not following the live stream.
+        if (nextCount > previousCount && _searchQuery.isEmpty) {
           WidgetsBinding.instance.addPostFrameCallback(
             (_) => _scrollToBottomIfNear(),
           );
@@ -951,6 +1004,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
 
     final int? disappearingSeconds = conversation?.disappearingSeconds;
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
 
     // Back closes the emoji picker first (WhatsApp behaviour) instead
     // of leaving the chat while it is open. `canPop` reads whether
@@ -966,55 +1020,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         }
       },
       child: Scaffold(
-      appBar: AppBar(
-        title: Row(
-          children: <Widget>[
-            PremiumAvatar(
-              label: title,
-              imageUrl: conversation?.avatarUrl,
-              radius: 20,
-            ),
-            const SizedBox(width: BlablaXSpace.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(title, overflow: TextOverflow.ellipsis),
-                  if (subtitle != null)
-                    Text(
-                      subtitle,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: BlablaXColors.teal,
-                          ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        actions: <Widget>[
-          IconButton(
-            icon: const Icon(Icons.timer_outlined),
-            tooltip: l10n.disappearingMessages,
-            onPressed: conversation == null
-                ? null
-                : () => _showDisappearingDialog(conversation),
-          ),
-          IconButton(
-            icon: const Icon(Icons.videocam_outlined),
-            tooltip: 'Video call',
-            onPressed: () =>
-                context.push('/call/$_conversationId?video=true'),
-          ),
-          IconButton(
-            icon: const Icon(Icons.call_outlined),
-            tooltip: 'Voice call',
-            onPressed: () => context.push('/call/$_conversationId'),
-          ),
-        ],
-      ),
+      // Item 44 reference: the chat sits on a dark violet-black
+      // background in dark mode (slightly lighter than the app
+      // scaffold); light mode keeps the porcelain background.
+      backgroundColor:
+          isDark ? BlablaXColors.chatBackgroundDark : null,
       body: Column(
         children: <Widget>[
+          _ChatHeader(
+            title: title,
+            subtitle: subtitle,
+            avatarUrl: conversation?.avatarUrl,
+            searching: _searching,
+            searchController: _searchController,
+            onToggleSearch: () {
+              setState(() {
+                _searching = !_searching;
+                if (!_searching) {
+                  _searchQuery = '';
+                  _searchController.clear();
+                }
+              });
+            },
+            onSearchChanged: (String query) {
+              setState(() => _searchQuery = query);
+            },
+            onDisappearing: conversation == null
+                ? null
+                : () => _showDisappearingDialog(conversation),
+            onVoiceCall: () => context.push('/call/$_conversationId'),
+            onVideoCall: () =>
+                context.push('/call/$_conversationId?video=true'),
+          ),
           OfflineBanner(isOffline: _isOffline),
           if (disappearingSeconds != null)
             Container(
@@ -1044,8 +1081,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             ),
           Expanded(
             child: messagesAsync.when(
-              loading: () => const Center(
-                child: CircularProgressIndicator(),
+              loading: () => Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const DolphinSwim(size: 72),
+                    const SizedBox(height: BlablaXSpace.lg),
+                    Text(l10n.loading),
+                  ],
+                ),
               ),
               error: (Object error, StackTrace stackTrace) => Center(
                 child: Column(
@@ -1064,8 +1108,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               ),
               data: (List<Message> messages) {
                 if (messages.isEmpty) {
-                  return const Center(
-                    child: Text('No messages yet. Say hello!'),
+                  return DolphinEmptyState(
+                    title: l10n.emptyMessages,
+                    subtitle: l10n.emptyMessagesHint,
+                  );
+                }
+                // In-chat search: filter the loaded messages by text
+                // (case-insensitive). A dolphin has no text, so it
+                // never matches — the same rule as the backend search.
+                final String query = _searchQuery.trim().toLowerCase();
+                final List<Message> visible = query.isEmpty
+                    ? messages
+                    : messages
+                        .where(
+                          (Message m) =>
+                              (m.text ?? '').toLowerCase().contains(query),
+                        )
+                        .toList();
+                if (visible.isEmpty) {
+                  return Center(
+                    child: Text(l10n.searchNoMatches),
                   );
                 }
                 // Starred-hub deep link: once the target message is
@@ -1081,16 +1143,53 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   WidgetsBinding.instance.addPostFrameCallback(
                     (_) => _jumpToMessage(targetMessageId),
                   );
+                } else if (targetMessageId != null && !_jumpedToTarget) {
+                  // Starred-hub deep link to an older message: the
+                  // initial page only holds the latest 50, so keep
+                  // loading older pages until the target is in the
+                  // list — or history runs out, and the chat stays
+                  // at the newest message. Guarded by
+                  // isLoadingOlder so one page loads at a time.
+                  final notifier = ref.read(
+                    messagesProvider(_conversationId).notifier,
+                  );
+                  if (notifier.hasMoreOlder && !notifier.isLoadingOlder) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) {
+                        unawaited(notifier.loadOlderMessages());
+                      }
+                    });
+                  } else if (!notifier.hasMoreOlder) {
+                    _jumpedToTarget = true;
+                  }
                 }
                 // Newest at the bottom: the list is reversed so the input
                 // bar stays anchored and new messages appear above it.
+                // While searching, the filtered list is shown instead.
                 final List<Message> reversed =
-                    messages.reversed.toList();
+                    visible.reversed.toList();
+                // An older page loading shows a small spinner at the
+                // far (oldest) end of the reversed list.
+                final bool loadingOlder = ref
+                    .read(messagesProvider(_conversationId).notifier)
+                    .isLoadingOlder;
                 return ListView.builder(
                   controller: _scrollController,
                   reverse: true,
-                  itemCount: reversed.length,
+                  itemCount: reversed.length + (loadingOlder ? 1 : 0),
                   itemBuilder: (BuildContext context, int index) {
+                    if (index == reversed.length) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Center(
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      );
+                    }
                     final Message message = reversed[index];
                     final bool isMine = message.senderId.isNotEmpty &&
                         message.senderId == currentUserId;
@@ -1204,6 +1303,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               recordSeconds: _recordSeconds,
               isEmojiPickerVisible: _isEmojiPickerOpen,
               onSend: _send,
+              // While editing a message the button must stay Send
+              // (confirming the edit); otherwise an empty composer
+              // shows the dolphin quick-reaction instead.
+              onSendDolphin:
+                  _editingMessage == null ? _sendDolphin : null,
               onAttach: _attach,
               onCamera: _camera,
               onToggleEmoji: _toggleEmojiPicker,
@@ -1219,6 +1323,178 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ],
       ),
     ),
+    );
+  }
+}
+
+/// Rounded header bar (item 44 reference): a floating rounded bar —
+/// back, avatar, title + presence/typing subtitle, search, menu —
+/// instead of a full-width AppBar. The search button swaps the title
+/// for a real in-chat search field (client-side filter over the loaded
+/// messages); the menu carries the existing actions (disappearing
+/// messages, voice / video call). The back button is a real
+/// [BackButton] (tooltip "Back") so the system-back behaviour and the
+/// existing back-button tests keep working.
+class _ChatHeader extends StatelessWidget {
+  const _ChatHeader({
+    required this.title,
+    required this.subtitle,
+    required this.avatarUrl,
+    required this.searching,
+    required this.searchController,
+    required this.onToggleSearch,
+    required this.onSearchChanged,
+    required this.onDisappearing,
+    required this.onVoiceCall,
+    required this.onVideoCall,
+  });
+
+  final String title;
+  final String? subtitle;
+  final String? avatarUrl;
+  final bool searching;
+  final TextEditingController searchController;
+  final VoidCallback onToggleSearch;
+  final ValueChanged<String> onSearchChanged;
+  final VoidCallback? onDisappearing;
+  final VoidCallback onVoiceCall;
+  final VoidCallback onVideoCall;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    return SafeArea(
+      bottom: false,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(
+          BlablaXSpace.md,
+          BlablaXSpace.md,
+          BlablaXSpace.md,
+          BlablaXSpace.sm,
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: BlablaXSpace.xs,
+          vertical: BlablaXSpace.xs,
+        ),
+        decoration: BoxDecoration(
+          color: isDark
+              ? BlablaXColors.surfaceElevatedDark
+              : BlablaXColors.surfaceLight,
+          borderRadius: BorderRadius.circular(BlablaXRadius.card),
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
+          boxShadow: BlablaXShadows.card(isDark: isDark),
+        ),
+        child: Row(
+          children: <Widget>[
+            const BackButton(),
+            PremiumAvatar(
+              label: title,
+              imageUrl: avatarUrl,
+              radius: 20,
+            ),
+            const SizedBox(width: BlablaXSpace.sm),
+            Expanded(
+              child: searching
+                  ? TextField(
+                      key: const Key('chat-search-field'),
+                      controller: searchController,
+                      autofocus: true,
+                      onChanged: onSearchChanged,
+                      decoration: InputDecoration(
+                        hintText: l10n.searchInChat,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: BlablaXSpace.sm,
+                        ),
+                      ),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          title,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        if (subtitle != null)
+                          Text(
+                            subtitle!,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: BlablaXColors.teal),
+                          ),
+                      ],
+                    ),
+            ),
+            IconButton(
+              icon: Icon(
+                searching ? Icons.close : Icons.search,
+              ),
+              tooltip: searching ? l10n.cancel : l10n.searchInChat,
+              onPressed: onToggleSearch,
+            ),
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert),
+              tooltip: 'Menu',
+              onSelected: (String value) {
+                switch (value) {
+                  case 'disappearing':
+                    onDisappearing?.call();
+                  case 'voice':
+                    onVoiceCall();
+                  case 'video':
+                    onVideoCall();
+                }
+              },
+              itemBuilder: (BuildContext context) =>
+                  <PopupMenuEntry<String>>[
+                PopupMenuItem<String>(
+                  value: 'disappearing',
+                  enabled: onDisappearing != null,
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(Icons.timer_outlined, size: 20),
+                      const SizedBox(width: 12),
+                      Text(l10n.disappearingMessages),
+                    ],
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'voice',
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(Icons.call_outlined, size: 20),
+                      const SizedBox(width: 12),
+                      Text(l10n.voiceCall),
+                    ],
+                  ),
+                ),
+                PopupMenuItem<String>(
+                  value: 'video',
+                  child: Row(
+                    children: <Widget>[
+                      const Icon(Icons.videocam_outlined, size: 20),
+                      const SizedBox(width: 12),
+                      Text(l10n.videoCall),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1299,11 +1575,12 @@ class _ComposerPreview extends StatelessWidget {
 /// an Arabic-locale app. While empty it follows the ambient direction.
 ///
 /// Layout (round 3, items 30–32, reference: the Muse app's own composer
-/// the user types in, with WhatsApp's button layout): a clean,
+/// the user types in, with WhatsApp's button layout; item 44 reference
+/// image: a clean pill with a gradient bubble mark at its end): a
 /// fully-rounded pill with minimal icons — emoji + "+" attach on one
-/// side, camera + mic + Send on the other — generous padding and
-/// vertically centred text, so the pill is as wide as possible for
-/// reading/writing.
+/// side, camera + mic on the other — and the action button INSIDE the
+/// pill at its end: the gradient bubble mark (Send) while there is text,
+/// the dolphin quick-reaction (item 42) while the field is empty.
 /// The emoji button opens the emoji/sticker picker panel below the
 /// composer (stickers live there as a coming-soon tab until the sticker
 /// feature lands); the camera button is visible in the row at Ibrahim's
@@ -1322,6 +1599,7 @@ class _InputBar extends StatefulWidget {
     required this.recordSeconds,
     required this.isEmojiPickerVisible,
     required this.onSend,
+    required this.onSendDolphin,
     required this.onAttach,
     required this.onCamera,
     required this.onToggleEmoji,
@@ -1340,6 +1618,11 @@ class _InputBar extends StatefulWidget {
   /// shows a keyboard icon instead, to close the panel.
   final bool isEmojiPickerVisible;
   final VoidCallback onSend;
+
+  /// Dolphin quick-reaction (item 42): shown instead of Send while
+  /// the field is empty. Null while editing a message (the button
+  /// must stay Send to confirm the edit).
+  final VoidCallback? onSendDolphin;
   final VoidCallback onAttach;
 
   /// Camera button: visible in the row, honestly "coming soon" until
@@ -1376,6 +1659,12 @@ class _InputBarState extends State<_InputBar> {
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    // Empty composer (and not recording, not editing) shows the
+    // dolphin quick-reaction instead of Send; any text shows Send.
+    final bool showDolphin = widget.controller.text.trim().isEmpty &&
+        !widget.isRecording &&
+        widget.onSendDolphin != null;
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
@@ -1416,33 +1705,62 @@ class _InputBarState extends State<_InputBar> {
                   ),
                   boxShadow: BlablaXShadows.card(isDark: isDark),
                 ),
-                child: TextField(
-                  controller: widget.controller,
-                  focusNode: widget.focusNode,
-                  textDirection:
-                      detectTextDirection(widget.controller.text) ??
-                          Directionality.of(context),
-                  // Auto-expanding composer: a single-line field
-                  // clipped long messages so the user could not see
-                  // what they were typing. Grows to 7 lines, then
-                  // scrolls internally; Enter inserts a newline and
-                  // sending stays on the send button.
-                  minLines: 1,
-                  maxLines: 7,
-                  keyboardType: TextInputType.multiline,
-                  textInputAction: TextInputAction.newline,
-                  textAlignVertical: TextAlignVertical.center,
-                  decoration: InputDecoration(
-                    hintText:
-                        widget.isRecording ? _recordLabel : 'Message',
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: BlablaXSpace.lg,
-                      vertical: BlablaXSpace.md,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: widget.controller,
+                        focusNode: widget.focusNode,
+                        textDirection:
+                            detectTextDirection(widget.controller.text) ??
+                                Directionality.of(context),
+                        // Roomier composer (item 47): two lines tall by
+                        // default instead of one, growing to 10 lines
+                        // before scrolling internally; Enter inserts a
+                        // newline and sending stays on the send button.
+                        minLines: 2,
+                        maxLines: 10,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: TextInputAction.newline,
+                        textAlignVertical: TextAlignVertical.center,
+                        decoration: InputDecoration(
+                          hintText: widget.isRecording
+                              ? _recordLabel
+                              : l10n.typeMessage,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: BlablaXSpace.lg,
+                            vertical: BlablaXSpace.md,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
+                    // The action button lives INSIDE the pill at its
+                    // end (item 44 reference): the gradient bubble
+                    // mark while there is text, the dolphin while the
+                    // field is empty.
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        right: BlablaXSpace.sm,
+                        bottom: BlablaXSpace.xs,
+                        top: BlablaXSpace.xs,
+                      ),
+                      child: showDolphin
+                          ? DolphinButton(
+                              size: 44,
+                              tooltip: l10n.dolphinSend,
+                              onPressed: widget.onSendDolphin!,
+                            )
+                          : BubbleMarkButton(
+                              size: 44,
+                              tooltip: l10n.send,
+                              onPressed: widget.onSend,
+                            ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -1461,13 +1779,6 @@ class _InputBarState extends State<_InputBar> {
                   ? Theme.of(context).colorScheme.error
                   : null,
               onPressed: widget.onToggleRecording,
-            ),
-            const SizedBox(width: BlablaXSpace.xs),
-            GradientActionButton(
-              icon: Icons.send_rounded,
-              tooltip: 'Send',
-              size: 52,
-              onPressed: widget.onSend,
             ),
           ],
         ),

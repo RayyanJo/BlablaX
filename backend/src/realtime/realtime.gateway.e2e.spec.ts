@@ -10,7 +10,8 @@
  * rejected; valid token connects; two clients in one room see each
  * other's typing event; offline-queued messages are delivered on
  * reconnect (queued via MessagesService while the client is offline,
- * then drained on connect).
+ * then drained on connect); a dolphin message sent while the
+ * recipient is in the room arrives live as `message:new`.
  *
  * NOTE on flakiness: socket handshakes on this VM's shared CPU can be
  * slow; the spec uses explicit event promises with generous timeouts
@@ -134,6 +135,27 @@ describe('RealtimeGateway (live Socket.IO)', () => {
     sa.emit('conversation:leave', { conversationId: conv.id });
     await new Promise((r) => setTimeout(r, 300));
     expect(await gateway.isUserInConversationRoom(a.userId, conv.id)).toBe(false);
+  });
+
+  it('delivers a dolphin live as message:new to the other client in the room', async () => {
+    const a = await register('ws-g@blablax.test');
+    const b = await register('ws-h@blablax.test');
+    const conv = await convs.create(a.userId, ConversationType.DM, [b.userId]);
+    const sa = connect(a.token);
+    const sb = connect(b.token);
+    await waitFor<void>((resolve) => { sa.on('connect', () => resolve()); });
+    await waitFor<void>((resolve) => { sb.on('connect', () => resolve()); });
+    sa.emit('conversation:join', { conversationId: conv.id });
+    sb.emit('conversation:join', { conversationId: conv.id });
+    // Give the server a beat to process the joins, then send the dolphin.
+    await new Promise((r) => setTimeout(r, 300));
+    const live = waitFor<any>((resolve) => { sb.on('message:new', (ev: any) => resolve(ev)); });
+    const sent = await messages.send(conv.id, a.userId, MessageType.DOLPHIN, undefined, undefined, undefined, [a.userId, b.userId]);
+    const ev = await live;
+    expect(ev.id).toBe(sent.id);
+    expect(ev.type).toBe('dolphin');
+    expect(ev.content).toBeUndefined();
+    expect(ev.mediaId).toBeUndefined();
   });
 
   it('delivers offline-queued messages on reconnect', async () => {

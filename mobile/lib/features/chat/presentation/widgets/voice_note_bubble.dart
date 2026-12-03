@@ -56,14 +56,32 @@ class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
   Duration? _audioDuration;
   String? _playbackError;
   bool _sourceLoaded = false;
+  // Last processing state seen: just_audio re-broadcasts its current
+  // event when play() is called, so without this a stale `completed`
+  // event from the finished play would fire again on replay and
+  // toggle the parent back to "not playing". Only a fresh transition
+  // into `completed` counts as the note finishing.
+  ProcessingState? _lastProcessingState;
 
   @override
   void initState() {
     super.initState();
     _playerStateSub = _player.playerStateStream.listen((PlayerState state) {
-      if (state.processingState == ProcessingState.completed) {
-        // Playback finished: tell the parent so its "playing" flag clears.
+      final bool newlyCompleted =
+          state.processingState == ProcessingState.completed &&
+              _lastProcessingState != ProcessingState.completed;
+      _lastProcessingState = state.processingState;
+      if (newlyCompleted) {
+        // Playback finished: tell the parent so its "playing" flag
+        // clears, and REWIND (item 48). just_audio stays in
+        // `completed` at the end of the file — calling play() again
+        // from there is a no-op until the player is seeked back, so
+        // without this the second tap on play did nothing. Seeking
+        // here (rather than only at the next play) also resets the
+        // progress bar to 0:00 right away.
         if (widget.isPlaying) widget.onPlay();
+        unawaited(_player.seek(Duration.zero));
+        if (mounted) setState(() => _position = Duration.zero);
       }
     });
     _positionSub = _player.positionStream.listen((Duration position) {
@@ -98,8 +116,19 @@ class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
         }
         _audioDuration = _player.duration;
         _sourceLoaded = true;
+        // The real duration is only known once the source loads
+        // (the server never stores one — bug 49): rebuild so the
+        // duration label shows it right away instead of waiting for
+        // the next position tick.
+        if (mounted) setState(() {});
       }
       setState(() => _playbackError = null);
+      // Defensive rewind: if the player finished a previous play and
+      // the completion handler has not seeked yet (or the widget was
+      // rebuilt), play() from `completed` does nothing — seek first.
+      if (_player.processingState == ProcessingState.completed) {
+        await _player.seek(Duration.zero);
+      }
       await _player.play();
     } catch (e) {
       if (mounted) {
@@ -129,6 +158,11 @@ class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
     final double progress = total.inMilliseconds > 0
         ? (_position.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0)
         : 0.0;
+    // The server never stores a voice duration (bug 49), so an
+    // unknown duration is 0 — never print the misleading "0:00".
+    // The slot stays (empty text keeps the line height) until the
+    // real duration is known after the first play.
+    final bool hasDuration = total.inMilliseconds > 0;
     final bool hasAudio =
         widget.audioSource != null && widget.audioSource!.isNotEmpty;
     final TranscriptionResult? transcript = widget.transcript;
@@ -158,9 +192,11 @@ class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    _formatDuration(_position) == '0:00'
-                        ? _formatDuration(total)
-                        : '${_formatDuration(_position)} / ${_formatDuration(total)}',
+                    !hasDuration
+                        ? ''
+                        : _formatDuration(_position) == '0:00'
+                            ? _formatDuration(total)
+                            : '${_formatDuration(_position)} / ${_formatDuration(total)}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],

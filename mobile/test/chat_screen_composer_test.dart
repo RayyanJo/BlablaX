@@ -311,15 +311,16 @@ void main() {
       (WidgetTester tester) async {
     await _pumpChatScreen(tester, repository, socket);
 
-    // Minimal icons: emoji + "+" on one side, camera + mic + Send on
-    // the other. The camera button is back in the row (round 4, at
-    // Ibrahim's request) — it says "coming soon" instead of pretending
-    // to capture (see the camera test below); "+" is attach.
+    // Minimal icons: emoji + "+" on one side, camera + mic on the
+    // other. With an empty composer the action button is the dolphin
+    // quick-reaction (item 42), not Send — Send appears once text is
+    // typed (see the dolphin test in branding_design_test.dart).
     expect(find.byIcon(Icons.emoji_emotions_outlined), findsOneWidget);
     expect(find.byIcon(Icons.add), findsOneWidget);
     expect(find.byIcon(Icons.camera_alt_outlined), findsOneWidget);
     expect(find.byIcon(Icons.mic_outlined), findsOneWidget);
-    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+    expect(find.byTooltip('Send a dolphin'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsNothing);
 
     // The text field takes most of the row: at the 800 px test
     // viewport the pill is wide because the icons live outside it.
@@ -484,6 +485,12 @@ void main() {
 
     // Send a message: the list must come back to the newest one.
     await tester.enterText(find.byType(TextField), 'typed hello');
+    // A pump between typing and tapping: enterText settles via idle(),
+    // but after the fling above an older-page load is still completing
+    // asynchronously, and the frame that swaps the dolphin button for
+    // Send can land after idle() returns. Without this the tap's
+    // finder still sees the pre-text tree.
+    await tester.pump();
     await tester.tap(find.byIcon(Icons.send_rounded));
     await _settle(tester);
 

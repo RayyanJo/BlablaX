@@ -13,6 +13,7 @@ import 'package:blablax/shared/widgets/premium_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/models/message.dart';
 import '../providers/chat_provider.dart';
+import '../widgets/dolphin_widgets.dart';
 
 /// One cached backend search result (Council proposal 1: cache recent
 /// results to reduce server calls). Entries expire after 60 seconds.
@@ -368,9 +369,20 @@ class _ConversationListScreenState
                   return ListView.builder(
                     // Two shortcut rows on top of the list (only when
                     // not searching): Starred messages and Archived.
-                    itemCount:
-                        filtered.length + (_query.isEmpty ? 2 : 0),
+                    // With no conversations at all, a dolphin empty
+                    // state rides at the end of the list.
+                    itemCount: filtered.length +
+                        (_query.isEmpty ? 2 : 0) +
+                        (conversations.isEmpty && _query.isEmpty ? 1 : 0),
                     itemBuilder: (BuildContext context, int index) {
+                      if (_query.isEmpty &&
+                          conversations.isEmpty &&
+                          index == filtered.length + 2) {
+                        return DolphinEmptyState(
+                          title: l10n.emptyChats,
+                          subtitle: l10n.emptyChatsHint,
+                        );
+                      }
                       if (_query.isEmpty && index == 0) {
                         return ListTile(
                           leading: CircleAvatar(
@@ -437,11 +449,14 @@ class _ConversationListScreenState
                         // Last-message preview in its own direction
                         // (first strong character), so an English preview
                         // in an Arabic-locale app reads left-to-right.
+                        // A dolphin last message has no text: its
+                        // preview is the localised "🐬 Dolphin" label.
                         subtitle: Directionality(
-                          textDirection: detectTextDirection(last?.text) ??
+                          textDirection: detectTextDirection(
+                                  last?.previewText(l10n)) ??
                               Directionality.of(context),
                           child: Text(
-                            last?.text ?? 'No messages yet',
+                            last?.previewText(l10n) ?? 'No messages yet',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(

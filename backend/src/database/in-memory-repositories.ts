@@ -16,7 +16,7 @@ import type { Conversation, Participant } from '../conversations/conversations.s
 import type { Message } from '../messages/messages.service';
 import type { SessionRecord } from '../auth/auth.service';
 import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
-import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice, StarredMessageRepository, StarredMessage } from './repositories';
+import type { UserRepository, ConversationRepository, MessageRepository, MessageCursor, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice, StarredMessageRepository, StarredMessage } from './repositories';
 import type { MessageReaction } from '../messages/messages.service';
 
 export class InMemoryUserRepository implements UserRepository {
@@ -124,16 +124,43 @@ export class InMemoryConversationRepository implements ConversationRepository {
 
 export class InMemoryMessageRepository implements MessageRepository {
   private readonly messages = new Map<string, Message>();
+  /**
+   * Insertion sequence per message id (create order) — the createdAt
+   * tiebreak. Rapid creates can share a millisecond, and insertion
+   * order IS the chronological order within such a tie (the old
+   * stable-sort behaviour the batch A tests rely on). Pg breaks ties by
+   * id instead (no insertion-order column exists there); both are a
+   * deterministic total order, so paging is gapless either way.
+   */
+  private readonly insertionSeq = new Map<string, number>();
+  private nextSeq = 0;
   /** messageId -> ("userId\nemoji" -> {emoji, userId, createdAt}) */
   private readonly reactions = new Map<string, Map<string, { emoji: string; userId: string; createdAt: Date }>>();
 
   async create(input: { conversationId: string; senderId: string; type: Message['type']; content?: string; mediaId?: string; replyToId?: string }): Promise<Message> {
     const m: Message = { id: uuid(), conversationId: input.conversationId, senderId: input.senderId, type: input.type, content: input.content, mediaId: input.mediaId, replyToId: input.replyToId, createdAt: new Date(), readBy: [input.senderId], isE2eeEncrypted: false };
-    this.messages.set(m.id, m); return m;
+    this.messages.set(m.id, m); this.insertionSeq.set(m.id, this.nextSeq++); return m;
   }
   async findById(id: string): Promise<Message | undefined> { return this.messages.get(id); }
-  async list(conversationId: string, limit = 50): Promise<Message[]> {
-    return [...this.messages.values()].filter((m) => m.conversationId === conversationId && !m.deletedAt).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).slice(-limit);
+  async list(conversationId: string, limit = 50, before?: MessageCursor): Promise<Message[]> {
+    // Latest-first paging (fix #5): chronological order is (createdAt,
+    // insertion order); the page is the LAST `limit` of it. With a
+    // cursor, only rows strictly older than the anchor in that order
+    // qualify — the anchor itself is resolved from the full map (so a
+    // deleted anchor still pages correctly), and an anchor this repo
+    // has never seen fails closed with an empty page (the service
+    // already 404s unknown ids before calling here).
+    if (before && !this.messages.has(before.id)) return [];
+    const seqOf = (id: string): number => this.insertionSeq.get(id) ?? Number.MAX_SAFE_INTEGER;
+    const anchorSeq = before ? seqOf(before.id) : Number.MAX_SAFE_INTEGER;
+    const isOlder = (m: Message): boolean =>
+      !before ||
+      m.createdAt.getTime() < before.createdAt.getTime() ||
+      (m.createdAt.getTime() === before.createdAt.getTime() && seqOf(m.id) < anchorSeq);
+    return [...this.messages.values()]
+      .filter((m) => m.conversationId === conversationId && !m.deletedAt && isOlder(m))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || seqOf(a.id) - seqOf(b.id))
+      .slice(-limit);
   }
   async latestForConversations(conversationIds: string[]): Promise<Map<string, Message>> {
     const wanted = new Set(conversationIds);

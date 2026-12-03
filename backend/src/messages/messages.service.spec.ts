@@ -1,5 +1,8 @@
 import { MessagesService } from './messages.service';
-import { MessageType } from './dto';
+import type { Message } from './messages.service';
+import { MessageType, SendMessageDto } from './dto';
+import { validate } from 'class-validator';
+import { plainToInstance } from 'class-transformer';
 import { InMemoryConversationRepository, InMemoryMessageRepository } from '../database/in-memory-repositories';
 import { InMemoryOfflineQueueStore } from '../database/offline-queue-store';
 import { ConversationsService } from '../conversations/conversations.service';
@@ -171,5 +174,162 @@ describe('MessagesService push trigger (open-conversation suppression)', () => {
     await s.send(conv.id, 'u1', MessageType.TEXT, 'hi', undefined, undefined, ['u1', 'u2', 'u3']);
     await flush();
     expect(notifications.notifyNewMessage).not.toHaveBeenCalled();
+  });
+});
+
+/** Signature quick-reaction: message type 'dolphin' (2026-12-03). */
+describe('MessagesService (dolphin)', () => {
+  async function setup() {
+    const convRepo = new InMemoryConversationRepository();
+    const convs = new ConversationsService(convRepo, new InMemoryMessageRepository());
+    const group = await convs.create('u1', ConversationType.GROUP, ['u2'], 'Team');
+    const dm = await convs.create('u1', ConversationType.DM, ['u2']);
+    const repo = new InMemoryMessageRepository();
+    const queue = new InMemoryOfflineQueueStore();
+    const s = new MessagesService(repo, queue, convs);
+    return { group, dm, convs, repo, queue, s };
+  }
+
+  it('sends a dolphin with empty content and no mediaId, in a group and in a DM', async () => {
+    const { group, dm, s } = await setup();
+    const inGroup = await s.send(group.id, 'u1', MessageType.DOLPHIN);
+    expect(inGroup.type).toBe(MessageType.DOLPHIN);
+    expect(inGroup.type).toBe('dolphin');
+    expect(inGroup.content).toBeUndefined();
+    expect(inGroup.mediaId).toBeUndefined();
+    const inDm = await s.send(dm.id, 'u2', MessageType.DOLPHIN, '');
+    expect(inDm.type).toBe('dolphin');
+    expect(inDm.content).toBe('');
+    // Persisted and returned by history/list exactly like a text message.
+    expect((await s.list(group.id)).map((m) => m.id)).toEqual([inGroup.id]);
+    expect((await s.list(dm.id)).map((m) => m.id)).toEqual([inDm.id]);
+  });
+
+  it('SendMessageDto validation accepts dolphin and still rejects unknown types', async () => {
+    const ok = await validate(plainToInstance(SendMessageDto, { type: 'dolphin' }));
+    expect(ok).toHaveLength(0);
+    const okText = await validate(plainToInstance(SendMessageDto, { type: 'text', content: 'hi' }));
+    expect(okText).toHaveLength(0);
+    const bad = await validate(plainToInstance(SendMessageDto, { type: 'unicorn' }));
+    expect(bad.length).toBeGreaterThan(0);
+  });
+
+  it('a dolphin has no searchable text: search never matches it and never crashes', async () => {
+    const { group, s } = await setup();
+    await s.send(group.id, 'u1', MessageType.DOLPHIN);
+    await s.send(group.id, 'u1', MessageType.TEXT, 'hello dolphin fan');
+    expect(await s.search('u1', 'dolphin')).toHaveLength(1); // only the text message
+    expect((await s.search('u1', 'dolphin'))[0].type).toBe(MessageType.TEXT);
+    expect(await s.search('u1', 'hello')).toHaveLength(1);
+  });
+
+  it('reactions, quote-reply, silent delete and disappearing expiry all work on a dolphin', async () => {
+    const { group, convs, repo, s } = await setup();
+    const d = await s.send(group.id, 'u1', MessageType.DOLPHIN);
+    const r = await s.toggleReaction(d.id, group.id, 'u2', '🐬');
+    expect(r).toEqual([{ emoji: '🐬', count: 1, userIds: ['u2'], reactedByMe: true }]);
+    const reply = await s.send(group.id, 'u2', MessageType.TEXT, 'nice dolphin', undefined, d.id);
+    expect(reply.replyTo).toEqual({ id: d.id, senderId: 'u1', content: '' });
+    const res = await s.delete(d.id, 'u1');
+    expect(res).toEqual({ deleted: true, messageId: d.id });
+    expect((await s.list(group.id)).map((m) => m.id)).toEqual([reply.id]);
+
+    // Disappearing-message expiry hides a dolphin at read time like any message.
+    await convs.setDisappearing(group.id, 86400);
+    const old = await s.send(group.id, 'u1', MessageType.DOLPHIN);
+    const stored = await repo.findById(old.id);
+    stored!.createdAt = new Date(Date.now() - 2 * 86400 * 1000);
+    expect((await s.list(group.id)).map((m) => m.id)).toEqual([reply.id]);
+    expect(await s.deleteExpiredMessages()).toBe(1);
+  });
+
+  it('emits a dolphin live via the realtime emitter exactly like a text message', async () => {
+    const { group, convs } = await setup();
+    const emitter = { emitMessage: jest.fn(), emitMessageEdited: jest.fn(), emitMessageDeleted: jest.fn(), emitMessageReaction: jest.fn() };
+    const s = new MessagesService(new InMemoryMessageRepository(), new InMemoryOfflineQueueStore(), convs, undefined, emitter as any);
+    const m = await s.send(group.id, 'u1', MessageType.DOLPHIN);
+    expect(emitter.emitMessage).toHaveBeenCalledWith(group.id, expect.objectContaining({ id: m.id, type: 'dolphin' }));
+  });
+});
+
+/** Fix #5: message-history pagination — initial page is the LATEST N, `before` walks older pages. */
+describe('MessagesService (message-history pagination — fix #5)', () => {
+  async function setup() {
+    const convRepo = new InMemoryConversationRepository();
+    const convs = new ConversationsService(convRepo, new InMemoryMessageRepository());
+    const conv = await convs.create('u1', ConversationType.GROUP, ['u2'], 'Team');
+    const repo = new InMemoryMessageRepository();
+    const s = new MessagesService(repo, new InMemoryOfflineQueueStore(), convs);
+    return { conv, convs, repo, s };
+  }
+
+  /** Send n messages and return the full history in the service's own order. */
+  async function seed(s: MessagesService, repo: InMemoryMessageRepository, convId: string, n: number) {
+    const sent: Message[] = [];
+    for (let i = 1; i <= n; i++) sent.push(await s.send(convId, 'u1', MessageType.TEXT, `msg ${i}`));
+    // Pin distinct createdAt values (1s apart, insertion order):
+    // in-memory create() stamps new Date(), so rapid sends can share a
+    // millisecond and the (createdAt, id) tiebreak would reorder them.
+    const base = Date.now() - n * 1000;
+    for (let i = 0; i < sent.length; i++) {
+      const stored = await repo.findById(sent[i].id);
+      stored!.createdAt = new Date(base + i * 1000);
+    }
+    const all = await s.list(convId, 100, 'u1');
+    expect(all).toHaveLength(n);
+    expect(all.map((m) => m.id)).toEqual(sent.map((m) => m.id)); // chronological, insertion order
+    return { sent, all };
+  }
+
+  it('initial page returns the NEWEST messages once history passes the page size', async () => {
+    const { conv, repo, s } = await setup();
+    const { all } = await seed(s, repo, conv.id, 55);
+    const page = await s.list(conv.id, 50, 'u1');
+    expect(page).toHaveLength(50);
+    // Newest 50, chronological within the page — the first 5 are NOT here.
+    expect(page.map((m) => m.id)).toEqual(all.slice(5).map((m) => m.id));
+    expect(page[0].content).toBe('msg 6');
+    expect(page[49].content).toBe('msg 55');
+  });
+
+  it('before walks the whole history backwards with no gaps or duplicates', async () => {
+    const { conv, repo, s } = await setup();
+    const { all } = await seed(s, repo, conv.id, 55);
+    const page1 = await s.list(conv.id, 50, 'u1');
+    const page2 = await s.list(conv.id, 50, 'u1', page1[0].id);
+    expect(page2.map((m) => m.id)).toEqual(all.slice(0, 5).map((m) => m.id));
+    expect(page2[0].content).toBe('msg 1');
+    // Both pages together cover all 55 exactly once, in order.
+    expect([...page2, ...page1].map((m) => m.id)).toEqual(all.map((m) => m.id));
+    // Paging past the oldest message is an empty page, not an error.
+    expect(await s.list(conv.id, 50, 'u1', page2[0].id)).toEqual([]);
+  });
+
+  it('before with an unknown id, or an id from another conversation, fails closed with 404', async () => {
+    const { conv, convs, repo, s } = await setup();
+    await seed(s, repo, conv.id, 3);
+    await expect(s.list(conv.id, 50, 'u1', 'no-such-message')).rejects.toThrow('Message not found');
+    const other = await convs.create('u1', ConversationType.GROUP, ['u2'], 'Other');
+    const foreign = await s.send(other.id, 'u1', MessageType.TEXT, 'elsewhere');
+    await expect(s.list(conv.id, 50, 'u1', foreign.id)).rejects.toThrow('Message not found');
+  });
+
+  it('a silently-deleted message is skipped by paging and never breaks the walk', async () => {
+    const { conv, repo, s } = await setup();
+    const { sent } = await seed(s, repo, conv.id, 55);
+    await s.delete(sent[29].id, 'u1'); // 'msg 30', mid-history
+    const survivors = (await s.list(conv.id, 100, 'u1')).map((m) => m.id);
+    expect(survivors).toHaveLength(54);
+    expect(survivors).not.toContain(sent[29].id);
+    const page1 = await s.list(conv.id, 50, 'u1');
+    const page2 = await s.list(conv.id, 50, 'u1', page1[0].id);
+    expect([...page2, ...page1].map((m) => m.id)).toEqual(survivors);
+  });
+
+  it('limit clamps to 1–100', async () => {
+    const { conv, repo, s } = await setup();
+    await seed(s, repo, conv.id, 3);
+    expect(await s.list(conv.id, 500, 'u1')).toHaveLength(3); // clamped to 100, only 3 exist
+    expect(await s.list(conv.id, 0, 'u1')).toHaveLength(1); // clamped to 1
   });
 });

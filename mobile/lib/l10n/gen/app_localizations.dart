@@ -593,6 +593,54 @@ abstract class AppLocalizations {
   /// **'AI chat'**
   String get aiChatLabel;
 
+  /// No description provided for @dolphinMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'🐬 Dolphin'**
+  String get dolphinMessage;
+
+  /// No description provided for @dolphinSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send a dolphin'**
+  String get dolphinSend;
+
+  /// No description provided for @emptyChatsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a new chat — or send a dolphin to say hello.'**
+  String get emptyChatsHint;
+
+  /// No description provided for @emptyMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'No messages yet'**
+  String get emptyMessages;
+
+  /// No description provided for @emptyMessagesHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Say hello — or send a dolphin.'**
+  String get emptyMessagesHint;
+
+  /// No description provided for @searchInChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Search in chat'**
+  String get searchInChat;
+
+  /// No description provided for @searchNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No matches in this chat'**
+  String get searchNoMatches;
+
+  /// No description provided for @splashSlogan.
+  ///
+  /// In en, this message translates to:
+  /// **'Talk beyond words.'**
+  String get splashSlogan;
+
   /// No description provided for @lastSeen.
   ///
   /// In en, this message translates to:

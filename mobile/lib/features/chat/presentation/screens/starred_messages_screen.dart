@@ -24,6 +24,8 @@ class _HubRow {
     required this.content,
     required this.createdAt,
     required this.isAi,
+    this.modelId,
+    this.isUser = false,
   });
 
   factory _HubRow.fromServer(StarredMessage message) => _HubRow(
@@ -48,6 +50,8 @@ class _HubRow {
         content: message.content,
         createdAt: message.createdAt,
         isAi: true,
+        modelId: message.modelId,
+        isUser: message.isUser,
       );
 
   final String id;
@@ -57,6 +61,11 @@ class _HubRow {
   final String content;
   final DateTime createdAt;
   final bool isAi;
+
+  /// AI rows only: needed to unstar from the hub (the local store
+  /// toggles by id, but the stored copy is rebuilt from the row).
+  final String? modelId;
+  final bool isUser;
 }
 
 /// Cross-chat starred messages (`/starred`): server-starred messages
@@ -109,13 +118,16 @@ class _StarredMessagesScreenState
 
   /// Loads a page of server stars plus the local AI stars. [reset]
   /// restarts from offset 0 (initial load, refresh, new search).
-  Future<void> _load({required bool reset}) async {
-    if (reset) {
+  /// [silent] reloads in the background without flashing the
+  /// full-screen spinner — used for live updates (item 46), where the
+  /// current rows stay visible while the fresh list loads.
+  Future<void> _load({required bool reset, bool silent = false}) async {
+    if (reset && !silent) {
       setState(() {
         _loading = true;
         _error = null;
       });
-    } else {
+    } else if (!reset) {
       setState(() => _loadingMore = true);
     }
     final int offset = reset ? 0 : _serverItems.length;
@@ -189,12 +201,69 @@ class _StarredMessagesScreenState
     context.push('/chat/${row.conversationId}?messageId=${row.id}');
   }
 
+  /// Unstars a row from the hub (item 46). Optimistic: the row
+  /// disappears at once; the server / local store confirms
+  /// afterwards. On failure the row comes back and the error is
+  /// reported — the star is never shown as removed when it is not.
+  Future<void> _unstar(_HubRow row) async {
+    final List<StarredMessage> removedServer = List<StarredMessage>.of(
+      _serverItems,
+    );
+    final List<AiStarredMessage> removedAi = List<AiStarredMessage>.of(
+      _aiItems,
+    );
+    setState(() {
+      if (row.isAi) {
+        _aiItems = _aiItems.where((AiStarredMessage m) => m.id != row.id).toList();
+      } else {
+        _serverItems =
+            _serverItems.where((StarredMessage m) => m.id != row.id).toList();
+      }
+    });
+    try {
+      if (row.isAi) {
+        await _aiStore.toggle(
+          AiStarredMessage(
+            id: row.id,
+            content: row.content,
+            modelId: row.modelId,
+            isUser: row.isUser,
+            createdAt: row.createdAt,
+          ),
+        );
+      } else {
+        await ref.read(chatRepositoryProvider).toggleStar(
+              conversationId: row.conversationId!,
+              messageId: row.id,
+            );
+      }
+      // Let any other star listener (e.g. a chat holding the same
+      // message) refresh too.
+      ref.read(starredVersionProvider.notifier).state++;
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _serverItems = removedServer;
+        _aiItems = removedAi;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not unstar: ${e.toString()}')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final bool isArabic =
         Localizations.localeOf(context).languageCode == 'ar';
     final List<_HubRow> rows = _rows;
+    // Live update (item 46): a star toggled in a chat or the AI chat
+    // bumps [starredVersionProvider]; the hub reloads silently so the
+    // row appears / disappears without a manual refresh.
+    ref.listen<int>(starredVersionProvider, (_, __) {
+      if (mounted) unawaited(_load(reset: true, silent: true));
+    });
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.starredMessages)),
@@ -334,14 +403,28 @@ class _StarredMessagesScreenState
                                       ),
                                     ],
                                   ),
-                                  trailing: Text(
-                                    formatTimeOfDay(row.createdAt),
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
-                                    ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      Text(
+                                        formatTimeOfDay(row.createdAt),
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                        ),
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(
+                                          Icons.star,
+                                          color: BlablaXColors.starGold,
+                                        ),
+                                        tooltip: l10n.unstar,
+                                        onPressed: () =>
+                                            unawaited(_unstar(row)),
+                                      ),
+                                    ],
                                   ),
                                   onTap: () => _openRow(row),
                                 );

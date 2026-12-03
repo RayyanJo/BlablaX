@@ -422,6 +422,7 @@ export class NotificationsService {
     if (input.type === 'image') return 'Sent a photo';
     if (input.type === 'file') return 'Sent a file';
     if (input.type === 'voice') return 'Sent a voice message';
+    if (input.type === 'dolphin') return 'Sent a dolphin';
     if (input.type === 'system') return 'New message';
     const text = (input.content ?? '').trim();
     if (!text) return 'New message';

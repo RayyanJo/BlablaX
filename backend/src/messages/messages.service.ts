@@ -190,8 +190,28 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
       return recipientIds;
     }
   }
-  async list(conversationId: string, limit = 50, viewerId?: string): Promise<Message[]> {
-    const messages = await this.repo.list(conversationId, limit);
+  /**
+   * Message history, latest-first paging (fix #5).
+   *
+   * - No `before`: the LATEST `limit` messages (the old oldest-first
+   *   page hid every message past the first 50 once a conversation grew
+   *   past the page size). The page is chronological within itself.
+   * - `before` (a message id — the oldest id the client already has):
+   *   the `limit` messages immediately before it, also chronological.
+   *   An unknown `before` id, or one from another conversation, fails
+   *   closed with 404 'Message not found' — the same convention as
+   *   toggleReaction / toggleStar for a bad message id.
+   * - `limit` clamps to 1–100 (API_SPEC §11.2: default 50, max 100).
+   */
+  async list(conversationId: string, limit = 50, viewerId?: string, before?: string): Promise<Message[]> {
+    const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.floor(limit))) : 50;
+    let cursor: { id: string; createdAt: Date } | undefined;
+    if (before) {
+      const anchor = await this.repo.findById(before);
+      if (!anchor || anchor.conversationId !== conversationId) throw new NotFoundException('Message not found');
+      cursor = { id: anchor.id, createdAt: anchor.createdAt };
+    }
+    const messages = await this.repo.list(conversationId, safeLimit, cursor);
     const visible = await this.filterExpired(messages, conversationId);
     return this.enrichMany(visible, viewerId);
   }

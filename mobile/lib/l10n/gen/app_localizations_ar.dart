@@ -256,6 +256,30 @@ class AppLocalizationsAr extends AppLocalizations {
   String get aiChatLabel => 'محادثة الذكاء الاصطناعي';
 
   @override
+  String get dolphinMessage => '🐬 دولفين';
+
+  @override
+  String get dolphinSend => 'أرسل دولفيناً';
+
+  @override
+  String get emptyChatsHint => 'ابدأ محادثة جديدة — أو أرسل دولفيناً للترحيب.';
+
+  @override
+  String get emptyMessages => 'لا توجد رسائل بعد';
+
+  @override
+  String get emptyMessagesHint => 'قل مرحباً — أو أرسل دولفيناً.';
+
+  @override
+  String get searchInChat => 'بحث في المحادثة';
+
+  @override
+  String get searchNoMatches => 'لا نتائج في هذه المحادثة';
+
+  @override
+  String get splashSlogan => 'محادثة تفهمك';
+
+  @override
   String lastSeen(String time) {
     return 'آخر ظهور $time';
   }

@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
   sender_id UUID REFERENCES users(id) ON DELETE SET NULL,
-  type TEXT NOT NULL CHECK (type IN ('text','image','file','voice','system')),
+  type TEXT NOT NULL CHECK (type IN ('text','image','file','voice','system','dolphin')),
   content TEXT,
   media_id TEXT,
   reply_to_id UUID REFERENCES messages(id) ON DELETE SET NULL,

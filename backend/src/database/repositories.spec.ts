@@ -24,6 +24,7 @@ import { InMemoryPresenceStore } from './presence-store';
 import { InMemoryOfflineQueueStore } from './offline-queue-store';
 import { ConversationType } from '../conversations/dto';
 import { MessageType } from '../messages/dto';
+import type { Message } from '../messages/messages.service';
 
 describe('Repository selection (DatabaseModule)', () => {
   const savedDb = process.env.DATABASE_URL;
@@ -105,6 +106,26 @@ describe('In-memory repositories (fallback path)', () => {
     expect((await repo.addReader(m.id, 'u2'))?.readBy).toEqual(['u1', 'u2']); // no duplicates
     await repo.softDelete(m.id);
     expect(await repo.list('c1', 50)).toHaveLength(0);
+  });
+
+  it('messages: history paging returns the latest page first and walks back with before (fix #5)', async () => {
+    const repo = new InMemoryMessageRepository();
+    const created: Message[] = [];
+    for (let i = 1; i <= 7; i++) created.push(await repo.create({ conversationId: 'c1', senderId: 'u1', type: MessageType.TEXT, content: `m${i}` }));
+    // Pin distinct createdAt values so the order is insertion order, not
+    // a (createdAt, id) tiebreak artefact of same-millisecond creates.
+    const base = Date.now() - 7000;
+    created.forEach((m, i) => { m.createdAt = new Date(base + i * 1000); });
+    const all = await repo.list('c1', 100);
+    expect(all.map((m) => m.content)).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7']);
+    // Initial page: the newest 5, chronological within the page.
+    const page1 = await repo.list('c1', 5);
+    expect(page1.map((m) => m.content)).toEqual(['m3', 'm4', 'm5', 'm6', 'm7']);
+    // Before the oldest id of page 1: the remaining 2, no gaps or dups.
+    const page2 = await repo.list('c1', 5, { id: page1[0].id, createdAt: page1[0].createdAt });
+    expect(page2.map((m) => m.content)).toEqual(['m1', 'm2']);
+    expect([...page2, ...page1].map((m) => m.id)).toEqual(all.map((m) => m.id));
+    expect(await repo.list('c1', 5, { id: page2[0].id, createdAt: page2[0].createdAt })).toEqual([]);
   });
 
   it('sessions: create/find/list/delete', async () => {

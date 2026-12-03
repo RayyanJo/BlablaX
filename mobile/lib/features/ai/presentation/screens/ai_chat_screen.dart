@@ -15,6 +15,8 @@ import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/markdown_strip.dart';
 import 'package:blablax/core/utils/text_direction.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
+import '../../../chat/presentation/providers/chat_provider.dart';
+import '../../../chat/presentation/widgets/dolphin_widgets.dart';
 
 import '../../data/models/ai_models.dart';
 import '../providers/ai_provider.dart';
@@ -334,6 +336,9 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
         _starredIds = _starredIds.where((String id) => id != message.id).toSet();
       }
     });
+    // The Starred hub listens to this (item 46): it reloads live
+    // instead of waiting for a manual refresh.
+    ref.read(starredVersionProvider.notifier).state++;
   }
 
   /// Deletes one message (user or AI reply alike) and confirms. The
@@ -414,16 +419,15 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
         children: [
           Expanded(
             child: modelsAsync.when(
-              loading: () =>
-                  const Center(child: CircularProgressIndicator()),
+              loading: () => const Center(child: DolphinSwim(size: 72)),
               error: (error, _) => _ErrorState(
                 message: 'Could not load models. Check your connection and try again.',
                 onRetry: () => ref.refresh(modelsProvider),
               ),
               data: (_) {
                 if (messages.isEmpty) {
-                  return const Center(
-                    child: Text('Ask BlablaX AI anything to get started.'),
+                  return const DolphinEmptyState(
+                    title: 'Ask BlablaX AI anything to get started.',
                   );
                 }
                 return ListView.builder(
@@ -619,10 +623,36 @@ class _MessageBubbleState extends State<_MessageBubble> {
       child: Column(
       crossAxisAlignment: alignment,
       children: [
+        // The dolphin is the AI assistant's avatar (branding
+        // stretch): a small disc with the logo next to the AI badge,
+        // above every assistant reply.
         if (!isUser)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 4),
-            child: AiBadge(),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Container(
+                  width: 28,
+                  height: 28,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isDark
+                        ? BlablaXColors.surfaceElevatedDark
+                        : const Color(0xFFEDEAFA),
+                    border: Border.all(
+                      color: BlablaXColors.violet.withOpacity(0.45),
+                    ),
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: DolphinLogo(size: 20),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const AiBadge(),
+              ],
+            ),
           ),
         Container(
           margin: const EdgeInsets.symmetric(vertical: 4),
@@ -722,15 +752,13 @@ class _MessageBubbleState extends State<_MessageBubble> {
               color: BlablaXColors.starGold,
             ),
           ),
+        // While streaming, the dolphin swims instead of a plain
+        // spinner (branding stretch); the blinking cursor stays.
         if (message.isStreaming)
           const Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
-                width: 12,
-                height: 12,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
+              DolphinSwim(size: 28),
               SizedBox(width: 6),
               // Blinking-cursor stand-in: a small pulsing dot via progress
               // indicator above; content grows as chunks arrive.

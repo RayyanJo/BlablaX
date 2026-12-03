@@ -86,10 +86,34 @@ export interface ConversationRepository {
   clearArchivedForConversationExcept(conversationId: string, exceptUserId: string): Promise<void>;
 }
 
+/**
+ * Cursor for message-history paging (fix #5): the (created_at, id) of
+ * the anchor message. A page returns messages strictly older than the
+ * anchor, so paging never skips or repeats a row even when several
+ * messages share a created_at. The tiebreak within a created_at is
+ * implementation-defined but deterministic — Pg uses the id, the
+ * in-memory repo uses insertion order — and each implementation applies
+ * the same order to both the filter and the sort.
+ */
+export interface MessageCursor { id: string; createdAt: Date; }
+
 export interface MessageRepository {
   create(input: { conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; replyToId?: string }): Promise<Message>;
   findById(id: string): Promise<Message | undefined>;
-  list(conversationId: string, limit: number): Promise<Message[]>;
+  /**
+   * Message history, latest-first paging (fix #5 — the old oldest-first
+   * `ORDER BY created_at ASC LIMIT N` hid every message past the first
+   * N once a conversation grew past the page size).
+   *
+   * - No `before`: the LATEST `limit` non-deleted messages.
+   * - With `before` (the anchor's {id, createdAt}, resolved by the
+   *   service from the message id the client passes): the `limit`
+   *   messages immediately before the anchor (exclusive).
+   * - Either way the returned page is in CHRONOLOGICAL order (oldest
+   *   first within the page), so existing rendering is unchanged.
+   *   The client pages backwards with the oldest id it already has.
+   */
+  list(conversationId: string, limit: number, before?: MessageCursor): Promise<Message[]>;
   /**
    * Latest NON-deleted message per conversation id. Conversations with
    * no surviving message are absent from the map — the caller renders

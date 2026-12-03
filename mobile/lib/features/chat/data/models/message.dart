@@ -1,4 +1,7 @@
+import 'package:blablax/l10n/gen/app_localizations.dart';
+
 /// Chat data models for BlablaX.
+///
 ///
 /// Backend field names (`backend/src/messages/`, `backend/src/conversations/`):
 /// a message carries `content` (not `text`), `mediaId` (not `mediaUrl`),
@@ -10,12 +13,15 @@
 /// fields onto them, with TODOs where the backend does not (yet) provide a
 /// value. Do not treat the mapped defaults (e.g. `status: sent`) as data the
 /// server confirmed.
-enum MessageType { text, image, video, file, voice, system }
+enum MessageType { text, image, video, file, voice, system, dolphin }
 
 extension MessageTypeApi on MessageType {
   /// Backend wire value (`backend/src/messages/dto.ts`).
   /// Note: the backend enum has no `video` value — video messages are
   /// sent as `file` with a media id until the backend adds `video`.
+  /// `dolphin` is the signature quick-reaction (2026-12-03): sent with
+  /// empty content and no mediaId, rendered client-side from the
+  /// bundled logo.
   String get apiValue {
     switch (this) {
       case MessageType.video:
@@ -35,6 +41,8 @@ extension MessageTypeApi on MessageType {
         return MessageType.voice;
       case 'system':
         return MessageType.system;
+      case 'dolphin':
+        return MessageType.dolphin;
       case 'text':
       default:
         return MessageType.text;
@@ -323,6 +331,14 @@ class Message {
   /// Whether the signed-in user starred this message. Set from the
   /// backend `starredByMe` field; false when the field is absent.
   final bool starredByMe;
+
+  /// Text for the conversation-list preview. A dolphin message has no
+  /// text content, so it shows the localised "🐬 Dolphin" label instead
+  /// of a blank line (or the misleading "No messages yet").
+  String previewText(AppLocalizations l10n) {
+    if (type == MessageType.dolphin) return l10n.dolphinMessage;
+    return text ?? '';
+  }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,

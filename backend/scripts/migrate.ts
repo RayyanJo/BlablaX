@@ -1,5 +1,5 @@
 /**
- * BlablaX — `npm run migrate`: applies migrations 001, 002, 003, 004 and 005 to Postgres,
+ * BlablaX — `npm run migrate`: applies migrations 001–007 to Postgres,
  * in order.
  *
  * - 001_init.sql: base tables (users, conversations, messages, ...).
@@ -20,6 +20,9 @@
  * - 006_starred_archive.sql: starred messages + per-user conversation
  *   archive — `starred_messages` and `conversation_archives` tables.
  *   Idempotent (IF NOT EXISTS).
+ * - 007_dolphin_message_type.sql: accept message type 'dolphin' —
+ *   widens the CHECK on messages.type (drops the 001 constraint by
+ *   definition and re-adds it with 'dolphin'). Idempotent.
  *
  * Usage:  DATABASE_URL=postgres://blablax:<password>@localhost:5432/blablax npm run migrate
  * (or `docker compose up` — the compose stack applies 001 on first start.)
@@ -33,7 +36,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Pool } from 'pg';
 
-const MIGRATIONS = ['001_init.sql', '002_search_trgm.sql', '003_google_auth.sql', '004_phase1_batch_a.sql', '005_push_devices.sql', '006_starred_archive.sql'];
+const MIGRATIONS = ['001_init.sql', '002_search_trgm.sql', '003_google_auth.sql', '004_phase1_batch_a.sql', '005_push_devices.sql', '006_starred_archive.sql', '007_dolphin_message_type.sql'];
 
 async function main(): Promise<void> {
   const url = process.env.DATABASE_URL;

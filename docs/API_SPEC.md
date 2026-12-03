@@ -1217,20 +1217,26 @@ Base path: `/conversations/{conversation_id}/messages` and `/messages/{message_i
 | Field | Notes |
 |---|---|
 | `client_message_id` | Client-generated UUID for the message (used for dedupe and optimistic UI). The server echoes it. Required on send. |
-| `type` | Enum: `text`, `image`, `video`, `audio`, `file`, `location`, `contact`, `sticker`, `system`, `ai` (TBD — see §28, Q4). |
+| `type` | Enum: `text`, `image`, `video`, `audio`, `file`, `location`, `contact`, `sticker`, `system`, `ai` (TBD — see §28, Q4), `dolphin` (implemented — see below). |
 | `content` | Plaintext content object for non-E2EE messages. Must be `null` / absent for E2EE messages (see §11.7). |
 | `ciphertext` | Opaque ciphertext for E2EE messages. Must be `null` / absent for non-E2EE messages. The server stores and relays it without inspecting it. |
 | `status` | Sender-side delivery status. Enum: `sending` (client-only), `sent`, `delivered`, `read`, `failed` (client-only). The server's authoritative values are `sent`, `delivered`, `read`. |
 | `reactions` | Aggregated reactions; see §11.5. |
 | `edited_at` / `deleted_at` | `null` unless edited/deleted. Deleted messages retain a tombstone (see §11.4). |
 
+**Message type `dolphin` (implemented 2026-12-03).** The dolphin is BlablaX's signature quick-reaction — the app's mascot, rendered client-side from the bundled logo asset. A `dolphin` message is sent with empty/absent `content` and no `mediaId` (no media upload is involved); it persists, is returned by the history/list endpoints, and is delivered live via WebSocket `message:new` exactly like a `text` message, in both DMs and groups. Reactions, starring, quote-reply, edit, silent delete, and disappearing-message expiry all apply to it as to any other message. It has no searchable text, so message search never matches it. Push notifications use the label "Sent a dolphin" rather than message content.
+
 ### 11.2 List messages — `GET /conversations/{conversation_id}/messages`
 
 **Auth:** Authenticated; participant.
 
-**Query parameters:** `cursor`, `limit` (default 50, max 100). Ordering: **oldest-first within a page when paginating forward from the start, newest-first when paginating backward** — the exact cursor direction semantics are TBD and must be pinned at implementation time (§28, Q4). Clients must follow `next_cursor` / `has_more` and not assume a direction from this document alone.
+**Query parameters:** `limit` (default 50, max 100), `before` (a message id — the id of the oldest message the client already has).
 
-**Optional query:** `before_message_id` / `after_message_id` for anchor-based paging — TBD whether supported.
+**Ordering — pinned 2026-12-03 (fix #5):** the initial page (no `before`) returns the **latest** `limit` messages, and every page is in **chronological order within itself** (oldest first), so existing rendering is unchanged. `GET .../messages?limit=50` on a conversation with 54 messages returns messages 5–54. To load older history, the client passes `before=<oldest id it already has>`; the server returns the `limit` messages immediately before that message (exclusive), also chronological. Walking `before` backwards covers the whole history with no gaps or duplicates. `before` pointing past the oldest message returns an empty array. The response is a bare JSON array of message objects (§11.1) — there is no `next_cursor` / `has_more` envelope; the client stops when a page comes back shorter than `limit` or empty.
+
+**Errors:** `before` with an unknown message id, or an id from another conversation, fails closed with `404` (`Message not found`) — the same convention as other endpoints given a bad message id.
+
+**Note:** this endpoint is an exception to the §4.4 envelope convention (`next_cursor` / `has_more`): it predates that convention and keeps its long-standing bare-array response shape, so existing clients keep working unchanged.
 
 **Response — `200 OK`**: paginated list of message objects (§11.1).
 

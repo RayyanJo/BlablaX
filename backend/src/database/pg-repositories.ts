@@ -25,7 +25,7 @@ import type { Conversation, Participant } from '../conversations/conversations.s
 import type { Message, MessageReaction } from '../messages/messages.service';
 import type { SessionRecord } from '../auth/auth.service';
 import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
-import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice, StarredMessageRepository, StarredMessage } from './repositories';
+import type { UserRepository, ConversationRepository, MessageRepository, MessageCursor, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice, StarredMessageRepository, StarredMessage } from './repositories';
 import type { UsageStore, UsageRecord } from '../ai/usage.service';
 
 /* ---------- row mappers (snake_case -> camelCase) ---------- */
@@ -235,12 +235,21 @@ export class PgMessageRepository implements MessageRepository {
     const { rows } = await this.pool.query('SELECT * FROM messages WHERE id = $1', [id]);
     return rows[0] ? toMessage(rows[0]) : undefined;
   }
-  async list(conversationId: string, limit: number): Promise<Message[]> {
+  async list(conversationId: string, limit: number, before?: MessageCursor): Promise<Message[]> {
+    // Latest-first paging (fix #5): take the newest N in (created_at,
+    // id) DESC order, then reverse so the page itself is chronological.
+    // With a cursor, only rows strictly older than the anchor qualify.
+    const params: unknown[] = [conversationId, limit];
+    let cursorClause = '';
+    if (before) {
+      params.push(before.createdAt, before.id);
+      cursorClause = ' AND (created_at, id) < ($3::timestamptz, $4::uuid)';
+    }
     const { rows } = await this.pool.query(
-      'SELECT * FROM messages WHERE conversation_id = $1 AND deleted_at IS NULL ORDER BY created_at ASC LIMIT $2',
-      [conversationId, limit],
+      `SELECT * FROM messages WHERE conversation_id = $1 AND deleted_at IS NULL${cursorClause} ORDER BY created_at DESC, id DESC LIMIT $2`,
+      params,
     );
-    return rows.map(toMessage);
+    return rows.map(toMessage).reverse();
   }
   async latestForConversations(conversationIds: string[]): Promise<Map<string, Message>> {
     const out = new Map<string, Message>();

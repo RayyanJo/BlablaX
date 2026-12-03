@@ -69,13 +69,32 @@ class BlablaXColors {
   static const Color textMutedDark = Color(0xFF8B84B0);
   static const Color borderDark = Color(0xFF2E2752);
 
+  /// Chat background in dark mode (item 44 reference): a touch
+  /// lighter than the app scaffold — dark violet-black, not pure black.
+  static const Color chatBackgroundDark = Color(0xFF12101F);
+
   // Chat bubbles.
   static const Color outgoingBubbleLight = Color(0xFFE4E0FF);
   static const Color outgoingBubbleDark = Color(0xFF3A2FA8);
   static const Color incomingBubbleLight = Color(0xFFFFFFFF);
-  static const Color incomingBubbleDark = Color(0xFF262240);
+  static const Color incomingBubbleDark = Color(0xFF2A2638);
   static const Color aiBubbleLight = Color(0xFFE2F8F5);
   static const Color aiBubbleDark = Color(0xFF123A35);
+
+  /// Chat outgoing gradient (item 44 reference): violet -> indigo,
+  /// top to bottom — no teal. The reference's outgoing bubble is a
+  /// violet-indigo gradient; the brand gradient's teal end would read
+  /// as a different colour at the bubble's tail.
+  static const LinearGradient chatOutgoingGradient = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: <Color>[
+      Color(0xFF8F7FFF),
+      Color(0xFF6D5DF6),
+      Color(0xFF4B3EE0),
+    ],
+    stops: <double>[0.0, 0.55, 1.0],
+  );
 
   /// Voice-note bubbles: a FIXED teal identity by message type, never
   /// time-based (Council proposal 2). Own voice notes use this gradient;
@@ -89,8 +108,11 @@ class BlablaXColors {
   static const Color voiceBubbleDark = Color(0xFF173F3A);
 
   /// Fixed bubble fill by message type (Council proposal 2 — colours are
-  /// fixed by TYPE, never by time of day). Returns the gradient for
-  /// gradient fills, or a solid colour; exactly one of the two is set.
+  /// fixed by TYPE, never by time of day). Own text bubbles use the
+  /// violet-indigo chat gradient (item 44 reference); voice notes use
+  /// the fixed teal gradient, incoming bubbles use a fixed surface.
+  /// Returns the gradient for gradient fills, or a solid colour;
+  /// exactly one of the two is set.
   static ({LinearGradient? gradient, Color? color}) bubbleFillFor({
     required bool isMine,
     required bool isVoice,
@@ -105,7 +127,7 @@ class BlablaXColors {
       );
     }
     return (
-      gradient: isMine ? brandGradient : null,
+      gradient: isMine ? chatOutgoingGradient : null,
       color: isMine
           ? null
           : (isDark ? incomingBubbleDark : incomingBubbleLight),

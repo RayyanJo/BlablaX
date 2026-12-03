@@ -5,6 +5,8 @@ import 'package:blablax/core/utils/time_format.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import '../../../ai/data/transcription_service.dart';
 import '../../data/models/message.dart';
+import 'dolphin_widgets.dart';
+import 'tailed_bubble.dart';
 import 'voice_note_bubble.dart';
 
 /// A single message bubble. Renders text, image, file and voice messages,
@@ -275,15 +277,27 @@ class MessageBubble extends StatelessWidget {
           ],
         );
       case MessageType.voice:
-        return VoiceNoteBubble(
-          durationSeconds: message.durationSeconds ?? 0,
-          isPlaying: isVoiceNotePlaying,
-          onPlay: onPlayVoiceNote ?? () {},
-          audioSource: message.mediaUrl,
-          transcript: transcript,
-          transcriptLocaleLabel: transcriptLocaleLabel,
-          isTranscribing: isTranscribing,
-          onTranscribe: onTranscribe,
+        // Fixed width (bug 49): the voice content used to size itself
+        // from its children's intrinsic widths (a min-sized Row with
+        // a Flexible progress bar), so its width — and whether the
+        // progress bar laid out at all — depended on the intrinsic
+        // pass at build time, which differs for items built
+        // off-screen during a fast scroll. A fixed width makes the
+        // bubble lay out identically on first paint, every time.
+        final double voiceWidth =
+            (MediaQuery.of(context).size.width * 0.55).clamp(200.0, 260.0);
+        return SizedBox(
+          width: voiceWidth,
+          child: VoiceNoteBubble(
+            durationSeconds: message.durationSeconds ?? 0,
+            isPlaying: isVoiceNotePlaying,
+            onPlay: onPlayVoiceNote ?? () {},
+            audioSource: message.mediaUrl,
+            transcript: transcript,
+            transcriptLocaleLabel: transcriptLocaleLabel,
+            isTranscribing: isTranscribing,
+            onTranscribe: onTranscribe,
+          ),
         );
       case MessageType.system:
         return Text(
@@ -291,9 +305,116 @@ class MessageBubble extends StatelessWidget {
           style: Theme.of(context).textTheme.bodySmall,
           textAlign: TextAlign.center,
         );
+      case MessageType.dolphin:
+        // Rendered by the dedicated branch in [build] (no bubble
+        // chrome around the leaping dolphin); this keeps the switch
+        // exhaustive for any other caller.
+        return const LeapingDolphin();
       case MessageType.text:
         return _DirectionalText(message.text ?? '');
     }
+  }
+
+  /// The time + ticks (+ starred / edited markers) in their subtle
+  /// pill at the bubble's bottom-end corner. Shared by the tailed
+  /// bubbles and the dolphin branch below.
+  Widget _statusCorner(BuildContext context) {
+    return Align(
+      alignment: AlignmentDirectional.bottomEnd,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 6,
+          vertical: 2,
+        ),
+        decoration: BoxDecoration(
+          color: (isMine
+                  ? Colors.black
+                  : Theme.of(context).colorScheme.onSurface)
+              .withOpacity(0.12),
+          borderRadius: BorderRadius.circular(BlablaXRadius.pill),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            // Starred marker: a small gold star at the start
+            // of the status corner, next to the time. Subtle
+            // (12 px) so the bubble layout and directionality
+            // are untouched — it sits inside the existing
+            // bottom-end status pill.
+            if (message.starredByMe)
+              const Padding(
+                padding: EdgeInsets.only(right: 4),
+                child: Icon(
+                  Icons.star,
+                  size: 12,
+                  color: BlablaXColors.starGold,
+                ),
+              ),
+            if (message.editedAt != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Text(
+                  AppLocalizations.of(context).edited,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(
+                        color: isMine
+                            ? Colors.white.withOpacity(0.85)
+                            : Theme.of(context)
+                                .colorScheme
+                                .onSurface,
+                        fontSize: 11,
+                        fontStyle: FontStyle.italic,
+                      ),
+                ),
+              ),
+            Text(
+              _timeLabel(message.createdAt),
+              style:
+                  Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: isMine
+                            ? Colors.white.withOpacity(0.95)
+                            : Theme.of(context)
+                                .colorScheme
+                                .onSurface,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+            ),
+            const SizedBox(width: 4),
+            _statusIcon(context),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The bubble's inner column: quote, content, reactions, status.
+  /// Used by the tailed bubble; the dolphin branch reuses the
+  /// reactions + status pieces without the bubble chrome.
+  Widget _bubbleColumn(BuildContext context) {
+    return Column(
+      crossAxisAlignment:
+          isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        if (message.replyTo != null) _quote(context),
+        _content(context),
+        _reactions(context),
+        const SizedBox(height: 4),
+        // Status corner: FIXED bottom-end position, high contrast,
+        // no animation (Council proposal 2). The time + ticks sit in
+        // a subtle pill so they stay legible on any bubble fill.
+        _statusCorner(context),
+        if (message.status == MessageStatus.failed && onRetry != null)
+          TextButton.icon(
+            onPressed: onRetry,
+            icon: const Icon(Icons.refresh, size: 16),
+            label: const Text('Retry'),
+          ),
+      ],
+    );
   }
 
   @override
@@ -306,142 +427,92 @@ class MessageBubble extends StatelessWidget {
     }
 
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final Alignment alignment =
+        isMine ? Alignment.centerRight : Alignment.centerLeft;
+
+    // Dolphin messages (item 42): no bubble chrome — the dolphin
+    // leaps on the bare chat background, like a sticker, with its
+    // reactions and status corner underneath. Long-press still opens
+    // the same action menu (reply / star / delete) as any message.
+    if (message.type == MessageType.dolphin) {
+      return Align(
+        alignment: alignment,
+        child: GestureDetector(
+          onLongPress: onLongPress,
+          child: Container(
+            margin: const EdgeInsets.symmetric(
+              vertical: BlablaXSpace.xs,
+              horizontal: BlablaXSpace.md,
+            ),
+            child: Column(
+              crossAxisAlignment: isMine
+                  ? CrossAxisAlignment.end
+                  : CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                const LeapingDolphin(),
+                _reactions(context),
+                const SizedBox(height: 4),
+                _statusCorner(context),
+                if (message.status == MessageStatus.failed &&
+                    onRetry != null)
+                  TextButton.icon(
+                    onPressed: onRetry,
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: const Text('Retry'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     // Fixed bubble fill by message type (Council proposal 2): text own
-    // bubbles use the brand gradient, voice notes use the fixed teal
-    // gradient, incoming bubbles use a fixed surface. Colours never
-    // change with time of day or message age.
+    // bubbles use the violet-indigo chat gradient, voice notes use the
+    // fixed teal gradient, incoming bubbles use a fixed surface.
+    // Colours never change with time of day or message age.
     final ({LinearGradient? gradient, Color? color}) fill =
         BlablaXColors.bubbleFillFor(
       isMine: isMine,
       isVoice: message.type == MessageType.voice,
       isDark: isDark,
     );
-    final Alignment alignment =
-        isMine ? Alignment.centerRight : Alignment.centerLeft;
 
     return Align(
       alignment: alignment,
       child: GestureDetector(
         onLongPress: onLongPress,
         child: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.78,
-        ),
-        margin: const EdgeInsets.symmetric(
-          vertical: BlablaXSpace.xs,
-          horizontal: BlablaXSpace.md,
-        ),
-        padding: const EdgeInsets.symmetric(
-          vertical: BlablaXSpace.sm + 2,
-          horizontal: BlablaXSpace.lg,
-        ),
-        decoration: BoxDecoration(
-          gradient: fill.gradient,
-          color: fill.color,
-          borderRadius: BlablaXRadius.bubbleRadius(isMine: isMine),
-          boxShadow: BlablaXShadows.card(isDark: isDark),
-          border: fill.gradient == null
-              ? Border.all(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                )
-              : null,
-        ),
-        child: DefaultTextStyle(
-          style: TextStyle(
-            color: isMine
-                ? Colors.white
-                : Theme.of(context).colorScheme.onSurface,
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.78,
           ),
-          child: Column(
-            crossAxisAlignment:
-                isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              if (message.replyTo != null) _quote(context),
-              _content(context),
-              _reactions(context),
-              const SizedBox(height: 4),
-              // Status corner: FIXED bottom-end position, high contrast,
-              // no animation (Council proposal 2). The time + ticks sit in
-              // a subtle pill so they stay legible on any bubble fill.
-              Align(
-                alignment: AlignmentDirectional.bottomEnd,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: (isMine
-                            ? Colors.black
-                            : Theme.of(context).colorScheme.onSurface)
-                        .withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(BlablaXRadius.pill),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      // Starred marker: a small gold star at the start
-                      // of the status corner, next to the time. Subtle
-                      // (12 px) so the bubble layout and directionality
-                      // are untouched — it sits inside the existing
-                      // bottom-end status pill.
-                      if (message.starredByMe)
-                        const Padding(
-                          padding: EdgeInsets.only(right: 4),
-                          child: Icon(
-                            Icons.star,
-                            size: 12,
-                            color: BlablaXColors.starGold,
-                          ),
-                        ),
-                      if (message.editedAt != null)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 4),
-                          child: Text(
-                            AppLocalizations.of(context).edited,
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodySmall
-                                ?.copyWith(
-                                  color: isMine
-                                      ? Colors.white.withOpacity(0.85)
-                                      : Theme.of(context)
-                                          .colorScheme
-                                          .onSurface,
-                                  fontSize: 11,
-                                  fontStyle: FontStyle.italic,
-                                ),
-                          ),
-                        ),
-                      Text(
-                        _timeLabel(message.createdAt),
-                        style:
-                            Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: isMine
-                                      ? Colors.white.withOpacity(0.95)
-                                      : Theme.of(context)
-                                          .colorScheme
-                                          .onSurface,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                      ),
-                      const SizedBox(width: 4),
-                      _statusIcon(context),
-                    ],
-                  ),
-                ),
+          margin: const EdgeInsets.symmetric(
+            vertical: BlablaXSpace.xs,
+            horizontal: BlablaXSpace.md,
+          ),
+          child: TailedBubble(
+            isMine: isMine,
+            gradient: fill.gradient,
+            color: fill.color,
+            borderColor: fill.gradient == null
+                ? Theme.of(context).colorScheme.outlineVariant
+                : null,
+            child: DefaultTextStyle(
+              style: TextStyle(
+                color: isMine
+                    ? Colors.white
+                    : Theme.of(context).colorScheme.onSurface,
               ),
-              if (message.status == MessageStatus.failed && onRetry != null)
-                TextButton.icon(
-                  onPressed: onRetry,
-                  icon: const Icon(Icons.refresh, size: 16),
-                  label: const Text('Retry'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: BlablaXSpace.sm + 2,
+                  horizontal: BlablaXSpace.lg,
                 ),
-            ],
+                child: _bubbleColumn(context),
+              ),
+            ),
           ),
-        ),
         ),
       ),
     );

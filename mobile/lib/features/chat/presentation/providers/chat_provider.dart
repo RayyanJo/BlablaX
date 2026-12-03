@@ -139,19 +139,94 @@ final messagesProvider = AsyncNotifierProvider.family<ChatNotifier,
     List<Message>, String>(ChatNotifier.new);
 
 class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
+  /// Page size for [getMessages]: the backend returns the latest
+  /// page of this many messages in chronological order.
+  static const int _pageSize = 50;
+
+  /// False once a page came back short (or empty): there is nothing
+  /// older to fetch. Reset by [build]/[refresh].
+  bool _hasMoreOlder = true;
+
+  /// True while an older page is loading (the screen shows a spinner
+  /// at the top of the list). Guarded so a scroll listener cannot
+  /// fire overlapping page loads.
+  bool _loadingOlder = false;
+
+  bool get hasMoreOlder => _hasMoreOlder;
+  bool get isLoadingOlder => _loadingOlder;
+
   @override
   Future<List<Message>> build(String arg) async {
     final ChatRepository repository = ref.watch(chatRepositoryProvider);
-    return repository.getMessages(arg);
+    final List<Message> page = await repository.getMessages(arg);
+    _hasMoreOlder = page.length >= _pageSize;
+    return page;
   }
 
   String get _conversationId => arg;
 
   Future<void> refresh() async {
+    _hasMoreOlder = true;
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(
       () => ref.read(chatRepositoryProvider).getMessages(_conversationId),
     );
+    final List<Message>? loaded = state.valueOrNull;
+    if (loaded != null) _hasMoreOlder = loaded.length >= _pageSize;
+  }
+
+  /// Loads the next older page (bug 50): the initial load only holds
+  /// the latest 50 messages, so scrolling up fetches the page before
+  /// the oldest loaded message via the `before` cursor. The page is
+  /// prepended (chronological order kept); the reversed list anchors
+  /// on the newest message, so the scroll position does not jump.
+  /// A page that adds nothing — exhausted history, or a server that
+  /// ignored the cursor and re-sent the same page — ends pagination
+  /// instead of looping. Failures are best-effort: the list stays
+  /// as-is and scrolling up retries.
+  Future<void> loadOlderMessages() async {
+    if (_loadingOlder || !_hasMoreOlder) return;
+    final List<Message> current = state.valueOrNull ?? <Message>[];
+    if (current.isEmpty) return;
+    // The list is chronological (oldest first); optimistic local
+    // messages sit at the newest end, so the cursor is the oldest
+    // real (server) id.
+    final Message? oldest = current
+        .where((Message m) => !m.id.startsWith('local-'))
+        .firstOrNull;
+    if (oldest == null) return;
+    _loadingOlder = true;
+    // Re-emit so the screen rebuilds and shows the loading spinner.
+    state = AsyncValue.data(<Message>[...current]);
+    try {
+      final List<Message> page = await ref
+          .read(chatRepositoryProvider)
+          .getMessages(_conversationId, before: oldest.id);
+      // Merge against the latest list (a realtime message may have
+      // arrived while the page was in flight).
+      final List<Message> latest = state.valueOrNull ?? current;
+      final Set<String> known =
+          latest.map((Message m) => m.id).toSet();
+      final List<Message> fresh = page
+          .where((Message m) => !known.contains(m.id))
+          .toList()
+        ..sort(
+          (Message a, Message b) => a.createdAt.compareTo(b.createdAt),
+        );
+      if (fresh.isEmpty) {
+        _hasMoreOlder = false;
+      } else {
+        if (page.length < _pageSize) _hasMoreOlder = false;
+        state = AsyncValue.data(<Message>[...fresh, ...latest]);
+      }
+    } on AppException {
+      // Best-effort: keep the current list; scroll up retries.
+    } finally {
+      _loadingOlder = false;
+      // Re-emit so the loading spinner clears even on failure.
+      final List<Message> now = state.valueOrNull ?? <Message>[];
+      state = AsyncValue.data(<Message>[...now]);
+    }
   }
 
   /// Sends a text message with an optimistic local insert: the message
@@ -275,6 +350,52 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     }
   }
 
+  /// Sends the signature dolphin quick-reaction (item 42): a real
+  /// message of type `dolphin` with empty content and no mediaId
+  /// (backend `MessageType.DOLPHIN`, 2026-12-03). Same optimistic
+  /// pattern as [sendText]: it appears immediately, flips to the
+  /// server-confirmed message on success, and goes [MessageStatus.failed]
+  /// with a Retry affordance on error. Rendered client-side from the
+  /// bundled logo on every device, so it works in groups too.
+  Future<void> sendDolphin({String senderId = ''}) async {
+    final ChatRepository repository = ref.read(chatRepositoryProvider);
+    final String localId =
+        'local-${DateTime.now().microsecondsSinceEpoch}';
+    final Message optimistic = Message(
+      id: localId,
+      conversationId: _conversationId,
+      senderId: senderId,
+      type: MessageType.dolphin,
+      createdAt: DateTime.now(),
+      status: MessageStatus.sending,
+    );
+    final List<Message> current = state.valueOrNull ?? <Message>[];
+    state = AsyncValue.data(<Message>[...current, optimistic]);
+    try {
+      final Message sent = await repository.sendMessage(
+        conversationId: _conversationId,
+        type: MessageType.dolphin,
+      );
+      final List<Message> updated = (state.valueOrNull ?? <Message>[])
+          .map((Message m) => m.id == localId ? sent : m)
+          .toList();
+      state = AsyncValue.data(updated);
+      ref
+          .read(conversationsProvider.notifier)
+          .updateLastMessage(_conversationId, sent);
+    } on AppException {
+      final List<Message> updated = (state.valueOrNull ?? <Message>[])
+          .map(
+            (Message m) => m.id == localId
+                ? m.copyWith(status: MessageStatus.failed)
+                : m,
+          )
+          .toList();
+      state = AsyncValue.data(updated);
+      rethrow;
+    }
+  }
+
   /// Retries a failed optimistic message by re-sending its text and
   /// replacing the failed entry with the server-confirmed one.
   /// TODO: retry currently re-sends as a new message (the backend has no
@@ -286,6 +407,10 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     state = AsyncValue.data(
       current.where((Message m) => m.id != failed.id).toList(),
     );
+    if (failed.type == MessageType.dolphin) {
+      await sendDolphin(senderId: failed.senderId);
+      return;
+    }
     await sendText(
       failed.text ?? '',
       replyToId: failed.replyToId,
@@ -329,11 +454,22 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
                 messageId: messageId,
               );
       _replaceMessage(target.copyWith(starredByMe: confirmed));
+      _bumpStarredVersion();
       return confirmed;
     } on AppException {
       _replaceMessage(target);
+      _bumpStarredVersion();
       rethrow;
     }
+  }
+
+  /// Tells the Starred hub a star changed (item 46): the hub keeps
+  /// its own loaded list, so without this it would only refresh on a
+  /// manual pull. The bump fires after the server confirms (or after
+  /// a failed toggle reverts), so a hub reload always reads the true
+  /// server state.
+  void _bumpStarredVersion() {
+    ref.read(starredVersionProvider.notifier).state++;
   }
 
   /// Toggles one emoji reaction on a message. Applies the toggle
@@ -459,6 +595,12 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     );
   }
 }
+
+/// Bumped whenever a star changes anywhere (chat toggle, AI-chat
+/// toggle, hub unstar), so the Starred hub — which keeps its own
+/// loaded list — can reload live instead of waiting for a manual
+/// refresh (item 46).
+final starredVersionProvider = StateProvider<int>((ref) => 0);
 
 /// Ids of messages known to be deleted (local delete or realtime
 /// `message:deleted`). Search results are filtered against this set so a
