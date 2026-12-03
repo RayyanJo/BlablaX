@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/notifications/push_notification_service.dart';
+import 'package:blablax/core/storage/composer_draft_store.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/text_direction.dart';
 import 'package:blablax/core/utils/time_format.dart';
@@ -19,6 +21,7 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../data/models/message.dart';
 import '../providers/chat_provider.dart';
 import '../providers/realtime_chat.dart';
+import '../widgets/emoji_picker_panel.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/typing_indicator.dart';
@@ -48,9 +51,18 @@ class ChatScreen extends ConsumerStatefulWidget {
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends ConsumerState<ChatScreen> {
+class _ChatScreenState extends ConsumerState<ChatScreen>
+    with WidgetsBindingObserver {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
+
+  /// The realtime service, read once in [initState]. [dispose] cannot
+  /// use `ref.read` — Riverpod throws once the element is unmounted
+  /// (the framework nulls the widget before calling dispose), so the
+  /// `conversation:leave` in [closeConversation] never ran and the rest
+  /// of dispose was skipped. The cached service is used everywhere in
+  /// this state instead.
+  late final RealtimeChatService _realtimeChat;
   bool _isRecording = false;
   String? _playingVoiceMessageId;
 
@@ -101,10 +113,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// filter); re-opened when the signed-in user becomes known.
   String _realtimeUserId = '';
 
+  /// Unsent composer text for this conversation (round 3, item 29):
+  /// saved while typing and on leaving, restored on open, cleared on
+  /// send — so leaving the screen by mistake never loses typed text.
+  final ComposerDraftStore _draftStore = const ComposerDraftStore();
+
+  /// Debounce for draft saves: typing every keystroke to disk is
+  /// wasteful; the save fires ~0.5 s after the last keystroke (and once
+  /// more on dispose, so a fast exit still keeps the draft).
+  Timer? _draftSaveTimer;
+
+  /// Focus of the composer field. Tapping the field closes the emoji
+  /// picker and shows the keyboard again (WhatsApp behaviour).
+  final FocusNode _composerFocusNode = FocusNode();
+
+  /// Whether the emoji/sticker picker panel is open below the composer.
+  bool _emojiPickerVisible = false;
+
   @override
   void initState() {
     super.initState();
+    _realtimeChat = ref.read(realtimeChatProvider);
+    WidgetsBinding.instance.addObserver(this);
     _messageController.addListener(_onComposerChanged);
+    _composerFocusNode.addListener(_onComposerFocusChanged);
     // A foreground push for this conversation is suppressed while it is
     // open (the message already appears live here) — see
     // PushNotificationService.
@@ -114,18 +146,145 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // Connects the socket and registers the realtime handlers (typing,
     // presence, message:new/edited/deleted/reaction). Idempotent.
     unawaited(
-      ref.read(realtimeChatProvider).openConversation(
+      _realtimeChat.openConversation(
             _conversationId,
             currentUserId: currentUserId,
           ),
     );
+    // Restore any unsent draft typed before leaving this chat.
+    unawaited(_restoreDraft());
+  }
+
+  @override
+  void didUpdateWidget(ChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.conversationId == widget.conversationId) return;
+    // Same screen, new conversation (the route was reused for another
+    // chat): leave the old room BEFORE joining the new one, and move
+    // the foreground-push suppression to the new conversation. Without
+    // the leave the server keeps suppressing the old chat's pushes.
+    PushNotificationService.clearOpenConversation(oldWidget.conversationId);
+    _realtimeChat.closeConversation(oldWidget.conversationId);
+    PushNotificationService.setOpenConversation(_conversationId);
+    unawaited(
+      _realtimeChat.openConversation(
+            _conversationId,
+            currentUserId: _realtimeUserId,
+          ),
+    );
+    // Drafts are per conversation: keep the old chat's unsent text
+    // under its own key and show the new chat's draft (or an empty
+    // composer when it has none).
+    _draftSaveTimer?.cancel();
+    unawaited(
+      _draftStore.save(
+        ComposerDraftStore.keyForConversation(oldWidget.conversationId),
+        _messageController.text,
+      ),
+    );
+    unawaited(_restoreDraft());
+  }
+
+  /// Tapping the composer field closes the emoji picker (the keyboard
+  /// comes back instead). The picker is only ever open while the field
+  /// is unfocused, so the two never fight for the space above the
+  /// composer.
+  void _onComposerFocusChanged() {
+    if (_composerFocusNode.hasFocus && _emojiPickerVisible) {
+      setState(() => _emojiPickerVisible = false);
+    }
+  }
+
+  /// Toggles the emoji/sticker picker (the composer's emoji button).
+  /// Opening it hides the keyboard; closing it re-focuses the composer
+  /// so the keyboard comes back.
+  void _toggleEmojiPicker() {
+    if (_emojiPickerVisible) {
+      _closeEmojiPicker();
+    } else {
+      _composerFocusNode.unfocus();
+      setState(() => _emojiPickerVisible = true);
+    }
+  }
+
+  /// Closes the emoji/sticker picker. Re-focuses the composer (and its
+  /// keyboard) unless [focusComposer] is false — the system back button
+  /// just closes the panel without summoning the keyboard.
+  void _closeEmojiPicker({bool focusComposer = true}) {
+    if (!_emojiPickerVisible) return;
+    setState(() => _emojiPickerVisible = false);
+    if (focusComposer) _composerFocusNode.requestFocus();
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    // Keyboard opened/closed (or the composer grew): with the list
+    // already near the newest message, keep it visible above the
+    // composer instead of letting the keyboard cover it.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _scrollToBottomIfNear(),
+    );
+  }
+
+  /// Whether the list is already at (or near) the newest message. This
+  /// list is reversed, so the newest message sits at offset 0 — "near
+  /// the bottom" means a small offset.
+  bool _isNearBottom() {
+    if (!_scrollController.hasClients) return false;
+    return _scrollController.offset <= 150;
+  }
+
+  /// Jumps to the newest message (offset 0 in this reversed list).
+  /// No-op before the list is laid out.
+  void _scrollToBottom() {
+    if (!_scrollController.hasClients) return;
+    _scrollController.jumpTo(
+      _scrollController.position.minScrollExtent,
+    );
+  }
+
+  /// Keeps the newest message visible when new content arrives or the
+  /// viewport shrinks — but only while the user is already near it, so
+  /// reading older history is never yanked away.
+  void _scrollToBottomIfNear() {
+    if (_isNearBottom()) _scrollToBottom();
+  }
+
+  /// Loads this conversation's saved draft into the composer (or an
+  /// empty composer when there is none). Sets the text with the typing
+  /// listener detached so restoring a draft never broadcasts a
+  /// `typing: true` the user did not type.
+  Future<void> _restoreDraft() async {
+    final String? draft = await _draftStore.load(
+      ComposerDraftStore.keyForConversation(_conversationId),
+    );
+    if (!mounted) return;
+    _messageController.removeListener(_onComposerChanged);
+    _messageController.value = TextEditingValue(
+      text: draft ?? '',
+      selection: TextSelection.collapsed(offset: (draft ?? '').length),
+    );
+    _messageController.addListener(_onComposerChanged);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _messageController.removeListener(_onComposerChanged);
+    _composerFocusNode.removeListener(_onComposerFocusChanged);
+    _composerFocusNode.dispose();
+    _draftSaveTimer?.cancel();
+    // Leaving the screen keeps the unsent text for next time (a blank
+    // composer removes the stored draft).
+    unawaited(
+      _draftStore.save(
+        ComposerDraftStore.keyForConversation(_conversationId),
+        _messageController.text,
+      ),
+    );
     PushNotificationService.clearOpenConversation(_conversationId);
-    ref.read(realtimeChatProvider).closeConversation(_conversationId);
+    _realtimeChat.closeConversation(_conversationId);
     _recordTimer?.cancel();
     // A draft left unreviewed is discarded with its temp file.
     final String? draftPath = _draftVoicePath;
@@ -144,11 +303,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// Reports composer typing to the socket (debounced inside the
   /// realtime service: `typing: true` on first keystroke, `false` after
   /// ~3 s idle). Not sent while editing — the text is prefilled then.
+  /// Also saves the draft (debounced ~0.5 s) so leaving the screen by
+  /// mistake never loses typed text; not saved while editing, since
+  /// that text belongs to the message being edited, not a new draft.
   void _onComposerChanged() {
     if (_editingMessage != null) return;
-    ref
-        .read(realtimeChatProvider)
-        .onComposerChanged(_conversationId, _messageController.text);
+    _realtimeChat.onComposerChanged(
+      _conversationId,
+      _messageController.text,
+    );
+    _draftSaveTimer?.cancel();
+    _draftSaveTimer = Timer(const Duration(milliseconds: 500), () {
+      unawaited(
+        _draftStore.save(
+          ComposerDraftStore.keyForConversation(_conversationId),
+          _messageController.text,
+        ),
+      );
+    });
   }
 
   Future<void> _send() async {
@@ -158,12 +330,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ref.read(authProvider).user?.id ?? '';
     final Message? editing = _editingMessage;
     final Message? replyTo = _replyTo;
-    ref.read(realtimeChatProvider).sendTyping(_conversationId, false);
+    _realtimeChat.sendTyping(_conversationId, false);
     _messageController.clear();
+    // Sent: the draft is gone (a blank save removes the stored key)
+    // and the timer is cancelled so no stale save resurrects it.
+    _draftSaveTimer?.cancel();
+    unawaited(
+      _draftStore.clear(
+        ComposerDraftStore.keyForConversation(_conversationId),
+      ),
+    );
     setState(() {
       _replyTo = null;
       _editingMessage = null;
     });
+    // The user's own message goes to the bottom: show it even when the
+    // user had scrolled up to read history.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
     try {
       if (editing != null) {
         await ref
@@ -185,13 +368,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void _attach() {
     // TODO: attach flow (image picker + upload via ChatRepository.uploadMedia
     // with the S3 presigned flow) is not implemented yet.
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Not implemented yet')),
-    );
-  }
-
-  void _openCamera() {
-    // TODO: camera capture + upload is not implemented yet.
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Not implemented yet')),
     );
@@ -363,6 +539,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  /// Copies a message's text to the clipboard and confirms. (Forwarding
+  /// to another chat is NOT in this round: it needs a conversation /
+  /// contact picker that does not exist yet — recorded as a follow-up.)
+  Future<void> _copyMessageText(String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(_isArabic ? 'تم النسخ' : 'Copied'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
   /// Long-press actions sheet: emoji picker on top, then Reply for any
   /// message and Edit / Delete for the user's own messages only.
   Future<void> _showMessageActions(Message message, bool isMine) async {
@@ -410,6 +600,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   });
                 },
               ),
+              if ((message.text ?? '').isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.copy_outlined),
+                  title: Text(_isArabic ? 'نسخ' : 'Copy'),
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_copyMessageText(message.text!));
+                  },
+                ),
               if (isMine && message.type == MessageType.text) ...<Widget>[
                 ListTile(
                   leading: const Icon(Icons.edit_outlined),
@@ -590,6 +789,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget build(BuildContext context) {
     final AsyncValue<List<Message>> messagesAsync =
         ref.watch(messagesProvider(_conversationId));
+    // A new message arrives (live or offline-drained): keep the newest
+    // visible when the user is already near it. Reading older history
+    // is never yanked away — only a longer list scrolls, and only from
+    // near the bottom.
+    ref.listen<AsyncValue<List<Message>>>(
+      messagesProvider(_conversationId),
+      (AsyncValue<List<Message>>? previous, AsyncValue<List<Message>> next) {
+        final int previousCount = previous?.valueOrNull?.length ?? 0;
+        final int nextCount = next.valueOrNull?.length ?? 0;
+        if (nextCount > previousCount) {
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => _scrollToBottomIfNear(),
+          );
+        }
+      },
+    );
     final AsyncValue<List<Conversation>> conversationsAsync =
         ref.watch(conversationsProvider);
     final AppLocalizations l10n = AppLocalizations.of(context);
@@ -608,7 +823,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (currentUserId.isNotEmpty && currentUserId != _realtimeUserId) {
       _realtimeUserId = currentUserId;
       unawaited(
-        ref.read(realtimeChatProvider).openConversation(
+        _realtimeChat.openConversation(
               _conversationId,
               currentUserId: currentUserId,
             ),
@@ -626,7 +841,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         !_presenceFetchedFor.contains(otherUserId)) {
       _presenceFetchedFor.add(otherUserId);
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        ref.read(realtimeChatProvider).fetchPresenceIfNeeded(otherUserId);
+        _realtimeChat.fetchPresenceIfNeeded(otherUserId);
       });
     }
 
@@ -661,7 +876,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     final int? disappearingSeconds = conversation?.disappearingSeconds;
 
-    return Scaffold(
+    // Back closes the emoji picker first (WhatsApp behaviour) instead
+    // of leaving the chat while it is open.
+    return PopScope(
+      canPop: !_emojiPickerVisible,
+      onPopInvokedWithResult: (bool didPop, Object? result) {
+        if (!didPop && _emojiPickerVisible) {
+          _closeEmojiPicker(focusComposer: false);
+        }
+      },
+      child: Scaffold(
       appBar: AppBar(
         title: Row(
           children: <Widget>[
@@ -881,15 +1105,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           else
             _InputBar(
               controller: _messageController,
+              focusNode: _composerFocusNode,
               isRecording: _isRecording,
               recordSeconds: _recordSeconds,
+              isEmojiPickerVisible: _emojiPickerVisible,
               onSend: _send,
               onAttach: _attach,
-              onCamera: _openCamera,
+              onToggleEmoji: _toggleEmojiPicker,
               onToggleRecording: _toggleRecording,
+            ),
+          // Emoji / sticker picker panel (WhatsApp-style), below the
+          // composer. Hidden while a voice draft is being reviewed.
+          if (_emojiPickerVisible && _draftVoicePath == null)
+            EmojiPickerPanel(
+              controller: _messageController,
+              onClose: _closeEmojiPicker,
             ),
         ],
       ),
+    ),
     );
   }
 }
@@ -968,23 +1202,48 @@ class _ComposerPreview extends StatelessWidget {
 /// the user is typing: the first strong character decides (Latin => LTR,
 /// Arabic/Hebrew => RTL), so English typing starts from the left even in
 /// an Arabic-locale app. While empty it follows the ambient direction.
+///
+/// Layout (round 3, items 30–32, reference: the Muse app's own composer
+/// the user types in, with WhatsApp's button layout): a clean,
+/// fully-rounded pill with minimal icons — emoji + "+" attach on one
+/// side, mic + Send on the other — generous padding and vertically
+/// centred text, so the pill is as wide as possible for reading/writing.
+/// The emoji button opens the emoji/sticker picker panel below the
+/// composer (stickers live there as a coming-soon tab until the sticker
+/// feature lands); there is deliberately no separate camera button (it
+/// was only a "Not implemented yet" stub) — "+" is the attach entry
+/// point and camera can return inside an attach sheet.
+/// The pill keeps a FIXED 28 px radius ([BlablaXRadius.composerRadius])
+/// at every height with [Clip.antiAlias] — a height-growing stadium
+/// radius made the text block's corners sit at a different distance
+/// from the edge at every height as the text grew.
 class _InputBar extends StatefulWidget {
   const _InputBar({
     required this.controller,
+    required this.focusNode,
     required this.isRecording,
     required this.recordSeconds,
+    required this.isEmojiPickerVisible,
     required this.onSend,
     required this.onAttach,
-    required this.onCamera,
+    required this.onToggleEmoji,
     required this.onToggleRecording,
   });
 
   final TextEditingController controller;
+
+  /// Focus of the composer field, owned by the chat screen: tapping the
+  /// field closes the emoji picker and shows the keyboard again.
+  final FocusNode focusNode;
   final bool isRecording;
   final int recordSeconds;
+
+  /// Whether the emoji/sticker picker panel is open: the emoji button
+  /// shows a keyboard icon instead, to close the panel.
+  final bool isEmojiPickerVisible;
   final VoidCallback onSend;
   final VoidCallback onAttach;
-  final VoidCallback onCamera;
+  final VoidCallback onToggleEmoji;
   final VoidCallback onToggleRecording;
 
   @override
@@ -1025,80 +1284,77 @@ class _InputBarState extends State<_InputBar> {
         ),
         child: Row(
           children: <Widget>[
+            _ComposerIconButton(
+              icon: widget.isEmojiPickerVisible
+                  ? Icons.keyboard_outlined
+                  : Icons.emoji_emotions_outlined,
+              tooltip: widget.isEmojiPickerVisible
+                  ? 'Show keyboard'
+                  : 'Emoji',
+              onPressed: widget.onToggleEmoji,
+            ),
+            const SizedBox(width: BlablaXSpace.xs),
+            _ComposerIconButton(
+              icon: Icons.add,
+              tooltip: 'Attach file',
+              onPressed: widget.onAttach,
+            ),
+            const SizedBox(width: BlablaXSpace.xs),
             Expanded(
               child: Container(
+                clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
                   color: (isDark
                           ? BlablaXColors.surfaceElevatedDark
                           : BlablaXColors.surfaceLight)
                       .withOpacity(0.9),
-                  borderRadius: BlablaXRadius.pillRadius,
+                  borderRadius: BlablaXRadius.composerRadius,
                   border: Border.all(
                     color: Theme.of(context).colorScheme.outlineVariant,
                   ),
                   boxShadow: BlablaXShadows.card(isDark: isDark),
                 ),
-                child: Row(
-                  children: <Widget>[
-                    IconButton(
-                      icon: const Icon(Icons.attach_file),
-                      tooltip: 'Attach file',
-                      onPressed: widget.onAttach,
+                child: TextField(
+                  controller: widget.controller,
+                  focusNode: widget.focusNode,
+                  textDirection:
+                      detectTextDirection(widget.controller.text) ??
+                          Directionality.of(context),
+                  // Auto-expanding composer: a single-line field
+                  // clipped long messages so the user could not see
+                  // what they were typing. Grows to 7 lines, then
+                  // scrolls internally; Enter inserts a newline and
+                  // sending stays on the send button.
+                  minLines: 1,
+                  maxLines: 7,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction: TextInputAction.newline,
+                  textAlignVertical: TextAlignVertical.center,
+                  decoration: InputDecoration(
+                    hintText:
+                        widget.isRecording ? _recordLabel : 'Message',
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: BlablaXSpace.lg,
+                      vertical: BlablaXSpace.md,
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.camera_alt_outlined),
-                      tooltip: 'Take photo',
-                      onPressed: widget.onCamera,
-                    ),
-                    Expanded(
-                      child: TextField(
-                        controller: widget.controller,
-                        textDirection: detectTextDirection(
-                              widget.controller.text,
-                            ) ??
-                            Directionality.of(context),
-                        // Auto-expanding composer: a single-line field
-                        // clipped long messages so the user could not see
-                        // what they were typing. Grows to 7 lines, then
-                        // scrolls internally; Enter inserts a newline and
-                        // sending stays on the send button.
-                        minLines: 1,
-                        maxLines: 7,
-                        keyboardType: TextInputType.multiline,
-                        textInputAction: TextInputAction.newline,
-                        decoration: InputDecoration(
-                          hintText: widget.isRecording
-                              ? _recordLabel
-                              : 'Message',
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: BlablaXSpace.sm,
-                            vertical: BlablaXSpace.md,
-                          ),
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      icon: Icon(
-                        widget.isRecording
-                            ? Icons.stop
-                            : Icons.mic_outlined,
-                        color: widget.isRecording
-                            ? Theme.of(context).colorScheme.error
-                            : null,
-                      ),
-                      tooltip: widget.isRecording
-                          ? 'Stop recording'
-                          : 'Record voice note',
-                      onPressed: widget.onToggleRecording,
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
-            const SizedBox(width: BlablaXSpace.sm),
+            const SizedBox(width: BlablaXSpace.xs),
+            _ComposerIconButton(
+              icon: widget.isRecording ? Icons.stop : Icons.mic_outlined,
+              tooltip:
+                  widget.isRecording ? 'Stop recording' : 'Record voice note',
+              color: widget.isRecording
+                  ? Theme.of(context).colorScheme.error
+                  : null,
+              onPressed: widget.onToggleRecording,
+            ),
+            const SizedBox(width: BlablaXSpace.xs),
             GradientActionButton(
               icon: Icons.send_rounded,
               tooltip: 'Send',
@@ -1107,6 +1363,38 @@ class _InputBarState extends State<_InputBar> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// One of the composer's utility buttons (attach / camera / mic): a
+/// compact 40 px tap target sitting outside the text pill, at the screen
+/// edge. The default 48 px [IconButton] would eat the width the move
+/// out of the pill was meant to free.
+class _ComposerIconButton extends StatelessWidget {
+  const _ComposerIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.color,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(icon, color: color),
+      tooltip: tooltip,
+      onPressed: onPressed,
+      padding: const EdgeInsets.all(BlablaXSpace.sm),
+      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+      style: IconButton.styleFrom(
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
     );
   }
@@ -1150,12 +1438,16 @@ class VoiceReviewBar extends StatelessWidget {
           children: <Widget>[
             Expanded(
               child: Container(
+                // Same fixed composer radius + clipping as the input bar:
+                // the review bar replaces the composer while a voice
+                // draft is being reviewed.
+                clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
                   color: (isDark
                           ? BlablaXColors.surfaceElevatedDark
                           : BlablaXColors.surfaceLight)
                       .withOpacity(0.9),
-                  borderRadius: BlablaXRadius.pillRadius,
+                  borderRadius: BlablaXRadius.composerRadius,
                   border: Border.all(
                     color: Theme.of(context).colorScheme.outlineVariant,
                   ),

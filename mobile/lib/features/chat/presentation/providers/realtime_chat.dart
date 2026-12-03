@@ -40,10 +40,19 @@ class RealtimeChatService {
   bool _subscribed = false;
   String? _openConversationId;
 
+  /// The conversation currently open on screen, if any. Null once the
+  /// chat is closed — the reconnect handler below must only ever
+  /// re-join this conversation, never a stale one.
+  String? get openConversationId => _openConversationId;
+
   /// The conversation whose room the socket has joined on the *current*
   /// connection. Socket.IO rooms are per-connection: a reconnect drops
   /// membership, so the room must be re-joined on every connect.
   String? _joinedConversationId;
+
+  /// The room joined on the current connection, if any. Null when the
+  /// socket is not in a room (never joined, left, or disconnected).
+  String? get joinedConversationId => _joinedConversationId;
   String _currentUserId = '';
 
   /// Timers that clear a typing user after 5 s without a refresh,
@@ -101,12 +110,39 @@ class RealtimeChatService {
     _joinedConversationId = conversationId;
   }
 
+  /// Leaves a joined room (`conversation:leave`). No-op when the socket
+  /// is not connected or this connection never joined that room — after
+  /// a disconnect the server already dropped the membership, so there
+  /// is nothing to leave. Clears [_joinedConversationId] on emit so a
+  /// later reconnect can never re-join a room that was left.
+  void _emitLeave(String conversationId) {
+    if (!_socket.isConnected || _joinedConversationId != conversationId) {
+      return;
+    }
+    _socket.emit(
+      'conversation:leave',
+      <String, dynamic>{'conversationId': conversationId},
+    );
+    _joinedConversationId = null;
+  }
+
   /// Marks a conversation as open (and connects the socket). Call from
   /// the chat screen's initState; call [closeConversation] on dispose.
+  ///
+  /// Switching conversations leaves the previous room FIRST: without
+  /// the leave the server keeps treating this user as "in" the old
+  /// conversation and keeps suppressing its pushes after the chat is
+  /// closed. Re-opening the same conversation (e.g. the signed-in user
+  /// only just became known) leaves nothing and re-joins nothing.
   Future<void> openConversation(
     String conversationId, {
     required String currentUserId,
   }) async {
+    final String? previousId = _openConversationId;
+    if (previousId != null && previousId != conversationId) {
+      sendTyping(previousId, false);
+      _emitLeave(previousId);
+    }
     _openConversationId = conversationId;
     _currentUserId = currentUserId;
     await ensureConnected();
@@ -115,11 +151,21 @@ class RealtimeChatService {
     _emitJoin();
   }
 
+  /// Leaves the conversation's room and forgets it as the open one, so
+  /// a later reconnect never re-joins it and its pushes resume. A
+  /// `typing: false` goes first so the room still hears typing stop.
+  /// Closing any other id leaves the currently open conversation
+  /// untouched.
   void closeConversation(String conversationId) {
     if (_openConversationId == conversationId) {
-      _openConversationId = null;
-      _joinedConversationId = null;
       sendTyping(conversationId, false);
+      _emitLeave(conversationId);
+      _openConversationId = null;
+    } else if (_joinedConversationId == conversationId) {
+      // Defensive: a joined room for a conversation that is no longer
+      // the open one (e.g. a switch that raced a disconnect) still
+      // needs its leave, or its pushes stay suppressed.
+      _emitLeave(conversationId);
     }
     _typingIdleTimer?.cancel();
     _typingIdleTimer = null;

@@ -31,6 +31,7 @@ function makeSocket(overrides: Record<string, any> = {}): any {
     handshake: { auth: { token: overrides.token ?? 'valid-token' } },
     data: {},
     join: jest.fn(),
+    leave: jest.fn(),
     emit: jest.fn(),
     to: jest.fn(() => toTarget),
     disconnect: jest.fn(),
@@ -147,6 +148,52 @@ describe('RealtimeGateway (class + stores)', () => {
     const res = await gateway.join(client, { conversationId: 'conv-1' });
     expect(client.join).not.toHaveBeenCalled();
     expect(res).toEqual({ ok: false, error: 'Could not verify membership' });
+  });
+
+  it('leaves a conversation room: isUserInConversationRoom is false afterwards', async () => {
+    // Fake room membership: the room holds user-1 until the socket's
+    // leave() removes them, mirroring real Socket.IO room tracking.
+    const roomMembers = new Set(['user-1']);
+    const fetchSockets = jest.fn(async () => [...roomMembers].map((userId) => ({ data: { userId } })));
+    gateway.server = { ...server, in: jest.fn(() => ({ fetchSockets })) };
+    expect(await gateway.isUserInConversationRoom('user-1', 'conv-1')).toBe(true);
+    const client = makeSocket();
+    client.data.userId = 'user-1';
+    client.leave = jest.fn(() => { roomMembers.delete('user-1'); });
+    const res = await gateway.leave(client, { conversationId: 'conv-1' });
+    expect(conversations.isParticipant).toHaveBeenCalledWith('conv-1', 'user-1');
+    expect(client.leave).toHaveBeenCalledWith('conversation:conv-1');
+    expect(res).toEqual({ ok: true, room: 'conv-1' });
+    expect(await gateway.isUserInConversationRoom('user-1', 'conv-1')).toBe(false);
+  });
+
+  it('refuses to leave a room for a non-participant (fail closed)', async () => {
+    conversations.isParticipant = jest.fn(async () => false);
+    const client = makeSocket();
+    client.data.userId = 'user-1';
+    const res = await gateway.leave(client, { conversationId: 'conv-1' });
+    expect(client.leave).not.toHaveBeenCalled();
+    expect(res).toEqual({ ok: false, error: 'Not a participant' });
+  });
+
+  it('refuses to leave when membership cannot be verified', async () => {
+    conversations.isParticipant = jest.fn(async () => { throw new Error('store down'); });
+    const client = makeSocket();
+    client.data.userId = 'user-1';
+    const res = await gateway.leave(client, { conversationId: 'conv-1' });
+    expect(client.leave).not.toHaveBeenCalled();
+    expect(res).toEqual({ ok: false, error: 'Could not verify membership' });
+  });
+
+  it('leaving a room never joined is a harmless no-op (ok)', async () => {
+    const client = makeSocket();
+    client.data.userId = 'user-1';
+    // Socket.IO leave of a room the socket is not in is a no-op and
+    // still succeeds; the fake socket's leave is a jest.fn that does
+    // nothing, which models exactly that.
+    const res = await gateway.leave(client, { conversationId: 'conv-1' });
+    expect(client.leave).toHaveBeenCalledWith('conversation:conv-1');
+    expect(res).toEqual({ ok: true, room: 'conv-1' });
   });
 
   it('broadcasts typing to the room only, with the sender id', async () => {

@@ -106,6 +106,33 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     client.join(`conversation:${conversationId}`);
     return { ok: true, room: conversationId };
   }
+  /**
+   * Room leave, membership-checked like join. Without this a socket
+   * that once opened a conversation stays in room
+   * `conversation:<id>` until disconnect, so
+   * isUserInConversationRoom keeps reporting "viewing" and the push
+   * suppression in MessagesService.notifyPush keeps dropping that
+   * user's pushes forever. Leaving a room the socket never joined
+   * is a harmless no-op (Socket.IO leave of a non-member room), so
+   * it returns ok. A failed membership lookup refuses the leave
+   * (fail closed), like join.
+   */
+  @SubscribeMessage('conversation:leave') async leave(@ConnectedSocket() client: Socket, @MessageBody() data: { conversationId: string }) {
+    const conversationId = data?.conversationId;
+    if (!conversationId) return { ok: false, error: 'conversationId is required' };
+    const userId: string | undefined = client.data.userId;
+    if (!userId) return { ok: false, error: 'Not authenticated' };
+    let member = false;
+    try {
+      member = await this.conversations.isParticipant(conversationId, userId);
+    } catch (err) {
+      this.logger.warn(`leave membership check failed for ${conversationId}: ${(err as Error).message}`);
+      return { ok: false, error: 'Could not verify membership' };
+    }
+    if (!member) return { ok: false, error: 'Not a participant' };
+    client.leave(`conversation:${conversationId}`);
+    return { ok: true, room: conversationId };
+  }
   @SubscribeMessage('typing') async typing(@ConnectedSocket() client: Socket, @MessageBody() data: { conversationId: string; typing: boolean }) {
     const conversationId = data?.conversationId;
     if (!conversationId) return;

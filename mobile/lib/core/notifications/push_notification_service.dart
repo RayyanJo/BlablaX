@@ -40,6 +40,13 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 ///    [onOpenConversation], wired in main.dart); a banner is never shown
 ///    for the conversation currently open on screen (see
 ///    [shouldSuppressForegroundPush]).
+/// 4. Tapping a *system* notification (background or terminated launch)
+///    opens the same conversation: [FirebaseMessaging.onMessageOpenedApp]
+///    routes immediately via [handleNotificationTap], and
+///    [FirebaseMessaging.getInitialMessage] is stashed until the router
+///    is attached ([handleTerminatedLaunchMessage] /
+///    [deliverPendingNotificationTap], drained from main.dart after the
+///    first frame). A tap with no conversationId just opens the app.
 ///
 /// Everything here is best-effort and never throws: a missing
 /// google-services.json, a denied permission, or a failed registration
@@ -56,10 +63,52 @@ class PushNotificationService {
   /// chat, so a banner would be noise.
   static String? _openConversationId;
 
+  /// Conversation id from a notification tap that launched the app from
+  /// terminated state, stashed until the router is attached (see
+  /// [handleTerminatedLaunchMessage] / [deliverPendingNotificationTap]).
+  static String? _pendingTapConversationId;
+
   /// Test seam / wiring point: called when the user taps a foreground
   /// banner that carries a conversation id. Wired in main.dart to the
   /// app router (`push('/chat/:id')`); null in tests unless set.
   static void Function(String conversationId)? onOpenConversation;
+
+  /// Opens the conversation a tapped system notification belongs to —
+  /// the same destination as the in-app banner tap. A tap with no
+  /// conversation id does nothing: the app simply opens as today.
+  /// Called for background taps ([FirebaseMessaging.onMessageOpenedApp],
+  /// wired in [initialize]); the terminated-launch tap goes through
+  /// [handleTerminatedLaunchMessage] instead because the router is not
+  /// attached yet when [initialize] runs.
+  static void handleNotificationTap(RemoteMessage message) {
+    final String? conversationId = pushConversationId(message.data);
+    if (conversationId == null) return;
+    onOpenConversation?.call(conversationId);
+  }
+
+  /// Stashes a tap that launched the app from terminated state
+  /// ([FirebaseMessaging.getInitialMessage], read in [initialize]):
+  /// the router is not attached yet, so navigation is deferred until
+  /// [deliverPendingNotificationTap] runs after the first frame (see
+  /// main.dart). A tap with no conversation id is ignored — the app
+  /// opens as today.
+  static void handleTerminatedLaunchMessage(RemoteMessage? message) {
+    if (message == null) return;
+    final String? conversationId = pushConversationId(message.data);
+    if (conversationId == null) return;
+    _pendingTapConversationId = conversationId;
+  }
+
+  /// Navigates to the conversation stashed by
+  /// [handleTerminatedLaunchMessage], if any. No-op when nothing was
+  /// stashed or the tap carried no conversation id. Consumes the stash,
+  /// so calling it twice navigates at most once.
+  static void deliverPendingNotificationTap() {
+    final String? conversationId = _pendingTapConversationId;
+    _pendingTapConversationId = null;
+    if (conversationId == null) return;
+    onOpenConversation?.call(conversationId);
+  }
 
   static void setOpenConversation(String conversationId) {
     _openConversationId = conversationId;
@@ -85,6 +134,7 @@ class PushNotificationService {
   static void resetForTest() {
     dismissForegroundBanner();
     _openConversationId = null;
+    _pendingTapConversationId = null;
     onOpenConversation = null;
   }
 
@@ -108,10 +158,19 @@ class PushNotificationService {
         firebaseMessagingBackgroundHandler,
       );
       FirebaseMessaging.onMessage.listen(showForegroundMessage);
+      // Tapping a system notification opens its conversation (same
+      // destination as the in-app banner tap). Background taps route
+      // immediately; a tap that launched the app from terminated state
+      // is stashed below until the router is attached (main.dart drains
+      // it after the first frame).
+      FirebaseMessaging.onMessageOpenedApp.listen(handleNotificationTap);
       FirebaseMessaging.instance.onTokenRefresh.listen(
         (_) => unawaited(registerCurrentToken()),
       );
       _initialized = true;
+      handleTerminatedLaunchMessage(
+        await FirebaseMessaging.instance.getInitialMessage(),
+      );
       await registerCurrentToken();
     } catch (e) {
       debugPrint('BlablaX push unavailable: $e');

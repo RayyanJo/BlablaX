@@ -141,7 +141,17 @@ class BlablaXRadius {
   static const double bubble = 22;
   static const double pill = 999;
 
+  /// Composer (message input) corner radius. Deliberately FIXED, not a
+  /// stadium: with `pill` (999) the radius grows with the height, so a
+  /// tall multi-line composer has huge end-curves and the rectangular
+  /// text block inside sits at a different distance from the edge at
+  /// every corner. At 28 the single-line composer (~52 px tall) still
+  /// reads as a pill, and a grown composer keeps uniform corners.
+  static const double composer = 28;
+
   static BorderRadius get cardRadius => BorderRadius.circular(card);
+  static BorderRadius get composerRadius =>
+      BorderRadius.circular(composer);
   static BorderRadius get sheetRadius =>
       const BorderRadius.vertical(top: Radius.circular(sheet));
   static BorderRadius get pillRadius => BorderRadius.circular(pill);

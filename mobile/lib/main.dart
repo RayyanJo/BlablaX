@@ -19,6 +19,15 @@ Future<void> main() async {
     // defined in AppConstants; no secrets are hardcoded here.
     debugPrint('BlablaX: .env not found, continuing with defaults.');
   }
+  // Tapping a foreground push banner OR a system notification opens its
+  // conversation (a tap without a conversation id just opens the app).
+  // Wired BEFORE PushNotificationService.initialize() so a tap that
+  // launched the app from terminated state can be routed as soon as
+  // the service reads it, and so the background-tap listener registered
+  // in initialize() can route immediately. Wired here so the
+  // notification service stays decoupled from the router.
+  PushNotificationService.onOpenConversation =
+      (String conversationId) => appRouter.push('/chat/$conversationId');
   // Push notifications (step 4): Firebase + FCM. Guarded — a build
   // without google-services.json (or a failed init) must never block
   // startup; push is simply unavailable then.
@@ -46,11 +55,6 @@ Future<void> main() async {
   } catch (_) {
     // Defaults stand: transcription prefs are not critical to startup.
   }
-  // Tapping a foreground push banner opens its conversation (a banner
-  // without a conversation id just dismisses). Wired here so the
-  // notification service stays decoupled from the router.
-  PushNotificationService.onOpenConversation =
-      (String conversationId) => appRouter.push('/chat/$conversationId');
   runApp(
     ProviderScope(
       overrides: <Override>[
@@ -60,5 +64,12 @@ Future<void> main() async {
       ],
       child: const BlablaXApp(),
     ),
+  );
+  // A notification tap that launched the app from terminated state was
+  // stashed during PushNotificationService.initialize(); navigate once
+  // the router is attached (after the first frame). No-op when no tap
+  // was stashed.
+  WidgetsBinding.instance.addPostFrameCallback(
+    (_) => PushNotificationService.deliverPendingNotificationTap(),
   );
 }

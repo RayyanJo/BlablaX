@@ -24,6 +24,7 @@ import { AppModule } from '../app.module';
 import { AuthService } from '../auth/auth.service';
 import { MessagesService } from '../messages/messages.service';
 import { ConversationsService } from '../conversations/conversations.service';
+import { RealtimeGateway } from './realtime.gateway';
 import { ConversationType } from '../conversations/dto';
 import { MessageType } from '../messages/dto';
 
@@ -42,6 +43,7 @@ describe('RealtimeGateway (live Socket.IO)', () => {
   let auth: AuthService;
   let messages: MessagesService;
   let convs: ConversationsService;
+  let gateway: RealtimeGateway;
   let port: number;
   let sockets: Socket[] = [];
 
@@ -55,6 +57,7 @@ describe('RealtimeGateway (live Socket.IO)', () => {
     auth = app.get(AuthService);
     messages = app.get(MessagesService);
     convs = app.get(ConversationsService);
+    gateway = app.get(RealtimeGateway);
   });
 
   afterAll(async () => {
@@ -117,6 +120,20 @@ describe('RealtimeGateway (live Socket.IO)', () => {
     const ev = await typing;
     expect(ev.userId).toBe(a.userId);
     expect(ev.typing).toBe(true);
+  });
+
+  it('leaves a room over the wire: no longer reported as viewing the conversation', async () => {
+    const a = await register('ws-e@blablax.test');
+    const b = await register('ws-f@blablax.test');
+    const conv = await convs.create(a.userId, ConversationType.DM, [b.userId]);
+    const sa = connect(a.token);
+    await waitFor<void>((resolve) => { sa.on('connect', () => resolve()); });
+    sa.emit('conversation:join', { conversationId: conv.id });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await gateway.isUserInConversationRoom(a.userId, conv.id)).toBe(true);
+    sa.emit('conversation:leave', { conversationId: conv.id });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await gateway.isUserInConversationRoom(a.userId, conv.id)).toBe(false);
   });
 
   it('delivers offline-queued messages on reconnect', async () => {

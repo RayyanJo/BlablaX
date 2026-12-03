@@ -1,0 +1,288 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:blablax/features/ai/data/models/ai_models.dart';
+import 'package:blablax/features/ai/data/repositories/ai_repository.dart';
+import 'package:blablax/features/ai/presentation/providers/ai_provider.dart';
+import 'package:blablax/features/ai/presentation/screens/ai_chat_screen.dart';
+import 'package:blablax/l10n/gen/app_localizations.dart';
+
+class _FakeAiRepository implements AiRepository {
+  @override
+  Future<List<AiModel>> listModels() async => const <AiModel>[
+        AiModel(
+          id: 'm1',
+          provider: 'groq',
+          displayName: 'Test Model',
+          description: '',
+          contextWindow: 0,
+          supportsStreaming: true,
+          supportsVision: false,
+          isPremium: false,
+        ),
+      ];
+
+  @override
+  Future<List<AiAgent>> listAgents() async => const <AiAgent>[];
+
+  @override
+  Future<AiAgent> getAgent(String agentId) => throw UnimplementedError();
+
+  @override
+  Future<AiAgent> createAgent(AiAgent agent) => throw UnimplementedError();
+
+  @override
+  Future<AiAgent> updateAgent(AiAgent agent) => throw UnimplementedError();
+
+  @override
+  Future<void> deleteAgent(String agentId) => throw UnimplementedError();
+
+  @override
+  Stream<String> sendChatMessage({
+    required String modelId,
+    required List<AiChatMessage> history,
+    String? agentId,
+  }) =>
+      const Stream<String>.empty();
+
+  @override
+  Future<AiUsage> getUsage() => throw UnimplementedError();
+}
+
+AiChatMessage _message(String id, AiMessageRole role, String content) {
+  return AiChatMessage(
+    id: id,
+    role: role,
+    content: content,
+    createdAt: DateTime(2026, 12, 3, 10, 0),
+  );
+}
+
+/// Direction of the nearest [Directionality] ancestor of the [Text]
+/// widget showing [text] — the per-message direction the bubble adds.
+TextDirection _directionOf(WidgetTester tester, String text) {
+  final Element element = tester.element(find.text(text));
+  final Directionality? wrapper =
+      element.findAncestorWidgetOfExactType<Directionality>();
+  return wrapper!.textDirection;
+}
+
+ProviderContainer _containerWith(_FakeAiRepository repository) {
+  return ProviderContainer(
+    overrides: <Override>[
+      aiRepositoryProvider.overrideWithValue(repository),
+      aiChatProvider.overrideWith(
+        (Ref ref) => AiChatNotifier(repository),
+      ),
+    ],
+  );
+}
+
+/// Bounded pumps instead of pumpAndSettle for moments a transient
+/// animation never settles: the "Copied" snackbar (2 s) would expire
+/// under pumpAndSettle's fast-forward, and the streaming indicator's
+/// indeterminate spinner never stops.
+Future<void> _pumpFrames(WidgetTester tester) async {
+  for (int i = 0; i < 5; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Future<void> _pumpAiChatScreen(
+  WidgetTester tester,
+  ProviderContainer container,
+) async {
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        locale: Locale('ar'),
+        home: AiChatScreen(),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+/// The test binding has no platform handler for the clipboard channel,
+/// so Clipboard.setData would hang forever: mock it and record what
+/// was "copied".
+void _mockClipboard(WidgetTester tester, void Function(String? text) onSet) {
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+    SystemChannels.platform,
+    (MethodCall methodCall) async {
+      switch (methodCall.method) {
+        case 'Clipboard.setData':
+          onSet((methodCall.arguments as Map)['text'] as String?);
+          return null;
+        case 'Clipboard.getData':
+          return null;
+        default:
+          return null;
+      }
+    },
+  );
+  addTearDown(
+    () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      null,
+    ),
+  );
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+  });
+
+  testWidgets(
+      'AI bubbles get their own direction and replies lose markdown symbols',
+      (WidgetTester tester) async {
+    final _FakeAiRepository repository = _FakeAiRepository();
+    final ProviderContainer container = _containerWith(repository);
+    addTearDown(container.dispose);
+    container.read(aiChatProvider.notifier).state = <AiChatMessage>[
+      _message('u1', AiMessageRole.user, 'How are you?'),
+      _message('a1', AiMessageRole.assistant, '**Hello** there\n# Title'),
+      _message('a2', AiMessageRole.assistant, 'مرحبا، كيف حالك؟'),
+    ];
+
+    await _pumpAiChatScreen(tester, container);
+
+    // In an Arabic-locale app the ambient direction is RTL. The English
+    // user question and the English AI reply must each read LTR —
+    // without it, the trailing "?" of "How are you?" lands at the far
+    // left end of the line, away from "you" (report 26a). The Arabic
+    // reply stays RTL.
+    expect(_directionOf(tester, 'How are you?'), TextDirection.ltr);
+    expect(_directionOf(tester, 'Hello there\nTitle'), TextDirection.ltr);
+    expect(
+      _directionOf(tester, 'مرحبا، كيف حالك؟'),
+      TextDirection.rtl,
+    );
+
+    // The AI reply renders without its Markdown markers (report 26b):
+    // bold markers and the heading marker are gone.
+    expect(find.text('Hello there\nTitle'), findsOneWidget);
+    expect(find.textContaining('**'), findsNothing);
+    expect(find.textContaining('#'), findsNothing);
+    // The Arabic reply is untouched, and the user's own text is shown
+    // exactly as typed.
+    expect(find.text('مرحبا، كيف حالك؟'), findsOneWidget);
+    expect(find.text('How are you?'), findsOneWidget);
+  });
+
+  testWidgets('copy button copies the reply as shown (no markdown)',
+      (WidgetTester tester) async {
+    String? clipboardText;
+    _mockClipboard(tester, (String? text) => clipboardText = text);
+
+    final _FakeAiRepository repository = _FakeAiRepository();
+    final ProviderContainer container = _containerWith(repository);
+    addTearDown(container.dispose);
+    container.read(aiChatProvider.notifier).state = <AiChatMessage>[
+      _message('a1', AiMessageRole.assistant, '**Hello** there\n# Title'),
+    ];
+
+    await _pumpAiChatScreen(tester, container);
+
+    await tester.tap(find.byIcon(Icons.copy_outlined));
+    await _pumpFrames(tester);
+
+    expect(clipboardText, 'Hello there\nTitle');
+    // Arabic locale: the confirmation reads "تم النسخ".
+    expect(find.text('تم النسخ'), findsOneWidget);
+  });
+
+  testWidgets('a saved AI draft is restored into the composer',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'composer_draft:ai-chat': 'unsent ai draft',
+    });
+
+    final _FakeAiRepository repository = _FakeAiRepository();
+    final ProviderContainer container = _containerWith(repository);
+    addTearDown(container.dispose);
+
+    await _pumpAiChatScreen(tester, container);
+
+    expect(find.text('unsent ai draft'), findsOneWidget);
+  });
+
+  testWidgets(
+      'new replies auto-scroll when near the bottom, never yank history',
+      (WidgetTester tester) async {
+    final _FakeAiRepository repository = _FakeAiRepository();
+    final ProviderContainer container = _containerWith(repository);
+    addTearDown(container.dispose);
+    List<AiChatMessage> messages = List<AiChatMessage>.generate(
+      20,
+      (int i) => _message(
+        'm$i',
+        i.isEven ? AiMessageRole.user : AiMessageRole.assistant,
+        'message number $i with enough text to fill the list',
+      ),
+    );
+    container.read(aiChatProvider.notifier).state = messages;
+
+    await _pumpAiChatScreen(tester, container);
+
+    // The list starts at the top (oldest). A new reply arriving while
+    // reading history must NOT yank the list: the newest message stays
+    // off-screen.
+    final AiChatMessage appended = _message(
+      'm20',
+      AiMessageRole.assistant,
+      'a fresh reply while scrolled up',
+    );
+    container.read(aiChatProvider.notifier).state = <AiChatMessage>[
+      ...messages,
+      appended,
+    ];
+    await tester.pumpAndSettle();
+    expect(find.text('a fresh reply while scrolled up'), findsNothing);
+
+    // Now scroll to the bottom: the newest message is visible…
+    await tester.fling(find.byType(ListView), const Offset(0, -800), 1000);
+    await tester.pumpAndSettle();
+    await tester.fling(find.byType(ListView), const Offset(0, -800), 1000);
+    await tester.pumpAndSettle();
+    expect(find.text('a fresh reply while scrolled up'), findsOneWidget);
+
+    // …and the next reply follows it: appending while near the bottom
+    // keeps the newest message visible instead of letting the composer
+    // cover it.
+    messages = <AiChatMessage>[...messages, appended];
+    final AiChatMessage second = _message(
+      'm21',
+      AiMessageRole.assistant,
+      'second fresh reply at the bottom',
+    );
+    container.read(aiChatProvider.notifier).state = <AiChatMessage>[
+      ...messages,
+      second,
+    ];
+    await tester.pumpAndSettle();
+    expect(find.text('second fresh reply at the bottom'), findsOneWidget);
+
+    // Streaming growth follows the same rule: the reply grows and
+    // stays visible.
+    container.read(aiChatProvider.notifier).state = <AiChatMessage>[
+      ...messages,
+      second.copyWith(
+        content: 'second fresh reply at the bottom — and it keeps growing',
+        isStreaming: true,
+      ),
+    ];
+    // Bounded pumps: the streaming spinner never settles.
+    await _pumpFrames(tester);
+    expect(
+      find.text('second fresh reply at the bottom — and it keeps growing'),
+      findsOneWidget,
+    );
+  });
+}
