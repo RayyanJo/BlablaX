@@ -12,11 +12,12 @@
  * initializeApp failure falls back to unconfigured (with a generic
  * warning log — no credential content, no error internals).
  *
- * Privacy: the raw push token is supplied transiently per send (see
- * PushMessage.pushToken) — it is never stored (only the SHA-256 hash
- * is, see NotificationsService.registerDevice) and never logged.
- * FCM error details are mapped to generic HTTP errors; provider
- * internals never leak into error bodies.
+ * Privacy: the raw push token is supplied transiently per send when
+ * the caller passes one (see PushMessage.pushToken); otherwise the
+ * service decrypts the device's stored token (AES-256-GCM, see
+ * push-token-crypto.ts). A token is never stored in plaintext, never
+ * returned, and never logged. FCM error details are mapped to generic
+ * HTTP errors; provider internals never leak into error bodies.
  *
  * NOTE on the import below: this file imports the provider types from
  * notifications.service, which imports createFcmProvider from here.
@@ -158,12 +159,13 @@ export class FcmPushProvider implements PushProvider {
   }
 
   async send(msg: PushMessage): Promise<{ providerMessageId: string }> {
-    // The raw token is transient: the backend stores only its hash,
-    // so the caller must supply it at send time. Never log it.
+    // The raw token is transient: the caller supplies it per send
+    // (send-test override) or the service decrypts the device's
+    // stored token. Never log it.
     const token = msg.pushToken;
     if (!token) {
       throw new BadRequestException({
-        message: 'A raw push token is required to send via FCM (the backend stores only its hash).',
+        message: 'A raw push token is required to send via FCM.',
         code: 'PUSH_TOKEN_REQUIRED',
       });
     }

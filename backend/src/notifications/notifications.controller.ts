@@ -72,10 +72,10 @@ export class NotificationsController {
 
   /**
    * Test/ops hook: attempt a real push send (503 while unconfigured).
-   * Accepts an optional `push_token`: the backend stores only the
-   * token hash, so a real FCM send needs the raw token supplied
-   * transiently here — it is never stored or logged. A configured
-   * FCM provider without a token refuses with 400 PUSH_TOKEN_REQUIRED.
+   * The stored (encrypted) token is decrypted transiently per device;
+   * an optional `push_token` overrides the stored token for one send
+   * — it is never stored or logged. A configured FCM provider with
+   * no usable token refuses with 400 PUSH_TOKEN_REQUIRED.
    */
   @Post('send-test')
   sendTest(@CurrentUser('sub') userId: string, @Body() dto: { title: string; body: string; push_token?: string }) {

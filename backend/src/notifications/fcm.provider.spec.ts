@@ -32,7 +32,6 @@ function baseMsg(over: Partial<PushMessage> = {}): PushMessage {
       userId: 'u-1',
       platform: 'android',
       provider: 'fcm',
-      pushTokenHash: 'deadbeef',
       registered_at: new Date().toISOString(),
     },
     title: 'Hello',

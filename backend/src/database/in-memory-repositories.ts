@@ -16,7 +16,7 @@ import type { Conversation, Participant } from '../conversations/conversations.s
 import type { Message } from '../messages/messages.service';
 import type { SessionRecord } from '../auth/auth.service';
 import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
-import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository } from './repositories';
+import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice } from './repositories';
 import type { MessageReaction } from '../messages/messages.service';
 
 export class InMemoryUserRepository implements UserRepository {
@@ -106,7 +106,7 @@ export class InMemoryMessageRepository implements MessageRepository {
   private readonly reactions = new Map<string, Map<string, { emoji: string; userId: string; createdAt: Date }>>();
 
   async create(input: { conversationId: string; senderId: string; type: Message['type']; content?: string; mediaId?: string; replyToId?: string }): Promise<Message> {
-    const m: Message = { id: uuid(), conversationId: input.conversationId, senderId: input.senderId, type: input.type, content: input.content, mediaId: input.mediaId, replyToId: input.replyToId, createdAt: new Date(), readBy: [input.senderId] };
+    const m: Message = { id: uuid(), conversationId: input.conversationId, senderId: input.senderId, type: input.type, content: input.content, mediaId: input.mediaId, replyToId: input.replyToId, createdAt: new Date(), readBy: [input.senderId], isE2eeEncrypted: false };
     this.messages.set(m.id, m); return m;
   }
   async findById(id: string): Promise<Message | undefined> { return this.messages.get(id); }
@@ -215,5 +215,20 @@ export class InMemoryMediaRepository implements MediaRepository {
   }
   private setStatus(id: string, status: MediaAsset['status']): MediaAsset | undefined {
     const a = this.assets.get(id); if (!a) return undefined; a.status = status; a.updatedAt = new Date(); return a;
+  }
+}
+
+export class InMemoryPushDeviceRepository implements PushDeviceRepository {
+  private readonly devices = new Map<string, StoredPushDevice>(); // `${userId}\n${deviceId}`
+  async upsert(device: StoredPushDevice): Promise<StoredPushDevice> {
+    const copy = { ...device };
+    this.devices.set(`${device.userId}\n${device.deviceId}`, copy);
+    return { ...copy };
+  }
+  async listByUser(userId: string): Promise<StoredPushDevice[]> {
+    return [...this.devices.values()].filter((d) => d.userId === userId).map((d) => ({ ...d }));
+  }
+  async delete(userId: string, deviceId: string): Promise<boolean> {
+    return this.devices.delete(`${userId}\n${deviceId}`);
   }
 }

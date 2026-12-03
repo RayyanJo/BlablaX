@@ -1,14 +1,16 @@
 import { BadRequestException, ForbiddenException, forwardRef, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { MessageType } from './dto';
 import { normalizeArabicText } from './arabic-normalize';
-import { MESSAGE_REPOSITORY, MessageRepository, OFFLINE_QUEUE_STORE } from '../database/repositories';
+import { MESSAGE_REPOSITORY, MessageRepository, OFFLINE_QUEUE_STORE, USER_REPOSITORY, UserRepository } from '../database/repositories';
 import type { OfflineQueueStore } from '../database/offline-queue-store';
 import { InMemoryMessageDeliveryStore, MessageDelivery, MessageDeliveryStore } from './delivery.store';
 import { ConversationsService } from '../conversations/conversations.service';
+import { ConversationType } from '../conversations/dto';
 import { MetricsService } from '../common/observability/metrics.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { REALTIME_EMITTER } from '../realtime/realtime-emitter';
 import type { RealtimeEmitter } from '../realtime/realtime-emitter';
-export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; }
+export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; /** From messages.is_e2ee_encrypted (always false today — E2EE is design-only); when real E2EE lands, the push trigger uses it for the generic body. */ isE2eeEncrypted?: boolean; }
 /** One emoji group on a message: the emoji, how many users reacted, and who. */
 export interface MessageReaction { emoji: string; count: number; userIds: string[]; }
 /** A reaction group as returned to a caller, with their own state flagged. */
@@ -84,6 +86,11 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     // forwardRef: the gateway (which provides this token) injects
     // MessagesService back, so both sides of the cycle are deferred.
     @Optional() @Inject(forwardRef(() => REALTIME_EMITTER)) private readonly realtime?: RealtimeEmitter,
+    // Production push trigger (optional so unit tests and non-push
+    // contexts keep working without it): notifyNewMessage is
+    // best-effort and never fails message delivery.
+    @Optional() private readonly notifications?: NotificationsService,
+    @Optional() @Inject(USER_REPOSITORY) private readonly users?: UserRepository,
   ) {}
   onModuleInit() {
     // Disappearing-message sweeper: no separate service/process — a
@@ -103,7 +110,37 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     this.metrics?.recordMessageSent();
     const message = await this.enrich(created, senderId);
     this.realtime?.emitMessage(conversationId, message);
+    // Production push trigger — fire-and-forget: notifyNewMessage is
+    // best-effort and never throws, so a push failure can never fail
+    // or delay message delivery. The catch below is belt and braces.
+    void this.notifyPush(conversationId, message, senderId, recipients).catch((err) =>
+      this.logger.warn(`push trigger failed: ${(err as Error).message}`),
+    );
     return message;
+  }
+  /**
+   * Resolve the sender's display name + conversation type, then hand
+   * the new message to the push trigger. Any failure here (missing
+   * user/conversation, notifications unwired) just means no push —
+   * never an error for the sender.
+   */
+  private async notifyPush(conversationId: string, message: Message, senderId: string, recipients: string[]): Promise<void> {
+    if (!this.notifications || recipients.length === 0) return;
+    const [sender, conv] = await Promise.all([
+      this.users?.findById(senderId).catch(() => undefined),
+      this.convs?.get(conversationId).catch(() => undefined),
+    ]);
+    await this.notifications.notifyNewMessage({
+      conversationId,
+      messageId: message.id,
+      senderId,
+      senderDisplayName: sender?.displayName,
+      recipients,
+      isE2ee: message.isE2eeEncrypted ?? false,
+      type: message.type,
+      content: message.content,
+      conversationType: conv?.type as ConversationType | undefined,
+    });
   }
   async list(conversationId: string, limit = 50, viewerId?: string): Promise<Message[]> {
     const messages = await this.repo.list(conversationId, limit);

@@ -8,8 +8,9 @@
  * PUSH_NOT_CONFIGURED while no FCM/APNs credentials exist — no fake
  * send is ever claimed. With FCM_SERVICE_ACCOUNT_JSON set, FCM is
  * real (firebase-admin is mocked here — no live network): send-test
- * sends via the mock and the raw token is never echoed or stored.
- * APNs stays interface-only (503).
+ * sends via the mock using the STORED (AES-256-GCM encrypted) token,
+ * and the raw token is never echoed or stored in plaintext. APNs
+ * stays interface-only (503).
  *
  * The firebase-admin mocks are module-wide in this file but only
  * touched when the env var is set; the unconfigured tests never
@@ -151,11 +152,15 @@ describe('Notifications — FCM configured (firebase-admin mocked, no live netwo
 
   beforeEach(() => mockSend.mockClear());
 
-  it('send-test sends via FCM and never echoes the raw token', async () => {
+  it('send-test without a token sends via the STORED (encrypted) token', async () => {
+    // The device was registered with 'raw-fcm-token-abc' in beforeAll;
+    // the token is stored AES-256-GCM encrypted, so send-test no
+    // longer needs a transient token (the old 400 PUSH_TOKEN_REQUIRED
+    // behaviour applied only while the backend stored just the hash).
     const res = await http(t)
       .post('/api/v1/notifications/send-test')
       .set('Authorization', `Bearer ${a.token}`)
-      .send({ title: 'Hello', body: 'test', push_token: 'raw-fcm-token-abc' });
+      .send({ title: 'Hello', body: 'test' });
     expect(res.status).toBe(201);
     expect(res.body).toEqual({ attempted: 1, sent: 1 });
     expect(JSON.stringify(res.body)).not.toContain('raw-fcm-token-abc');
@@ -165,14 +170,15 @@ describe('Notifications — FCM configured (firebase-admin mocked, no live netwo
     expect(sent.notification).toEqual({ title: 'Hello', body: 'test' });
   });
 
-  it('configured FCM without a token refuses with 400 PUSH_TOKEN_REQUIRED (hash alone cannot send)', async () => {
+  it('send-test with an explicit push_token overrides the stored token', async () => {
     const res = await http(t)
       .post('/api/v1/notifications/send-test')
       .set('Authorization', `Bearer ${a.token}`)
-      .send({ title: 'Hello', body: 'test' });
-    expect(res.status).toBe(400);
-    expect(JSON.stringify(res.body)).toContain('PUSH_TOKEN_REQUIRED');
-    expect(mockSend).not.toHaveBeenCalled();
+      .send({ title: 'Hello', body: 'test', push_token: 'other-token-xyz' });
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual({ attempted: 1, sent: 1 });
+    const sent = mockSend.mock.calls[0][0] as Record<string, unknown>;
+    expect(sent.token).toBe('other-token-xyz');
   });
 
   it('FCM provider outage maps to 503 PUSH_DELIVERY_FAILED without leaking provider internals', async () => {

@@ -25,7 +25,7 @@ import type { Conversation, Participant } from '../conversations/conversations.s
 import type { Message, MessageReaction } from '../messages/messages.service';
 import type { SessionRecord } from '../auth/auth.service';
 import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
-import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository } from './repositories';
+import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice } from './repositories';
 import type { UsageStore, UsageRecord } from '../ai/usage.service';
 
 /* ---------- row mappers (snake_case -> camelCase) ---------- */
@@ -43,7 +43,7 @@ function toConversation(row: any, participants: Participant[]): Conversation {
   return { id: row.id, type: row.type, title: row.title ?? undefined, participants, createdBy: row.created_by, createdAt: row.created_at, disappearingSeconds: row.disappearing_seconds ?? null };
 }
 function toMessage(row: any): Message {
-  return { id: row.id, conversationId: row.conversation_id, senderId: row.sender_id, type: row.type, content: row.content ?? undefined, mediaId: row.media_id ?? undefined, replyToId: row.reply_to_id ?? undefined, createdAt: row.created_at, editedAt: row.edited_at ?? undefined, deletedAt: row.deleted_at ?? undefined, readBy: row.read_by ?? [] };
+  return { id: row.id, conversationId: row.conversation_id, senderId: row.sender_id, type: row.type, content: row.content ?? undefined, mediaId: row.media_id ?? undefined, replyToId: row.reply_to_id ?? undefined, createdAt: row.created_at, editedAt: row.edited_at ?? undefined, deletedAt: row.deleted_at ?? undefined, readBy: row.read_by ?? [], isE2eeEncrypted: row.is_e2ee_encrypted ?? false };
 }
 function toSession(row: any): SessionRecord {
   return { id: row.id, userId: row.user_id, device: row.device ?? undefined, createdAt: row.created_at, lastSeenAt: row.last_seen_at, refreshTokenHash: row.refresh_token_hash };
@@ -411,5 +411,42 @@ export class PgUsageStore implements UsageStore {
       params,
     );
     return { totalTokens: Number(rows[0].tokens), estimatedCostUsd: parseFloat(rows[0].cost ?? '0'), requestCount: Number(rows[0].n) };
+  }
+}
+
+function toPushDevice(row: any): StoredPushDevice {
+  return {
+    userId: row.user_id,
+    deviceId: row.device_id,
+    platform: row.platform,
+    provider: row.provider,
+    tokenCiphertext: row.token_ciphertext,
+    tokenHash: row.token_hash,
+    registeredAt: row.registered_at instanceof Date ? row.registered_at.toISOString() : row.registered_at,
+  };
+}
+
+export class PgPushDeviceRepository implements PushDeviceRepository {
+  constructor(private readonly pool: Pool) {}
+  async upsert(device: StoredPushDevice): Promise<StoredPushDevice> {
+    const { rows } = await this.pool.query(
+      `INSERT INTO push_devices (user_id, device_id, platform, provider, token_ciphertext, token_hash, registered_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+       ON CONFLICT (user_id, device_id) DO UPDATE
+         SET platform = EXCLUDED.platform, provider = EXCLUDED.provider,
+             token_ciphertext = EXCLUDED.token_ciphertext, token_hash = EXCLUDED.token_hash,
+             registered_at = EXCLUDED.registered_at, updated_at = now()
+       RETURNING *`,
+      [device.userId, device.deviceId, device.platform, device.provider, device.tokenCiphertext, device.tokenHash, device.registeredAt],
+    );
+    return toPushDevice(rows[0]);
+  }
+  async listByUser(userId: string): Promise<StoredPushDevice[]> {
+    const { rows } = await this.pool.query('SELECT * FROM push_devices WHERE user_id = $1 ORDER BY registered_at ASC', [userId]);
+    return rows.map(toPushDevice);
+  }
+  async delete(userId: string, deviceId: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query('DELETE FROM push_devices WHERE user_id = $1 AND device_id = $2', [userId, deviceId]);
+    return (rowCount ?? 0) > 0;
   }
 }

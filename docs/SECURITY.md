@@ -768,7 +768,9 @@ Prompt injection is the attack where untrusted content (a message from another u
 - **No message body in push payloads for E2EE chats — MUST.** A push notification for an E2EE conversation MUST contain only a generic indication (for example "New message" and the sender's display name, if the user has enabled sender names in notifications) — never the message text, never a media preview, never a snippet.
 - For non-E2EE conversations, the push payload SHOULD also be minimised by default (generic indication), and message-body inclusion MUST be an explicit user opt-in with a clear explanation that the body transits FCM/APNs infrastructure.
 - Push tokens MUST be treated as credentials: stored securely, rotated on re-install, and revoked on logout/account deletion. A push token MUST NOT be usable to read message content.
+  - **Storage (implemented 2026-12-03):** tokens are stored AES-256-GCM encrypted; the key is derived from the JWT refresh secret via HKDF/SHA-256 with the domain-separation label `blablax-push-token-v1` (no separate secret). Decryption happens only transiently at send time; tokens are never returned or logged.
 - The notification payload MUST NOT contain E2EE ciphertext, keys, or tokens.
+- **Open decision (2026-12-03):** the implemented trigger sends a truncated preview (max 120 chars) for non-E2EE messages by default, which goes further than the opt-in rule above. Either add a per-user preview opt-in toggle (making the preview opt-in, as this section requires) or amend this section to allow the preview by default. Do not leave the two in silent conflict.
 
 ### 18.6 Analytics privacy
 

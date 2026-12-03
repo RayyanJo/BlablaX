@@ -2037,6 +2037,8 @@ Base path: `/notifications`. This section covers the API-visible surface: listin
 
 - Re-registering the same `device_id` with a new token updates the token (upsert). The response never echoes the token.
 - A device token that the provider reports as invalid/expired must be removed server-side; the client re-registers on next launch.
+- **Token storage (supersedes the earlier hash-only rule):** the token is stored server-side encrypted with AES-256-GCM; the key is derived from the JWT refresh secret via HKDF/SHA-256 with the domain-separation label `blablax-push-token-v1` (no extra secret to configure). Tokens are decrypted only transiently at send time and are never returned or logged. Rotating the JWT refresh secret makes stored tokens undecryptable — affected devices re-register on next launch.
+- **Production trigger:** a new message pushes to each recipient's registered devices (never the sender's). E2EE conversations get the generic body "New message"; non-E2EE messages get the sender's display name plus a truncated preview (max 120 chars). The recipient's `messages` toggle and quiet hours are respected; a push failure never fails message delivery.
 
 ### 17.4 Unregister a push device — `DELETE /notifications/devices/{device_id}`
 

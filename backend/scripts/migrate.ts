@@ -1,5 +1,5 @@
 /**
- * BlablaX — `npm run migrate`: applies migrations 001, 002, 003 and 004 to Postgres,
+ * BlablaX — `npm run migrate`: applies migrations 001, 002, 003, 004 and 005 to Postgres,
  * in order.
  *
  * - 001_init.sql: base tables (users, conversations, messages, ...).
@@ -14,6 +14,9 @@
  * - 004_phase1_batch_a.sql: Phase 1 batch A — `message_reactions`
  *   table + `conversations.disappearing_seconds`. Idempotent
  *   (IF NOT EXISTS).
+ * - 005_push_devices.sql: production push trigger — `push_devices`
+ *   table (AES-256-GCM encrypted token + SHA-256 hash per device).
+ *   Idempotent (IF NOT EXISTS).
  *
  * Usage:  DATABASE_URL=postgres://blablax:<password>@localhost:5432/blablax npm run migrate
  * (or `docker compose up` — the compose stack applies 001 on first start.)
@@ -27,7 +30,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Pool } from 'pg';
 
-const MIGRATIONS = ['001_init.sql', '002_search_trgm.sql', '003_google_auth.sql', '004_phase1_batch_a.sql'];
+const MIGRATIONS = ['001_init.sql', '002_search_trgm.sql', '003_google_auth.sql', '004_phase1_batch_a.sql', '005_push_devices.sql'];
 
 async function main(): Promise<void> {
   const url = process.env.DATABASE_URL;

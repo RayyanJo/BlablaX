@@ -127,9 +127,15 @@ class AiRepositoryImpl implements AiRepository {
     // Dio's ResponseBody stream yields List<int> chunks; SSE frames are
     // separated by blank lines and may split across chunks, so buffer
     // until each frame is complete before parsing it.
+    //
+    // Decode with a streaming Utf8Decoder (NOT String.fromCharCodes):
+    // Arabic is multi-byte UTF-8, and fromCharCodes maps each byte to
+    // its own Latin-1 character, so streamed Arabic replies rendered
+    // as garbled symbols. Utf8Decoder also repairs characters split
+    // across chunk boundaries.
     var buffer = '';
-    await for (final chunk in stream) {
-      buffer += String.fromCharCodes(chunk);
+    await for (final chunk in stream.cast<List<int>>().transform(utf8.decoder)) {
+      buffer += chunk;
       while (true) {
         final end = buffer.indexOf('\n\n');
         if (end == -1) break;

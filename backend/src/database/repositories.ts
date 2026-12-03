@@ -19,12 +19,15 @@ import type { MessageType } from '../messages/dto';
 import type { ConversationType } from '../conversations/dto';
 import type { SessionRecord } from '../auth/auth.service';
 import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
+import type { PushPlatform, PushProviderName } from '../notifications/notifications.service';
 
 export const USER_REPOSITORY = 'USER_REPOSITORY';
 export const CONVERSATION_REPOSITORY = 'CONVERSATION_REPOSITORY';
 export const MESSAGE_REPOSITORY = 'MESSAGE_REPOSITORY';
 export const SESSION_REPOSITORY = 'SESSION_REPOSITORY';
 export const MEDIA_REPOSITORY = 'MEDIA_REPOSITORY';
+/** Push devices (Step 4 follow-up): registered FCM/APNs device tokens. */
+export const PUSH_DEVICE_REPOSITORY = 'PUSH_DEVICE_REPOSITORY';
 /** Presence + offline-queue stores (Redis when REDIS_URL is set, in-memory otherwise). */
 export const PRESENCE_STORE = 'PRESENCE_STORE';
 export const OFFLINE_QUEUE_STORE = 'OFFLINE_QUEUE_STORE';
@@ -120,4 +123,27 @@ export interface MediaRepository {
   softDelete(id: string): Promise<MediaAsset | undefined>;
   attachToMessage(messageId: string, mediaAssetId: string, position?: number): Promise<Attachment>;
   listAttachments(messageId: string): Promise<Attachment[]>;
+}
+
+export interface StoredPushDevice {
+  userId: string;
+  deviceId: string;
+  platform: PushPlatform;
+  provider: PushProviderName;
+  /**
+   * AES-256-GCM ciphertext of the raw push token (packed
+   * `base64(iv):base64(tag):base64(data)` — see push-token-crypto.ts).
+   * The raw token is NEVER stored in plaintext and NEVER returned.
+   */
+  tokenCiphertext: string;
+  /** SHA-256 hex of the raw token — for dedup / change detection without decrypting. */
+  tokenHash: string;
+  registeredAt: string;
+}
+
+export interface PushDeviceRepository {
+  /** Upsert by (userId, deviceId): re-registering a device replaces its token. */
+  upsert(device: StoredPushDevice): Promise<StoredPushDevice>;
+  listByUser(userId: string): Promise<StoredPushDevice[]>;
+  delete(userId: string, deviceId: string): Promise<boolean>;
 }
