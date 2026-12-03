@@ -366,6 +366,87 @@ class AppLocalizationsEn extends AppLocalizations {
   String get splashSlogan => 'Talk beyond words.';
 
   @override
+  String get blabaxAi => 'BlabaX AI';
+
+  @override
+  String get blabaxSubtitle => 'AI chat, agents & tools';
+
+  @override
+  String get myBlablaX => 'MyBlablaX';
+
+  @override
+  String get myBlablaXSubtitle => 'My space: status, starred & archive';
+
+  @override
+  String get status => 'Status';
+
+  @override
+  String get createStatus => 'Create status';
+
+  @override
+  String get statusComingSoon => 'Status is coming with photo sending';
+
+  @override
+  String get statusComingSoonHint => 'Your 24-hour status will live here once photo sending is ready.';
+
+  @override
+  String get myMedia => 'My media';
+
+  @override
+  String get myMediaEmpty => 'No media yet — photos, videos and files you send or receive will appear here.';
+
+  @override
+  String get aiUsage => 'AI usage';
+
+  @override
+  String get comingSoon => 'Coming soon';
+
+  @override
+  String get comingSoonMessage => 'This feature is coming in a later step.';
+
+  @override
+  String get councilComingSoon => 'Agent Council rooms need a room picker first — coming in a later step.';
+
+  @override
+  String get polls => 'Polls';
+
+  @override
+  String get communities => 'Communities';
+
+  @override
+  String get groupMigrationKit => 'Group migration kit';
+
+  @override
+  String get groupSummaries => 'Group catch-up';
+
+  @override
+  String get semanticSearch => 'Ask your chats';
+
+  @override
+  String get taskAssistant => 'Task assistant';
+
+  @override
+  String get imageGeneration => 'AI image generation';
+
+  @override
+  String get askAiAboutStarred => 'Ask AI about starred';
+
+  @override
+  String get agentCouncil => 'Agent Council';
+
+  @override
+  String get agentsGroup => 'Agents group';
+
+  @override
+  String get aiOffSwitch => 'Turn off AI';
+
+  @override
+  String get smartReplies => 'Smart replies';
+
+  @override
+  String get translation => 'Translation';
+
+  @override
   String lastSeen(String time) {
     return 'Last seen $time';
   }

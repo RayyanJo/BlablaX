@@ -293,6 +293,23 @@ Finder _dolphinLogoImage() => find.byWidgetPredicate(
               'assets/images/blablax-logo-dolphin-blue.png',
     );
 
+/// Item 62 (no sticker): no large static dolphin image anywhere in the
+/// message list. The only Image allowed inside a [MessageBubble] is the
+/// history chip's tiny 18 px glyph — anything bigger is a sticker
+/// sitting in the list. (Scoped to bubbles: the composer's dolphin
+/// quick-reaction button legitimately carries a 34 px logo glyph.)
+void _expectNoStickerImage(WidgetTester tester) {
+  final Finder inBubbles = find.descendant(
+    of: find.byType(MessageBubble),
+    matching: find.byType(Image),
+  );
+  for (final Image image in tester.widgetList<Image>(inBubbles)) {
+    expect(image.width, isNotNull, reason: 'every image must size itself');
+    expect(image.width!, lessThanOrEqualTo(24),
+        reason: 'an image bigger than the chip glyph is a sticker');
+  }
+}
+
 void main() {
   group('splash screen (item 24)', () {
     testWidgets('shows logo + slogan, then transitions into the app',
@@ -399,7 +416,11 @@ void main() {
       await _settle(tester);
 
       expect(repository.sentTypes, contains(MessageType.dolphin));
-      expect(find.byType(StillDolphin), findsOneWidget);
+      // Item 62: the history entry is a minimal chip now, never a
+      // static sticker image — the chip's tiny glyph is still the
+      // bundled blue logo asset.
+      expect(find.byType(DolphinMessageChip), findsOneWidget);
+      _expectNoStickerImage(tester);
       expect(_dolphinLogoImage(), findsWidgets);
       // The full-screen swim (item 53) plays once for the newly sent
       // dolphin, then removes itself when it finishes (~1.8 s).
@@ -412,22 +433,42 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
       expect(find.byType(SwimmingDolphinOverlay), findsNothing);
-      // The still dolphin record stays after the swim.
-      expect(find.byType(StillDolphin), findsOneWidget);
+      // The minimal chip record stays after the swim.
+      expect(find.byType(DolphinMessageChip), findsOneWidget);
     });
 
-    testWidgets('a received dolphin renders the bundled logo asset',
+    testWidgets(
+        'a received dolphin renders the minimal chip, not a sticker',
         (WidgetTester tester) async {
       repository.messages = <Message>[_dolphin('m1')];
       await _pumpChatScreen(tester, repository, socket);
 
-      expect(find.byType(StillDolphin), findsOneWidget);
+      // Item 62: no big static dolphin image in the list — just the
+      // small chip (whose tiny glyph is the bundled blue logo asset).
+      expect(find.byType(DolphinMessageChip), findsOneWidget);
+      _expectNoStickerImage(tester);
       expect(_dolphinLogoImage(), findsWidgets);
-      // No bubble chrome and no text around a dolphin message.
+      // No bubble chrome around a dolphin message.
       expect(find.byType(TailedBubble), findsNothing);
       // Opening a chat full of old dolphins must NOT swim: the swim
       // only plays for a dolphin that arrives while the chat is open.
       expect(find.byType(SwimmingDolphinOverlay), findsNothing);
+    });
+
+    testWidgets('tapping the dolphin chip replays the swim',
+        (WidgetTester tester) async {
+      repository.messages = <Message>[_dolphin('m1')];
+      await _pumpChatScreen(tester, repository, socket);
+
+      expect(find.byType(SwimmingDolphinOverlay), findsNothing);
+      await tester.tap(find.byType(DolphinMessageChip));
+      await tester.pump();
+      expect(find.byType(SwimmingDolphinOverlay), findsOneWidget);
+      // The one-shot swim finishes and removes itself; the chip stays.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(find.byType(SwimmingDolphinOverlay), findsNothing);
+      expect(find.byType(DolphinMessageChip), findsOneWidget);
     });
   });
 

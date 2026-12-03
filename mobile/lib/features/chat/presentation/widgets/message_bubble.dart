@@ -33,6 +33,7 @@ class MessageBubble extends StatelessWidget {
     this.onToggleReaction,
     this.onQuoteTap,
     this.replySenderName,
+    this.onTapDolphin,
     super.key,
   });
 
@@ -76,6 +77,11 @@ class MessageBubble extends StatelessWidget {
   /// Called when the user taps "Show text" on a voice note. Null hides
   /// the action (e.g. when there is no audio source to transcribe).
   final VoidCallback? onTranscribe;
+
+  /// Called when the dolphin history chip is tapped: the chat screen
+  /// replays the full-screen swim (item 62 — the dolphin is
+  /// animation-only; the list entry is a minimal chip, never a sticker).
+  final VoidCallback? onTapDolphin;
 
   String _timeLabel(DateTime createdAt) => formatTimeOfDay(createdAt);
 
@@ -306,9 +312,10 @@ class MessageBubble extends StatelessWidget {
         );
       case MessageType.dolphin:
         // Rendered by the dedicated branch in [build] (no bubble
-        // chrome around the still dolphin); this keeps the switch
+        // chrome, no static image — item 62: the history entry is a
+        // minimal chip, never a sticker); this keeps the switch
         // exhaustive for any other caller.
-        return const StillDolphin();
+        return DolphinMessageChip(onTap: onTapDolphin);
       case MessageType.text:
         return _DirectionalText(message.text ?? '');
     }
@@ -457,13 +464,13 @@ class MessageBubble extends StatelessWidget {
     final Alignment alignment =
         isMine ? Alignment.centerRight : Alignment.centerLeft;
 
-    // Dolphin messages (item 42): no bubble chrome — the dolphin
-    // sits on the bare chat background, like a sticker, with its
-    // reactions and status corner underneath. Long-press still opens
-    // the same action menu (reply / star / delete) as any message.
-    // The status corner + reactions use theme colours here (bug 51):
-    // white text has no bubble behind it, so in light mode it would
-    // be white-on-light and invisible.
+    // Dolphin messages (item 42, restyled item 62): no bubble chrome
+    // and NO static dolphin image — the dolphin is animation-only, so
+    // the list entry is a minimal chip (tap replays the swim). Long-press
+    // still opens the same action menu (reply / star / delete) as any
+    // message. The status corner + reactions use theme colours here
+    // (bug 51): white text has no bubble behind it, so in light mode it
+    // would be white-on-light and invisible.
     if (message.type == MessageType.dolphin) {
       return Align(
         alignment: alignment,
@@ -480,7 +487,7 @@ class MessageBubble extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 _forwardedLabel(context, onBareBackground: true),
-                const StillDolphin(),
+                DolphinMessageChip(onTap: onTapDolphin),
                 _reactions(context, onBareBackground: true),
                 const SizedBox(height: 4),
                 _statusCorner(context, onBareBackground: true),

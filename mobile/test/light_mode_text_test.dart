@@ -7,6 +7,7 @@ import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/ai/data/transcription_service.dart';
 import 'package:blablax/features/chat/data/models/message.dart';
 import 'package:blablax/features/chat/presentation/widgets/message_bubble.dart';
+import 'package:blablax/features/chat/presentation/widgets/tailed_bubble.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 
 /// Light-mode text regression (bug 51 — "writing doesn't show in day
@@ -165,6 +166,58 @@ void main() {
         _contrast(color, BlablaXColors.blueDeepest),
         greaterThanOrEqualTo(4.5),
       );
+    });
+
+    test(
+        'own bubble fill paint carries the gradient shader with an '
+        'opaque colour (item 63)', () {
+      // Regression for the screenshot bug: the polish round's tests
+      // only asserted the gradient was PASSED to the bubble widget and
+      // that white text contrasts with the gradient stops IN THEORY —
+      // but the painter set `..color = Colors.transparent` next to the
+      // shader, so Skia painted NOTHING and the phone showed white
+      // bubbles with white text. A throwaway raster probe proved it:
+      // with the old code every interior pixel of the bubble was
+      // transparent (alpha 0x03–0x08) and only the white text showed.
+      //
+      // Why this asserts on the Paint instead of rasterizing: a
+      // `RepaintBoundary.toImage` pixel test hangs this sandbox's
+      // `flutter test` runner (verified with a minimal repro — the
+      // test body completes and prints pixels, then the runner never
+      // reports the result and the resident compiler exits), so the
+      // shipped regression test checks the exact property that was
+      // broken: a shader paired with a non-opaque colour.
+      final Paint paint = TailedBubblePainter.fillPaint(
+        gradient: BlablaXColors.chatOutgoingGradient,
+        color: null,
+        size: const Size(200, 80),
+      );
+      expect(paint.shader, isNotNull,
+          reason: 'the outgoing fill must be the blue gradient shader');
+      expect(
+        paint.color.alpha,
+        0xFF,
+        reason: 'the colour alpha modulates the shader — anything below '
+            'opaque fades the gradient towards invisible (the old '
+            'Colors.transparent painted nothing at all)',
+      );
+      // And the shader's own stops still clear AA under white text.
+      for (final Color stop in BlablaXColors.chatOutgoingGradient.colors) {
+        expect(
+          _contrast(Colors.white, stop),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
+    });
+
+    test('incoming bubble fill paint is the solid colour, no shader', () {
+      final Paint paint = TailedBubblePainter.fillPaint(
+        gradient: null,
+        color: BlablaXColors.incomingBubbleLight,
+        size: const Size(200, 80),
+      );
+      expect(paint.shader, isNull);
+      expect(paint.color, BlablaXColors.incomingBubbleLight);
     });
 
     testWidgets(

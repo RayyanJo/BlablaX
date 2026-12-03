@@ -366,6 +366,87 @@ class AppLocalizationsAr extends AppLocalizations {
   String get splashSlogan => 'محادثة تفهمك';
 
   @override
+  String get blabaxAi => 'بلابلاكس AI';
+
+  @override
+  String get blabaxSubtitle => 'محادثة الذكاء والوكلاء والأدوات';
+
+  @override
+  String get myBlablaX => 'مساحتي';
+
+  @override
+  String get myBlablaXSubtitle => 'مساحتي: الحالة والمميزة والأرشيف';
+
+  @override
+  String get status => 'الحالة';
+
+  @override
+  String get createStatus => 'إنشاء حالة';
+
+  @override
+  String get statusComingSoon => 'الحالة قادمة مع إرسال الصور';
+
+  @override
+  String get statusComingSoonHint => 'ستعيش حالتك لمدة 24 ساعة هنا عندما يصبح إرسال الصور جاهزاً.';
+
+  @override
+  String get myMedia => 'وسائطي';
+
+  @override
+  String get myMediaEmpty => 'لا وسائط بعد — الصور والفيديوهات والملفات التي ترسلها أو تستلمها ستظهر هنا.';
+
+  @override
+  String get aiUsage => 'استهلاك الذكاء';
+
+  @override
+  String get comingSoon => 'قريباً';
+
+  @override
+  String get comingSoonMessage => 'هذه الميزة قادمة في خطوة لاحقة.';
+
+  @override
+  String get councilComingSoon => 'غرف مجلس الوكلاء تحتاج منتقي غرف أولاً — قادمة في خطوة لاحقة.';
+
+  @override
+  String get polls => 'الاستطلاعات';
+
+  @override
+  String get communities => 'المجتمعات';
+
+  @override
+  String get groupMigrationKit => 'عدة نقل المجموعة';
+
+  @override
+  String get groupSummaries => 'ملخص المجموعات';
+
+  @override
+  String get semanticSearch => 'اسأل محادثاتك';
+
+  @override
+  String get taskAssistant => 'مساعد المهام';
+
+  @override
+  String get imageGeneration => 'توليد الصور بالذكاء';
+
+  @override
+  String get askAiAboutStarred => 'اسأل الذكاء عن المميزة';
+
+  @override
+  String get agentCouncil => 'مجلس الوكلاء';
+
+  @override
+  String get agentsGroup => 'مجموعة الوكلاء';
+
+  @override
+  String get aiOffSwitch => 'إيقاف الذكاء';
+
+  @override
+  String get smartReplies => 'ردود ذكية';
+
+  @override
+  String get translation => 'الترجمة';
+
+  @override
   String lastSeen(String time) {
     return 'آخر ظهور $time';
   }

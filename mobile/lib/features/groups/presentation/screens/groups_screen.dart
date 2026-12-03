@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
+import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import '../../../chat/data/models/message.dart';
@@ -59,7 +60,56 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
           ),
         ],
       ),
-      body: conversationsAsync.when(
+      body: Column(
+        children: <Widget>[
+          // Not built yet (plan §2/§7): polls, communities and the
+          // group-migration kit are shown ONLY as clearly-marked
+          // "coming soon" rows — tapping one says so honestly, never
+          // a fake feature or a dead button.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              BlablaXSpace.screenPadding,
+              BlablaXSpace.sm,
+              BlablaXSpace.screenPadding,
+              BlablaXSpace.sm,
+            ),
+            child: GlassCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: <Widget>[
+                  for (final String title in <String>[
+                    l10n.polls,
+                    l10n.communities,
+                    l10n.groupMigrationKit,
+                  ])
+                    ListTile(
+                      dense: true,
+                      visualDensity: VisualDensity.compact,
+                      leading: const Icon(
+                        Icons.schedule_outlined,
+                        color: BlablaXColors.blue,
+                      ),
+                      title: Text(title),
+                      trailing: Chip(
+                        label: Text(
+                          l10n.comingSoon,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                      ),
+                      onTap: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(l10n.comingSoonMessage)),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: conversationsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (Object error, StackTrace stackTrace) => Center(
           child: Column(
@@ -129,6 +179,9 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
             ),
           );
         },
+            ),
+          ),
+        ],
       ),
     );
   }

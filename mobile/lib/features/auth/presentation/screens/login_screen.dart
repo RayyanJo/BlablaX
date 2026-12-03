@@ -17,6 +17,15 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
 
+  /// Which sign-in is in flight (item 61): [AuthState.isLoading] is ONE
+  /// shared flag for every auth operation (email login, Google, register,
+  /// session restore), so it cannot tell the two buttons apart — the old
+  /// code passed it straight to [GoogleSignInButton], which is why an
+  /// email login spun BOTH circles. This screen-local flag marks a
+  /// Google sign-in specifically; the email spinner shows only when the
+  /// shared flag is set AND this flag is not.
+  bool _isGoogleLoading = false;
+
   @override
   void dispose() {
     _emailController.dispose();
@@ -45,20 +54,29 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _signInWithGoogle() async {
-    final bool ok =
-        await ref.read(authProvider.notifier).signInWithGoogle();
-    if (!mounted) return;
-    if (ok) {
-      context.go('/');
+    setState(() => _isGoogleLoading = true);
+    try {
+      final bool ok =
+          await ref.read(authProvider.notifier).signInWithGoogle();
+      if (!mounted) return;
+      if (ok) {
+        context.go('/');
+      }
+    } finally {
+      // On failure the error is shown inline below from authProvider state;
+      // a cancelled account picker is silent by design.
+      if (mounted) setState(() => _isGoogleLoading = false);
     }
-    // On failure the error is shown inline below from authProvider state;
-    // a cancelled account picker is silent by design.
   }
 
   @override
   Widget build(BuildContext context) {
     final AuthState authState = ref.watch(authProvider);
     final bool isLoading = authState.isLoading;
+    // Only the email login spins the Sign in button: while Google is
+    // signing in, [isLoading] is true too (shared flag) but the spinner
+    // belongs to the Google button alone (item 61).
+    final bool isEmailLoading = isLoading && !_isGoogleLoading;
     final String? error = authState.error;
 
     return Scaffold(
@@ -150,7 +168,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 const SizedBox(height: 24),
                 FilledButton(
                   onPressed: isLoading ? null : _submit,
-                  child: isLoading
+                  child: isEmailLoading
                       ? const SizedBox(
                           height: 20,
                           width: 20,
@@ -160,7 +178,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
                 // While the request is in flight the spinner alone looks
                 // frozen on a slow connection — say so in Arabic.
-                if (isLoading)
+                if (isEmailLoading)
                   const Padding(
                     padding: EdgeInsets.only(top: 12),
                     child: Text(
@@ -189,7 +207,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
                 const SizedBox(height: 16),
                 GoogleSignInButton(
-                  isLoading: isLoading,
+                  // Item 61: the Google button spins ONLY for a Google
+                  // sign-in — never for an email login (the shared
+                  // [AuthState.isLoading] flag covers both, so passing
+                  // it here spun both circles at once).
+                  isLoading: _isGoogleLoading,
                   onPressed: _signInWithGoogle,
                 ),
               ],

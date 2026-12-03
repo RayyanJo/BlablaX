@@ -8,6 +8,7 @@ import '../../features/admin/presentation/screens/admin_screen.dart';
 import '../../features/ai/presentation/screens/agent_detail_screen.dart';
 import '../../features/ai/presentation/screens/agent_list_screen.dart';
 import '../../features/ai/presentation/screens/ai_chat_screen.dart';
+import '../../features/ai/presentation/screens/blabax_hub_screen.dart';
 import '../../features/auth/presentation/screens/login_screen.dart';
 import '../../features/auth/presentation/screens/register_screen.dart';
 import '../../features/auth/presentation/screens/splash_screen.dart';
@@ -19,8 +20,10 @@ import '../../features/chat/presentation/screens/conversation_list_screen.dart';
 import '../../features/chat/presentation/screens/starred_messages_screen.dart';
 import '../../features/groups/presentation/screens/group_detail_screen.dart';
 import '../../features/groups/presentation/screens/groups_screen.dart';
+import '../../features/my_blablax/presentation/screens/my_blablax_screen.dart';
 import '../../features/settings/presentation/screens/profile_screen.dart';
 import '../../features/settings/presentation/screens/settings_screen.dart';
+import 'package:blablax/l10n/gen/app_localizations.dart';
 
 import 'auth_state.dart';
 
@@ -58,7 +61,13 @@ final GoRouter appRouter = GoRouter(
     ),
     GoRoute(
       path: '/',
-      builder: (context, state) => const HomeScreen(),
+      builder: (context, state) {
+        // Deep links back into the shell (e.g. the chat screen's bottom
+        // nav) pick the tab: /?tab=2 opens the BlabaX tab.
+        final int tab =
+            int.tryParse(state.uri.queryParameters['tab'] ?? '') ?? 0;
+        return HomeScreen(initialTab: tab.clamp(0, 5));
+      },
     ),
     GoRoute(
       path: '/chat/:conversationId',
@@ -121,53 +130,77 @@ final GoRouter appRouter = GoRouter(
   ],
 );
 
-/// Home shell: bottom-navigation tabs for Chats / Groups / AI / Settings.
-/// Kept here (rather than a separate shell route) so the router file stays
-/// self-contained; feature screens are owned by their feature agents.
+/// Home shell: the 6-tab bottom nav (nav restructure, plan approved
+/// 2026-12-03 22:02) — Chats | Groups | BlabaX | MyBlablaX | Profile |
+/// Settings. Chats lists one-to-one chats only (groups live in the
+/// Groups tab); Starred + Archive moved to MyBlablaX; the Settings
+/// profile card switches to the Profile tab. BlabaX (sparkle icon) and
+/// MyBlablaX (collections icon) use deliberately different icons so the
+/// similar names are never confused. Kept here (rather than a separate
+/// shell route) so the router file stays self-contained; feature screens
+/// are owned by their feature agents.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.initialTab = 0});
+
+  final int initialTab;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _index = 0;
-
-  static const List<Widget> _tabs = [
-    ConversationListScreen(),
-    GroupsScreen(),
-    AiChatScreen(),
-    SettingsScreen(),
-  ];
+  late int _index = widget.initialTab;
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     return Scaffold(
-      body: IndexedStack(index: _index, children: _tabs),
+      body: IndexedStack(
+        index: _index,
+        children: <Widget>[
+          const ConversationListScreen(dmOnly: true),
+          const GroupsScreen(),
+          const BlabaxHubScreen(),
+          const MyBlablaXScreen(),
+          const ProfileScreen(),
+          SettingsScreen(
+            onOpenProfile: () => setState(() => _index = 4),
+          ),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: const [
+        destinations: <NavigationDestination>[
           NavigationDestination(
-            icon: Icon(Icons.chat_bubble_outline_rounded),
-            selectedIcon: Icon(Icons.chat_bubble_rounded),
-            label: 'Chats',
+            icon: const Icon(Icons.chat_bubble_outline_rounded),
+            selectedIcon: const Icon(Icons.chat_bubble_rounded),
+            label: l10n.chats,
           ),
           NavigationDestination(
-            icon: Icon(Icons.group_outlined),
-            selectedIcon: Icon(Icons.group_rounded),
-            label: 'Groups',
+            icon: const Icon(Icons.group_outlined),
+            selectedIcon: const Icon(Icons.group_rounded),
+            label: l10n.groups,
           ),
           NavigationDestination(
-            icon: Icon(Icons.auto_awesome_outlined),
-            selectedIcon: Icon(Icons.auto_awesome_rounded),
-            label: 'AI',
+            icon: const Icon(Icons.auto_awesome_outlined),
+            selectedIcon: const Icon(Icons.auto_awesome_rounded),
+            label: l10n.blabaxAi,
           ),
           NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings_rounded),
-            label: 'Settings',
+            icon: const Icon(Icons.collections_outlined),
+            selectedIcon: const Icon(Icons.collections_rounded),
+            label: l10n.myBlablaX,
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.person_outline_rounded),
+            selectedIcon: const Icon(Icons.person_rounded),
+            label: l10n.profile,
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.settings_outlined),
+            selectedIcon: const Icon(Icons.settings_rounded),
+            label: l10n.settings,
           ),
         ],
       ),

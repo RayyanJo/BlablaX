@@ -52,19 +52,59 @@ class DolphinLogo extends StatelessWidget {
   }
 }
 
-/// The dolphin message's permanent record: the logo, still. The
-/// swimming itself lives in [SwimmingDolphinOverlay] (an overlay over
-/// the chat screen, played once when the message is sent or arrives);
-/// the bubble must not animate on its own — a looping animation inside
-/// a message list would keep every frame busy and would never let
-/// widget tests settle.
-class StillDolphin extends StatelessWidget {
-  const StillDolphin({this.size = 120, super.key});
+/// The dolphin message's history entry (item 62 — the dolphin is
+/// ANIMATION-ONLY: Ibrahim does not want it to sit in the list like a
+/// sticker at all, only the movement). No static image: a small
+/// system-style pill — a tiny blue dolphin glyph + "Dolphin" /
+/// "دولفين" text. Tapping it replays the full-screen swim via [onTap]
+/// (wired by the chat screen); a null [onTap] still renders the pill
+/// without a tap affordance. The swim itself lives in
+/// [SwimmingDolphinOverlay].
+class DolphinMessageChip extends StatelessWidget {
+  const DolphinMessageChip({required this.onTap, super.key});
 
-  final double size;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => DolphinLogo(size: size);
+  Widget build(BuildContext context) {
+    final bool isArabic =
+        Localizations.localeOf(context).languageCode == 'ar';
+    return Semantics(
+      button: true,
+      label: isArabic
+          ? 'دولفين — اضغط لإعادة الحركة'
+          : 'Dolphin — tap to replay',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(BlablaXRadius.pill),
+        child: Container(
+          padding:
+              const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: BlablaXColors.blue.withOpacity(0.12),
+            borderRadius: BorderRadius.circular(BlablaXRadius.pill),
+            border: Border.all(
+              color: BlablaXColors.blue.withOpacity(0.35),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const DolphinLogo(size: 18),
+              const SizedBox(width: 6),
+              Text(
+                isArabic ? 'دولفين' : 'Dolphin',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: BlablaXColors.blue,
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Decides whether a newly arrived list of messages should play the
@@ -232,8 +272,14 @@ class _SwimmingDolphinOverlayState extends State<SwimmingDolphinOverlay>
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 color: Colors.white.withOpacity(0.65),
+                                // Item 62: the trail rings are the
+                                // approved BLUE, not teal — teal was the
+                                // off-brand colour in the swim (the
+                                // dolphin itself is the approved blue
+                                // logo asset, verified pixel-identical
+                                // to branding/blablax-logo-dolphin-blue.webp).
                                 border: Border.all(
-                                  color: BlablaXColors.teal.withOpacity(0.7),
+                                  color: BlablaXColors.blue.withOpacity(0.7),
                                   width: 1,
                                 ),
                               ),

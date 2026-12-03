@@ -1083,6 +1083,46 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         // background in dark mode (slightly lighter than the app
         // scaffold); light mode keeps the clean light background.
         backgroundColor: isDark ? BlablaXColors.chatBackgroundDark : null,
+        // Nav restructure (note 18/19): the bottom nav used to vanish
+        // inside a chat. It stays here — the same 6 tabs as the home
+        // shell, tapping one goes back to that tab. The selected tab
+        // is Chats for a DM and Groups for a group chat.
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: conversation?.isGroup ?? false ? 1 : 0,
+          onDestinationSelected: (int i) => context.go('/?tab=$i'),
+          destinations: <NavigationDestination>[
+            NavigationDestination(
+              icon: const Icon(Icons.chat_bubble_outline_rounded),
+              selectedIcon: const Icon(Icons.chat_bubble_rounded),
+              label: l10n.chats,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.group_outlined),
+              selectedIcon: const Icon(Icons.group_rounded),
+              label: l10n.groups,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.auto_awesome_outlined),
+              selectedIcon: const Icon(Icons.auto_awesome_rounded),
+              label: l10n.blabaxAi,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.collections_outlined),
+              selectedIcon: const Icon(Icons.collections_rounded),
+              label: l10n.myBlablaX,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.person_outline_rounded),
+              selectedIcon: const Icon(Icons.person_rounded),
+              label: l10n.profile,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.settings_outlined),
+              selectedIcon: const Icon(Icons.settings_rounded),
+              label: l10n.settings,
+            ),
+          ],
+        ),
         body: Stack(
           children: <Widget>[
             Column(
@@ -1278,6 +1318,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                             ),
                             message: message,
                             isMine: isMine,
+                            // Item 62: tapping a dolphin history chip
+                            // replays the full-screen swim (the dolphin
+                            // is animation-only — the list holds no
+                            // static image). Re-keying restarts the
+                            // one-shot overlay even mid-swim.
+                            onTapDolphin: message.type == MessageType.dolphin
+                                ? () {
+                                    if (!mounted) return;
+                                    setState(() {
+                                      _swimVisible = true;
+                                      _swimKey++;
+                                    });
+                                  }
+                                : null,
                             onLongPress: () =>
                                 _showMessageActions(message, isMine),
                             onToggleReaction: (String emoji) =>

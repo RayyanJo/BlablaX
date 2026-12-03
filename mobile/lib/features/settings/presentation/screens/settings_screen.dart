@@ -59,7 +59,13 @@ Future<Locale?> loadSavedLocale() async {
 }
 
 class SettingsScreen extends ConsumerStatefulWidget {
-  const SettingsScreen({super.key});
+  /// When the Settings tab is hosted inside the 6-tab home shell, the
+  /// profile card switches to the Profile tab instead of pushing a
+  /// separate /profile route. Standalone use (no callback) keeps the
+  /// old push behaviour.
+  const SettingsScreen({super.key, this.onOpenProfile});
+
+  final VoidCallback? onOpenProfile;
 
   @override
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
@@ -115,7 +121,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               horizontal: BlablaXSpace.screenPadding,
             ),
             child: GlassCard(
-              onTap: () => context.push('/profile'),
+              onTap: () {
+                final VoidCallback? openProfile = widget.onOpenProfile;
+                if (openProfile != null) {
+                  openProfile();
+                } else {
+                  context.push('/profile');
+                }
+              },
               child: Row(
                 children: <Widget>[
                   PremiumAvatar(
@@ -250,36 +263,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
 
-          // ---- (3) Chats: starred messages + archived chats ----
-          SectionHeader(title: l10n.chats),
-          _SettingsCard(
-            children: <Widget>[
-              ListTile(
-                dense: true,
-                visualDensity: VisualDensity.compact,
-                leading: const Icon(
-                  Icons.star,
-                  color: BlablaXColors.starGold,
-                ),
-                title: Text(l10n.starredMessages),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/starred'),
-              ),
-              ListTile(
-                dense: true,
-                visualDensity: VisualDensity.compact,
-                leading: const Icon(
-                  Icons.archive_outlined,
-                  color: BlablaXColors.blue,
-                ),
-                title: Text(l10n.archived),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/archived'),
-              ),
-            ],
-          ),
-
-          // ---- (4) Notifications (local state only) ----
+          // ---- (3) Notifications (local state only) ----
           SectionHeader(title: l10n.notifications),
           _SettingsCard(
             children: <Widget>[
@@ -302,7 +286,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
 
-          // ---- (5) Voice & AI: transcription language + output style ----
+          // ---- (4) Voice & AI: transcription language + output style ----
           // The dialect tag is a hint, not a model switch — Whisper has
           // one Arabic model; Maghrebi dialects are hardest (see the
           // accuracy note under the picker).
@@ -379,7 +363,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
 
-          // ---- (6) Sounds: app sounds on/off (default ON, persisted) ----
+          // ---- (5) Sounds: app sounds on/off (default ON, persisted) ----
           SectionHeader(title: l10n.sounds),
           _SettingsCard(
             children: <Widget>[
@@ -397,7 +381,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
 
-          // ---- (7) About ----
+          // ---- (6) About ----
           SectionHeader(title: l10n.about),
           _SettingsCard(
             children: <Widget>[

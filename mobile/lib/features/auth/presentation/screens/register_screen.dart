@@ -21,6 +21,12 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   bool _obscureConfirmPassword = true;
   bool _acceptedTerms = false;
 
+  /// Which sign-up is in flight (item 61 — same shared-flag trap as the
+  /// login screen: [AuthState.isLoading] covers every auth operation, so
+  /// passing it to [GoogleSignInButton] spun both circles during an
+  /// email registration). True only while a Google sign-in runs.
+  bool _isGoogleLoading = false;
+
   @override
   void dispose() {
     _nameController.dispose();
@@ -54,20 +60,29 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   }
 
   Future<void> _signInWithGoogle() async {
-    final bool ok =
-        await ref.read(authProvider.notifier).signInWithGoogle();
-    if (!mounted) return;
-    if (ok) {
-      context.go('/');
+    setState(() => _isGoogleLoading = true);
+    try {
+      final bool ok =
+          await ref.read(authProvider.notifier).signInWithGoogle();
+      if (!mounted) return;
+      if (ok) {
+        context.go('/');
+      }
+    } finally {
+      // On failure the error is shown inline below from authProvider state;
+      // a cancelled account picker is silent by design.
+      if (mounted) setState(() => _isGoogleLoading = false);
     }
-    // On failure the error is shown inline below from authProvider state;
-    // a cancelled account picker is silent by design.
   }
 
   @override
   Widget build(BuildContext context) {
     final AuthState authState = ref.watch(authProvider);
     final bool isLoading = authState.isLoading;
+    // Only the email registration spins the Create account button (item
+    // 61): while Google is signing in the shared flag is true too, but
+    // the spinner belongs to the Google button alone.
+    final bool isEmailLoading = isLoading && !_isGoogleLoading;
     final String? error = authState.error;
 
     return Scaffold(
@@ -214,7 +229,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 const SizedBox(height: 24),
                 FilledButton(
                   onPressed: isLoading ? null : _submit,
-                  child: isLoading
+                  child: isEmailLoading
                       ? const SizedBox(
                           height: 20,
                           width: 20,
@@ -224,7 +239,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 ),
                 // While the request is in flight the spinner alone looks
                 // frozen on a slow connection — say so in Arabic.
-                if (isLoading)
+                if (isEmailLoading)
                   const Padding(
                     padding: EdgeInsets.only(top: 12),
                     child: Text(
@@ -253,7 +268,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 ),
                 const SizedBox(height: 16),
                 GoogleSignInButton(
-                  isLoading: isLoading,
+                  // Item 61: spins ONLY for a Google sign-in, never for
+                  // an email registration (shared [AuthState.isLoading]
+                  // covers both, so passing it here spun both circles).
+                  isLoading: _isGoogleLoading,
                   onPressed: _signInWithGoogle,
                 ),
               ],

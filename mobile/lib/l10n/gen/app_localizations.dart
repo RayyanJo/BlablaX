@@ -809,6 +809,168 @@ abstract class AppLocalizations {
   /// **'Talk beyond words.'**
   String get splashSlogan;
 
+  /// No description provided for @blabaxAi.
+  ///
+  /// In en, this message translates to:
+  /// **'BlabaX AI'**
+  String get blabaxAi;
+
+  /// No description provided for @blabaxSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'AI chat, agents & tools'**
+  String get blabaxSubtitle;
+
+  /// No description provided for @myBlablaX.
+  ///
+  /// In en, this message translates to:
+  /// **'MyBlablaX'**
+  String get myBlablaX;
+
+  /// No description provided for @myBlablaXSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'My space: status, starred & archive'**
+  String get myBlablaXSubtitle;
+
+  /// No description provided for @status.
+  ///
+  /// In en, this message translates to:
+  /// **'Status'**
+  String get status;
+
+  /// No description provided for @createStatus.
+  ///
+  /// In en, this message translates to:
+  /// **'Create status'**
+  String get createStatus;
+
+  /// No description provided for @statusComingSoon.
+  ///
+  /// In en, this message translates to:
+  /// **'Status is coming with photo sending'**
+  String get statusComingSoon;
+
+  /// No description provided for @statusComingSoonHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Your 24-hour status will live here once photo sending is ready.'**
+  String get statusComingSoonHint;
+
+  /// No description provided for @myMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'My media'**
+  String get myMedia;
+
+  /// No description provided for @myMediaEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No media yet — photos, videos and files you send or receive will appear here.'**
+  String get myMediaEmpty;
+
+  /// No description provided for @aiUsage.
+  ///
+  /// In en, this message translates to:
+  /// **'AI usage'**
+  String get aiUsage;
+
+  /// No description provided for @comingSoon.
+  ///
+  /// In en, this message translates to:
+  /// **'Coming soon'**
+  String get comingSoon;
+
+  /// No description provided for @comingSoonMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This feature is coming in a later step.'**
+  String get comingSoonMessage;
+
+  /// No description provided for @councilComingSoon.
+  ///
+  /// In en, this message translates to:
+  /// **'Agent Council rooms need a room picker first — coming in a later step.'**
+  String get councilComingSoon;
+
+  /// No description provided for @polls.
+  ///
+  /// In en, this message translates to:
+  /// **'Polls'**
+  String get polls;
+
+  /// No description provided for @communities.
+  ///
+  /// In en, this message translates to:
+  /// **'Communities'**
+  String get communities;
+
+  /// No description provided for @groupMigrationKit.
+  ///
+  /// In en, this message translates to:
+  /// **'Group migration kit'**
+  String get groupMigrationKit;
+
+  /// No description provided for @groupSummaries.
+  ///
+  /// In en, this message translates to:
+  /// **'Group catch-up'**
+  String get groupSummaries;
+
+  /// No description provided for @semanticSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask your chats'**
+  String get semanticSearch;
+
+  /// No description provided for @taskAssistant.
+  ///
+  /// In en, this message translates to:
+  /// **'Task assistant'**
+  String get taskAssistant;
+
+  /// No description provided for @imageGeneration.
+  ///
+  /// In en, this message translates to:
+  /// **'AI image generation'**
+  String get imageGeneration;
+
+  /// No description provided for @askAiAboutStarred.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask AI about starred'**
+  String get askAiAboutStarred;
+
+  /// No description provided for @agentCouncil.
+  ///
+  /// In en, this message translates to:
+  /// **'Agent Council'**
+  String get agentCouncil;
+
+  /// No description provided for @agentsGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Agents group'**
+  String get agentsGroup;
+
+  /// No description provided for @aiOffSwitch.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn off AI'**
+  String get aiOffSwitch;
+
+  /// No description provided for @smartReplies.
+  ///
+  /// In en, this message translates to:
+  /// **'Smart replies'**
+  String get smartReplies;
+
+  /// No description provided for @translation.
+  ///
+  /// In en, this message translates to:
+  /// **'Translation'**
+  String get translation;
+
   /// No description provided for @lastSeen.
   ///
   /// In en, this message translates to:

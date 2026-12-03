@@ -55,7 +55,7 @@ class TailedBubble extends StatelessWidget {
         (isMine && Directionality.of(context) == TextDirection.ltr) ||
             (!isMine && Directionality.of(context) == TextDirection.rtl);
     return CustomPaint(
-      painter: _TailedBubblePainter(
+      painter: TailedBubblePainter(
         gradient: gradient,
         color: color,
         borderColor: borderColor,
@@ -70,8 +70,14 @@ class TailedBubble extends StatelessWidget {
   }
 }
 
-class _TailedBubblePainter extends CustomPainter {
-  _TailedBubblePainter({
+/// Paints the tailed bubble body + tail with one fill. Public (not
+/// private) so tests can verify the fill paint without rasterizing:
+/// `RepaintBoundary.toImage` hangs the `flutter test` runner in this
+/// sandbox (verified with a minimal repro — the test body completes
+/// and prints pixels, then the runner never reports the result), so
+/// the regression test for item 63 asserts on [fillPaint] instead.
+class TailedBubblePainter extends CustomPainter {
+  TailedBubblePainter({
     required this.gradient,
     required this.color,
     required this.borderColor,
@@ -161,6 +167,39 @@ class _TailedBubblePainter extends CustomPainter {
     return stroke;
   }
 
+  /// The fill paint for a bubble of [size]: the gradient shader when
+  /// one is passed, else the solid [color]. Separated from [paint] so
+  /// tests can assert on it directly (see the class doc).
+  ///
+  /// Item 63 (bug 51 NOT fixed on the phone): a Paint colour is NOT
+  /// ignored when a shader is set — Skia modulates the shader output
+  /// by the colour's alpha — so the old `..color = Colors.transparent`
+  /// alongside the shader made every gradient bubble paint NOTHING.
+  /// Own text (and own voice) bubbles rendered as white fill with
+  /// white text on the light theme, while the widget tests only ever
+  /// asserted the gradient was *passed in*, never that it painted.
+  /// A shader is therefore always paired with an OPAQUE colour (white
+  /// — its RGB is supplied by the shader); a colour is set WITHOUT a
+  /// shader. Never a transparent colour with a shader.
+  @visibleForTesting
+  static Paint fillPaint({
+    required LinearGradient? gradient,
+    required Color? color,
+    required Size size,
+  }) {
+    final Paint fill = Paint()..style = PaintingStyle.fill;
+    final LinearGradient? fillGradient = gradient;
+    if (fillGradient != null) {
+      fill.shader = fillGradient.createShader(
+        Rect.fromLTWH(0, 0, size.width, size.height),
+      );
+      fill.color = Colors.white;
+    } else {
+      fill.color = color ?? Colors.transparent;
+    }
+    return fill;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final double bodyHeight = size.height - TailedBubble.tailHeight;
@@ -168,14 +207,8 @@ class _TailedBubblePainter extends CustomPainter {
     final Path tail = _tailPath(size.width, bodyHeight);
     // One paint for body + tail: the gradient shader spans the whole
     // shape, so the tail is the gradient's colour at that spot.
-    final Paint fill = Paint()
-      ..style = PaintingStyle.fill
-      ..shader = gradient?.createShader(
-        Rect.fromLTWH(0, 0, size.width, size.height),
-      )
-      ..color = gradient == null
-          ? (color ?? Colors.transparent)
-          : Colors.transparent;
+    final Paint fill =
+        fillPaint(gradient: gradient, color: color, size: size);
     // Soft shadow following the tailed shape (replaces the box shadow
     // the old Container decoration provided).
     canvas.drawShadow(
@@ -199,7 +232,7 @@ class _TailedBubblePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _TailedBubblePainter oldDelegate) {
+  bool shouldRepaint(covariant TailedBubblePainter oldDelegate) {
     return oldDelegate.gradient != gradient ||
         oldDelegate.color != color ||
         oldDelegate.borderColor != borderColor ||

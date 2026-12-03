@@ -28,7 +28,13 @@ class _CachedSearch {
 const String _recentSearchesPrefsKey = 'blablax_recent_searches';
 
 class ConversationListScreen extends ConsumerStatefulWidget {
-  const ConversationListScreen({super.key});
+  /// When true, only one-to-one chats are listed (the Chats tab of the
+  /// 6-tab nav) and the Starred / Archived shortcut rows are hidden —
+  /// those now live in the MyBlablaX tab. Defaults to false so the
+  /// standalone list keeps its previous behaviour.
+  const ConversationListScreen({super.key, this.dmOnly = false});
+
+  final bool dmOnly;
 
   @override
   ConsumerState<ConversationListScreen> createState() =>
@@ -348,14 +354,26 @@ class _ConversationListScreenState
                 ),
                 data: (List<Conversation> conversations) {
                   final String normalizedQuery = normalizeArabicText(_query);
-                  final List<Conversation> filtered = _query.isEmpty
+                  // Chats tab: one-to-one chats only — groups live in
+                  // the Groups tab.
+                  final List<Conversation> inScope = widget.dmOnly
                       ? conversations
-                      : conversations
+                          .where((Conversation c) => !c.isGroup)
+                          .toList()
+                      : conversations;
+                  final List<Conversation> filtered = _query.isEmpty
+                      ? inScope
+                      : inScope
                           .where(
                             (Conversation c) => normalizeArabicText(c.title)
                                 .contains(normalizedQuery),
                           )
                           .toList();
+                  // Shortcut rows (Starred / Archived) only on the
+                  // standalone list: the Chats tab hides them because
+                  // they now live in MyBlablaX.
+                  final bool showShortcuts = _query.isEmpty && !widget.dmOnly;
+                  final int shortcutCount = showShortcuts ? 2 : 0;
                   // Empty only while searching: with no conversations
                   // at all the list still shows the Starred / Archived
                   // shortcut rows below (itemCount = 0 + 2).
@@ -377,22 +395,23 @@ class _ConversationListScreenState
                   }
                   return ListView.builder(
                     // Two shortcut rows on top of the list (only when
-                    // not searching): Starred messages and Archived.
-                    // With no conversations at all, a dolphin empty
-                    // state rides at the end of the list.
+                    // not searching, and only on the standalone list):
+                    // Starred messages and Archived. With no
+                    // conversations at all, a dolphin empty state rides
+                    // at the end of the list.
                     itemCount: filtered.length +
-                        (_query.isEmpty ? 2 : 0) +
-                        (conversations.isEmpty && _query.isEmpty ? 1 : 0),
+                        shortcutCount +
+                        (inScope.isEmpty && _query.isEmpty ? 1 : 0),
                     itemBuilder: (BuildContext context, int index) {
                       if (_query.isEmpty &&
-                          conversations.isEmpty &&
-                          index == filtered.length + 2) {
+                          inScope.isEmpty &&
+                          index == filtered.length + shortcutCount) {
                         return DolphinEmptyState(
                           title: l10n.emptyChats,
                           subtitle: l10n.emptyChatsHint,
                         );
                       }
-                      if (_query.isEmpty && index == 0) {
+                      if (showShortcuts && index == 0) {
                         return ListTile(
                           leading: CircleAvatar(
                             backgroundColor:
@@ -407,7 +426,7 @@ class _ConversationListScreenState
                           onTap: () => context.push('/starred'),
                         );
                       }
-                      if (_query.isEmpty && index == 1) {
+                      if (showShortcuts && index == 1) {
                         return ListTile(
                           leading: CircleAvatar(
                             backgroundColor:
@@ -439,7 +458,7 @@ class _ConversationListScreenState
                         );
                       }
                       final Conversation conversation =
-                          filtered[_query.isEmpty ? index - 2 : index];
+                          filtered[showShortcuts ? index - 2 : index];
                       final Message? last = conversation.lastMessage;
                       return ListTile(
                         leading: _avatar(conversation),
