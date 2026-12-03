@@ -3,7 +3,7 @@
      dolphin logo centred. Shown by the OS while Flutter initializes;
      the Flutter splash screen continues from the same background. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="#0E0B1E" />
+    <item android:drawable="@color/splash_background" />
 
     <item>
         <bitmap
