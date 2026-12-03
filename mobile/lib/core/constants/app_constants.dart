@@ -41,6 +41,8 @@ class StorageKeys {
   static const String accessToken = 'blablax_access_token';
   static const String refreshToken = 'blablax_refresh_token';
   static const String userId = 'blablax_user_id';
+  // Stable per-install id for POST /notifications/devices (push, step 4).
+  static const String deviceId = 'blablax_device_id';
   static const String locale = 'blablax_locale';
   static const String themeMode = 'blablax_theme_mode';
 }

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/network/live_dio.dart';
+import 'package:blablax/core/notifications/push_notification_service.dart';
 import 'package:blablax/core/storage/secure_storage_service.dart';
 import 'package:blablax/core/router/app_router.dart' show authState;
 import '../../data/models/auth_models.dart';
@@ -315,6 +318,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
   Future<void> _persist(AuthSession session) async {
     await _storage.saveAccessToken(session.accessToken);
     await _storage.saveRefreshToken(session.refreshToken);
+    // Now that a token exists, (re-)register this install's FCM token
+    // for push. Fire-and-forget and best-effort inside the service:
+    // sign-in must never fail or slow down because of push.
+    unawaited(PushNotificationService.registerCurrentToken());
   }
 }
 

@@ -51,6 +51,14 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # Firebase config for push notifications (step 4). The file is
+      # gitignored and decoded from the GOOGLE_SERVICES_JSON secret
+      # (base64 of google-services.json) before the build, so the
+      # google-services Gradle plugin finds it.
+      - name: Restore google-services.json
+        run: |
+          printf '%s' "${{ secrets.GOOGLE_SERVICES_JSON }}" | base64 -d > android/app/google-services.json
+
       - name: Generate localizations
         run: flutter gen-l10n
 

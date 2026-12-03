@@ -68,6 +68,11 @@ pubspec.lock
 .env.local
 .env.*.local
 
+# google-services.json holds Firebase API keys for the Android app.
+# It is decoded from the GOOGLE_SERVICES_JSON GitHub secret in CI and
+# must NEVER be committed (public repo).
+android/app/google-services.json
+
 # Generated localizations are committed on purpose: l10n.yaml sets
 # synthetic-package: false and app.dart imports them by relative path
 # (l10n/gen/app_localizations.dart), so a fresh checkout needs them.

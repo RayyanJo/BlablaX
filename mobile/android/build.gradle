@@ -5,6 +5,18 @@ allprojects {
     }
 }
 
+// Firebase Android BoM override (push notifications, step 4): the
+// FlutterFire plugins pin a BoM via their own gradle.properties
+// (33.16.0 for firebase_core 3.15.2); setting FirebaseSDKVersion here
+// makes them use BoM 35.2.0 instead — the version Firebase's setup
+// wizard recommends (Nov 2026). This is FlutterFire's supported
+// override (rootProject.ext.FlutterFire); it applies to firebase_core
+// and firebase_messaging alike. If a future FlutterFire upgrade pins
+// a newer BoM, delete this block and take the plugin default.
+rootProject.ext.FlutterFire = [
+    FirebaseSDKVersion: '35.2.0'
+]
+
 rootProject.buildDir = "../build"
 subprojects {
     project.buildDir = "${rootProject.buildDir}/${project.name}"

@@ -6,16 +6,16 @@
  * The in-app notification list + preferences ARE implemented (in
  * memory, newest-first) and tested.
  *
- * Push delivery is INTERFACE-ONLY and blocked by credentials:
- * `PushProvider` is the interface; the only implementations shipped
- * are `UnconfiguredFcmProvider` / `UnconfiguredApnsProvider`, which
- * throw 503 `PUSH_NOT_CONFIGURED`. No firebase-admin / APNs SDK is
- * installed here on purpose: there are no Firebase service-account
- * or APNs credentials on this VM to verify a send against, and a
- * "send" that cannot reach a provider would be a fake send. To go
- * live: install firebase-admin (FCM) and an APNs library, implement
- * `PushProvider` from FCM_SERVICE_ACCOUNT_JSON / APNs key material,
- * and register the real providers when configured.
+ * Push delivery: FCM is REAL when FCM_SERVICE_ACCOUNT_JSON is set
+ * (see fcm.provider.ts — firebase-admin, initialized only from a
+ * present, parseable service-account JSON with project_id /
+ * private_key / client_email; otherwise the unconfigured provider
+ * below refuses with 503 PUSH_NOT_CONFIGURED, exactly as before).
+ * APNs is still interface-only: no APNs credentials exist on this
+ * VM, so `UnconfiguredApnsProvider` refuses with 503. To go live
+ * with APNs: install an APNs library, implement `PushProvider` from
+ * APNS_KEY_ID / APNS_TEAM_ID / APNS_KEY_P8, and register it when
+ * configured — same pattern as FCM.
  *
  * Privacy rules enforced here (API_SPEC §17 / SECURITY.md §18.5):
  * - Push tokens are secrets: only a SHA-256 hash is stored, the raw
@@ -31,8 +31,10 @@
  * migrations/001_init.sql yet.
  */
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import * as crypto from 'node:crypto';
 import { v4 as uuid } from 'uuid';
+import { createFcmProvider } from './fcm.provider';
 
 export type NotificationType = 'message' | 'call' | 'mention' | 'group_invite' | 'system' | 'billing' | 'ai';
 export type PushPlatform = 'ios' | 'android';
@@ -74,6 +76,13 @@ export interface PushMessage {
   title: string;
   body: string;
   data: Record<string, unknown>;
+  /**
+   * Raw push token, supplied transiently by the caller at send time.
+   * The backend stores only the SHA-256 hash (see PushDevice), so a
+   * real provider send needs the token passed in here; it is never
+   * stored and never logged.
+   */
+  pushToken?: string;
 }
 
 /** Sends one push to one device. Implementations must never log the token. */
@@ -92,7 +101,7 @@ export class PushNotConfiguredError extends Error {
   }
 }
 
-class UnconfiguredPushProvider implements PushProvider {
+export class UnconfiguredPushProvider implements PushProvider {
   constructor(public readonly name: PushProviderName) {}
   isConfigured(): boolean {
     return false;
@@ -117,9 +126,15 @@ export class NotificationsService {
   private readonly notifications: AppNotification[] = [];
   private readonly devices = new Map<string, PushDevice>(); // device_id
   private readonly preferences = new Map<string, NotificationPreferences>();
-  /** Field initializers: no provider SDK is installed, so both providers refuse. */
-  private readonly fcm: PushProvider = new UnconfiguredPushProvider('fcm');
+  private readonly fcm: PushProvider;
+  /** No APNs SDK/credentials are installed, so APNs refuses. */
   private readonly apns: PushProvider = new UnconfiguredPushProvider('apns');
+
+  constructor(private readonly config: ConfigService) {
+    // Never throws: absent/invalid FCM_SERVICE_ACCOUNT_JSON yields
+    // the unconfigured provider (503 on send, exactly as before).
+    this.fcm = createFcmProvider(this.config.get<string>('push.fcmServiceAccountJson'));
+  }
 
   pushConfigured(): { fcm: boolean; apns: boolean } {
     return { fcm: this.fcm.isConfigured(), apns: this.apns.isConfigured() };
@@ -229,9 +244,19 @@ export class NotificationsService {
 
   /**
    * Attempt a real push send. Refuses with 503 PUSH_NOT_CONFIGURED
-   * while no provider is configured — never a fake "sent".
+   * while no provider is configured — never a fake "sent". The raw
+   * push token is NOT stored (only its hash is); pass it transiently
+   * via `pushToken` when the caller has it — it is never stored or
+   * logged. A configured FCM provider without a token refuses with
+   * 400 PUSH_TOKEN_REQUIRED.
    */
-  async sendPush(userId: string, title: string, body: string, data: Record<string, unknown> = {}): Promise<{ attempted: number; sent: number }> {
+  async sendPush(
+    userId: string,
+    title: string,
+    body: string,
+    data: Record<string, unknown> = {},
+    pushToken?: string,
+  ): Promise<{ attempted: number; sent: number }> {
     const devices = [...this.devices.values()].filter((d) => d.userId === userId);
     if (devices.length === 0) return { attempted: 0, sent: 0 };
     let sent = 0;
@@ -243,7 +268,7 @@ export class NotificationsService {
           code: 'PUSH_NOT_CONFIGURED',
         });
       }
-      await provider.send({ device, title, body, data });
+      await provider.send({ device, title, body, data, pushToken });
       sent += 1;
     }
     return { attempted: devices.length, sent };

@@ -3,6 +3,8 @@ plugins {
     id "kotlin-android"
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id "dev.flutter.flutter-gradle-plugin"
+    // Firebase (push notifications, step 4).
+    id "com.google.gms.google-services"
 }
 
 // Release signing: key.properties (written by CI from the
@@ -33,10 +35,12 @@ android {
         applicationId = "com.blablax.blablax"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        // minSdk 23 (not Flutter's default 21): record_android requires
-        // minSdk 23, and the manifest merger rejects a lower app minSdk.
-        // This drops Android 5.0-5.1 (API 21-22), a negligible share.
-        minSdk = 23
+        // minSdk 24: Firebase BoM 35.2.0 ships firebase-messaging 26.x,
+        // which requires minSdk 24 (FlutterFire's own BoM-35 releases
+        // raised it the same way). record_android only needs 23, so 24
+        // satisfies it. This drops Android 6.0 (API 23), a negligible
+        // share. Do not lower it while the BoM override stays at 35.x.
+        minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

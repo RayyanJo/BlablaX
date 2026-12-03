@@ -32,6 +32,13 @@ class SecureStorageService {
 
   Future<String?> readUserId() => _storage.read(key: StorageKeys.userId);
 
+  /// Generic read/write for non-auth values (e.g. the stable push
+  /// device id). Auth tokens keep their dedicated methods above.
+  Future<String?> readValue(String key) => _storage.read(key: key);
+
+  Future<void> writeValue(String key, String value) =>
+      _storage.write(key: key, value: value);
+
   Future<void> deleteAccessToken() =>
       _storage.delete(key: StorageKeys.accessToken);
 

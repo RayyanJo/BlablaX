@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'core/notifications/push_notification_service.dart';
 import 'features/settings/presentation/screens/settings_screen.dart';
 import 'l10n/gen/app_localizations.dart';
 
@@ -21,6 +22,9 @@ class BlablaXApp extends ConsumerWidget {
     final Locale? localeOverride = ref.watch(localeProvider);
     return MaterialApp.router(
       routerConfig: appRouter,
+      // Root messenger key: lets the foreground push listener show a
+      // SnackBar without a BuildContext (see push_notification_service).
+      scaffoldMessengerKey: rootScaffoldMessengerKey,
       themeMode: themeMode,
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,

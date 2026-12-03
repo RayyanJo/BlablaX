@@ -6,11 +6,48 @@
  * unregister, preferences get/update, notification list + mark-read,
  * and the honest push boundary: send-test returns 503
  * PUSH_NOT_CONFIGURED while no FCM/APNs credentials exist — no fake
- * send is ever claimed.
+ * send is ever claimed. With FCM_SERVICE_ACCOUNT_JSON set, FCM is
+ * real (firebase-admin is mocked here — no live network): send-test
+ * sends via the mock and the raw token is never echoed or stored.
+ * APNs stays interface-only (503).
+ *
+ * The firebase-admin mocks are module-wide in this file but only
+ * touched when the env var is set; the unconfigured tests never
+ * call them.
  */
+import { getMessaging } from 'firebase-admin/messaging';
+
+jest.mock('firebase-admin/app', () => {
+  const apps: unknown[] = [];
+  return {
+    getApps: jest.fn(() => apps),
+    initializeApp: jest.fn(() => {
+      apps.push({});
+      return {};
+    }),
+    cert: jest.fn((sa: unknown) => sa),
+  };
+});
+jest.mock('firebase-admin/messaging', () => {
+  // One shared `send` mock: getMessaging() returns a fresh wrapper
+  // each call, but always the same `send` fn the provider uses.
+  const sendMock = jest.fn(async () => 'mock-fcm-message-id');
+  return { getMessaging: jest.fn(() => ({ send: sendMock })) };
+});
+
+// The mocked messaging client (same `send` fn the provider uses).
+const mockSend = (getMessaging as unknown as jest.Mock)().send as jest.Mock;
+
 import { closeTestApp, createTestApp, http, registerUser, TestApp } from '../test-utils';
 
-describe('Notifications (in-app implemented; push delivery interface-only)', () => {
+// Deliberately fake service-account shape (never real credentials).
+const FAKE_SA_JSON = JSON.stringify({
+  project_id: 'fake-project',
+  private_key: '-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n',
+  client_email: 'fake@fake-project.iam.gserviceaccount.com',
+});
+
+describe('Notifications (in-app implemented; push unconfigured → 503)', () => {
   let t: TestApp;
   let a: { userId: string; token: string };
 
@@ -90,5 +127,128 @@ describe('Notifications (in-app implemented; push delivery interface-only)', () 
 
   it('unauthenticated callers get 401', async () => {
     expect((await http(t).get('/api/v1/notifications')).status).toBe(401);
+  });
+});
+
+describe('Notifications — FCM configured (firebase-admin mocked, no live network)', () => {
+  let t: TestApp;
+  let a: { userId: string; token: string };
+
+  beforeAll(async () => {
+    process.env.FCM_SERVICE_ACCOUNT_JSON = FAKE_SA_JSON;
+    t = await createTestApp();
+    a = await registerUser(t, 'notif-fcm@blablax.test');
+    await http(t)
+      .post('/api/v1/notifications/devices')
+      .set('Authorization', `Bearer ${a.token}`)
+      .send({ device_id: 'dev-fcm-1', platform: 'android', push_token: 'raw-fcm-token-abc', provider: 'fcm' });
+  });
+
+  afterAll(async () => {
+    await closeTestApp(t);
+    delete process.env.FCM_SERVICE_ACCOUNT_JSON;
+  });
+
+  beforeEach(() => mockSend.mockClear());
+
+  it('send-test sends via FCM and never echoes the raw token', async () => {
+    const res = await http(t)
+      .post('/api/v1/notifications/send-test')
+      .set('Authorization', `Bearer ${a.token}`)
+      .send({ title: 'Hello', body: 'test', push_token: 'raw-fcm-token-abc' });
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual({ attempted: 1, sent: 1 });
+    expect(JSON.stringify(res.body)).not.toContain('raw-fcm-token-abc');
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    const sent = mockSend.mock.calls[0][0] as Record<string, unknown>;
+    expect(sent.token).toBe('raw-fcm-token-abc');
+    expect(sent.notification).toEqual({ title: 'Hello', body: 'test' });
+  });
+
+  it('configured FCM without a token refuses with 400 PUSH_TOKEN_REQUIRED (hash alone cannot send)', async () => {
+    const res = await http(t)
+      .post('/api/v1/notifications/send-test')
+      .set('Authorization', `Bearer ${a.token}`)
+      .send({ title: 'Hello', body: 'test' });
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.body)).toContain('PUSH_TOKEN_REQUIRED');
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('FCM provider outage maps to 503 PUSH_DELIVERY_FAILED without leaking provider internals', async () => {
+    mockSend.mockRejectedValueOnce(
+      Object.assign(new Error('INTERNAL: request error — secret-detail'), { code: 'messaging/internal-error' }),
+    );
+    const res = await http(t)
+      .post('/api/v1/notifications/send-test')
+      .set('Authorization', `Bearer ${a.token}`)
+      .send({ title: 'Hello', body: 'test', push_token: 'raw-fcm-token-abc' });
+    expect(res.status).toBe(503);
+    expect(JSON.stringify(res.body)).toContain('PUSH_DELIVERY_FAILED');
+    expect(JSON.stringify(res.body)).not.toContain('secret-detail');
+    expect(JSON.stringify(res.body)).not.toContain('messaging/internal-error');
+  });
+
+  it('invalid token maps to 400 PUSH_TOKEN_INVALID', async () => {
+    mockSend.mockRejectedValueOnce(
+      Object.assign(new Error('token not registered'), { code: 'messaging/registration-token-not-registered' }),
+    );
+    const res = await http(t)
+      .post('/api/v1/notifications/send-test')
+      .set('Authorization', `Bearer ${a.token}`)
+      .send({ title: 'Hello', body: 'test', push_token: 'raw-fcm-token-abc' });
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.body)).toContain('PUSH_TOKEN_INVALID');
+  });
+});
+
+describe('Notifications — invalid FCM config stays unconfigured (503)', () => {
+  let tBadJson: TestApp;
+  let tokenBadJson: string;
+  let tMissingFields: TestApp;
+  let tokenMissingFields: string;
+
+  beforeAll(async () => {
+    process.env.FCM_SERVICE_ACCOUNT_JSON = 'not-json{';
+    tBadJson = await createTestApp();
+    const a = await registerUser(tBadJson, 'notif-bad-json@blablax.test');
+    tokenBadJson = a.token;
+    await http(tBadJson)
+      .post('/api/v1/notifications/devices')
+      .set('Authorization', `Bearer ${a.token}`)
+      .send({ device_id: 'dev-bad', platform: 'android', push_token: 'tok', provider: 'fcm' });
+
+    process.env.FCM_SERVICE_ACCOUNT_JSON = JSON.stringify({ project_id: 'only-project-id' });
+    tMissingFields = await createTestApp();
+    const b = await registerUser(tMissingFields, 'notif-missing-fields@blablax.test');
+    tokenMissingFields = b.token;
+    await http(tMissingFields)
+      .post('/api/v1/notifications/devices')
+      .set('Authorization', `Bearer ${b.token}`)
+      .send({ device_id: 'dev-missing', platform: 'android', push_token: 'tok', provider: 'fcm' });
+  });
+
+  afterAll(async () => {
+    await closeTestApp(tBadJson);
+    await closeTestApp(tMissingFields);
+    delete process.env.FCM_SERVICE_ACCOUNT_JSON;
+  });
+
+  it('malformed JSON keeps the app unconfigured (503 PUSH_NOT_CONFIGURED)', async () => {
+    const res = await http(tBadJson)
+      .post('/api/v1/notifications/send-test')
+      .set('Authorization', `Bearer ${tokenBadJson}`)
+      .send({ title: 'Hello', body: 'test', push_token: 'tok' });
+    expect(res.status).toBe(503);
+    expect(JSON.stringify(res.body)).toContain('PUSH_NOT_CONFIGURED');
+  });
+
+  it('JSON missing required fields keeps the app unconfigured (503 PUSH_NOT_CONFIGURED)', async () => {
+    const res = await http(tMissingFields)
+      .post('/api/v1/notifications/send-test')
+      .set('Authorization', `Bearer ${tokenMissingFields}`)
+      .send({ title: 'Hello', body: 'test', push_token: 'tok' });
+    expect(res.status).toBe(503);
+    expect(JSON.stringify(res.body)).toContain('PUSH_NOT_CONFIGURED');
   });
 });

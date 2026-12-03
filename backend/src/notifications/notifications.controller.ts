@@ -28,9 +28,10 @@ export class UpdatePreferencesDto {
 
 /**
  * Notifications (API_SPEC §17). In-app list/preferences/devices are
- * implemented; actual push delivery is interface-only and refuses
- * with 503 while FCM/APNs are unconfigured (see
- * notifications.service.ts). Push tokens are never echoed or logged.
+ * implemented; push delivery is real via FCM when
+ * FCM_SERVICE_ACCOUNT_JSON is set (see fcm.provider.ts) and refuses
+ * with 503 while unconfigured; APNs is still interface-only. Push
+ * tokens are never echoed or logged.
  */
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
@@ -69,9 +70,15 @@ export class NotificationsController {
     return this.notifications.updatePreferences(userId, dto as unknown as Partial<import('./notifications.service').NotificationPreferences>);
   }
 
-  /** Test/ops hook: attempt a real push send (503 while unconfigured). */
+  /**
+   * Test/ops hook: attempt a real push send (503 while unconfigured).
+   * Accepts an optional `push_token`: the backend stores only the
+   * token hash, so a real FCM send needs the raw token supplied
+   * transiently here — it is never stored or logged. A configured
+   * FCM provider without a token refuses with 400 PUSH_TOKEN_REQUIRED.
+   */
   @Post('send-test')
-  sendTest(@CurrentUser('sub') userId: string, @Body() dto: { title: string; body: string }) {
-    return this.notifications.sendPush(userId, dto.title, dto.body);
+  sendTest(@CurrentUser('sub') userId: string, @Body() dto: { title: string; body: string; push_token?: string }) {
+    return this.notifications.sendPush(userId, dto.title, dto.body, {}, dto.push_token);
   }
 }
