@@ -116,6 +116,9 @@ class BlablaXColors {
   static const Color online = Color(0xFF22C55E);
   static const Color onlineGlow = Color(0x6622C55E);
   static const Color readReceipt = teal;
+
+  // Starred messages — warm gold star on violet/indigo surfaces.
+  static const Color starGold = Color(0xFFF5B301);
 }
 
 /// Spacing — 4pt grid, generous premium rhythm.

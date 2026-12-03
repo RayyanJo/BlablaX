@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/arabic_normalize.dart';
 import 'package:blablax/core/utils/text_direction.dart';
 import 'package:blablax/core/utils/time_format.dart';
+import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/models/message.dart';
@@ -155,6 +157,47 @@ class _ConversationListScreenState
     );
   }
 
+  /// Long-press actions for one conversation tile: Archive. Archiving
+  /// removes the conversation from this list at once (the notifier
+  /// drops it optimistically); on failure it comes back via refresh
+  /// and the error is reported.
+  Future<void> _showConversationActions(Conversation conversation) async {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              ListTile(
+                leading: const Icon(Icons.archive_outlined),
+                title: Text(l10n.archive),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_archive(conversation));
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _archive(Conversation conversation) async {
+    try {
+      await ref
+          .read(conversationsProvider.notifier)
+          .setArchived(conversation.id, true);
+    } on AppException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    }
+  }
+
   Widget _avatar(Conversation conversation) {
     final String title = conversation.title.isEmpty
         ? 'BlablaX'
@@ -188,6 +231,12 @@ class _ConversationListScreenState
   Widget build(BuildContext context) {
     final AsyncValue<List<Conversation>> conversationsAsync =
         ref.watch(conversationsProvider);
+    // Archived count for the Archived shortcut row (loads once, on
+    // first watch — the Archived screen shares this provider).
+    final AsyncValue<List<Conversation>> archivedAsync =
+        ref.watch(archivedConversationsProvider);
+    final int? archivedCount = archivedAsync.valueOrNull?.length;
+    final AppLocalizations l10n = AppLocalizations.of(context);
     // Deleted messages (local delete or realtime `message:deleted`) are
     // dropped from search results too — silently, with no placeholder.
     // The cache may still hold them, so filtering happens at render time.
@@ -297,7 +346,10 @@ class _ConversationListScreenState
                                 .contains(normalizedQuery),
                           )
                           .toList();
-                  if (filtered.isEmpty) {
+                  // Empty only while searching: with no conversations
+                  // at all the list still shows the Starred / Archived
+                  // shortcut rows below (itemCount = 0 + 2).
+                  if (filtered.isEmpty && _query.isNotEmpty) {
                     return ListView(
                       children: const <Widget>[
                         SizedBox(height: 64),
@@ -314,9 +366,60 @@ class _ConversationListScreenState
                     );
                   }
                   return ListView.builder(
-                    itemCount: filtered.length,
+                    // Two shortcut rows on top of the list (only when
+                    // not searching): Starred messages and Archived.
+                    itemCount:
+                        filtered.length + (_query.isEmpty ? 2 : 0),
                     itemBuilder: (BuildContext context, int index) {
-                      final Conversation conversation = filtered[index];
+                      if (_query.isEmpty && index == 0) {
+                        return ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor:
+                                BlablaXColors.violet.withOpacity(0.15),
+                            child: const Icon(
+                              Icons.star,
+                              color: BlablaXColors.starGold,
+                            ),
+                          ),
+                          title: Text(l10n.starredMessages),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => context.push('/starred'),
+                        );
+                      }
+                      if (_query.isEmpty && index == 1) {
+                        return ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor:
+                                BlablaXColors.violet.withOpacity(0.15),
+                            child: const Icon(
+                              Icons.archive_outlined,
+                              color: BlablaXColors.violet,
+                            ),
+                          ),
+                          title: Text(l10n.archived),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              if (archivedCount != null &&
+                                  archivedCount > 0)
+                                Text(
+                                  '$archivedCount',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
+                                ),
+                              const SizedBox(width: 4),
+                              const Icon(Icons.chevron_right),
+                            ],
+                          ),
+                          onTap: () => context.push('/archived'),
+                        );
+                      }
+                      final Conversation conversation = filtered[
+                          _query.isEmpty ? index - 2 : index];
                       final Message? last = conversation.lastMessage;
                       return ListTile(
                         leading: _avatar(conversation),
@@ -375,6 +478,8 @@ class _ConversationListScreenState
                         ),
                         onTap: () =>
                             context.push('/chat/${conversation.id}'),
+                        onLongPress: () =>
+                            _showConversationActions(conversation),
                       );
                     },
                   );

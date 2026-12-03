@@ -28,6 +28,8 @@ export const SESSION_REPOSITORY = 'SESSION_REPOSITORY';
 export const MEDIA_REPOSITORY = 'MEDIA_REPOSITORY';
 /** Push devices (Step 4 follow-up): registered FCM/APNs device tokens. */
 export const PUSH_DEVICE_REPOSITORY = 'PUSH_DEVICE_REPOSITORY';
+/** Starred messages (2026-12-03): one row per (user, message). */
+export const STARRED_REPOSITORY = 'STARRED_REPOSITORY';
 /** Presence + offline-queue stores (Redis when REDIS_URL is set, in-memory otherwise). */
 export const PRESENCE_STORE = 'PRESENCE_STORE';
 export const OFFLINE_QUEUE_STORE = 'OFFLINE_QUEUE_STORE';
@@ -67,6 +69,21 @@ export interface ConversationRepository {
   setDisappearingSeconds(id: string, seconds: number | null): Promise<Conversation | undefined>;
   /** All conversations with a timer switched on (for the expiry sweeper). */
   listDisappearingTimers(): Promise<Array<{ conversationId: string; seconds: number }>>;
+  /**
+   * Per-user archive (conversation_archives table — archive is per-user,
+   * never a column on the shared conversation row). setArchived upserts
+   * the row when archived=true and deletes it when false.
+   */
+  setArchived(userId: string, conversationId: string, archived: boolean): Promise<void>;
+  isArchived(userId: string, conversationId: string): Promise<boolean>;
+  /** Conversation ids the user has archived, most recently archived first. */
+  listArchivedForUser(userId: string): Promise<string[]>;
+  /**
+   * Auto-unarchive hook: drop every archive row for this conversation
+   * EXCEPT the sender's, so a new message brings the conversation back
+   * for its recipients but not for the sender.
+   */
+  clearArchivedForConversationExcept(conversationId: string, exceptUserId: string): Promise<void>;
 }
 
 export interface MessageRepository {
@@ -153,4 +170,32 @@ export interface PushDeviceRepository {
   upsert(device: StoredPushDevice): Promise<StoredPushDevice>;
   listByUser(userId: string): Promise<StoredPushDevice[]>;
   delete(userId: string, deviceId: string): Promise<boolean>;
+}
+
+/** One starred message: the message row plus when this user starred it. */
+export interface StarredMessage {
+  message: Message;
+  starredAt: Date;
+}
+
+export interface StarredMessageRepository {
+  /**
+   * Toggle one user's star on one message: inserts the row when absent,
+   * deletes it when present. Returns true when the message is now
+   * starred, false when the star was removed.
+   */
+  toggleStar(userId: string, messageId: string, conversationId: string): Promise<boolean>;
+  isStarred(userId: string, messageId: string): Promise<boolean>;
+  /** Batch star state for many messages in one call (list enrichment). */
+  starredIdsFor(userId: string, messageIds: string[]): Promise<Map<string, boolean>>;
+  /**
+   * The user's starred messages, newest starred first. Only non-deleted
+   * messages (deleted_at IS NULL). `q` filters by message content
+   * (case-insensitive substring; Pg also matches the normalised
+   * content_normalized column from migration 002). `total` counts all
+   * matching stars before limit/offset are applied.
+   */
+  listStarred(userId: string, opts: { limit: number; offset: number; q?: string }): Promise<{ items: StarredMessage[]; total: number }>;
+  /** Remove every star on a message (called on silent delete). */
+  removeStarsForMessage(messageId: string): Promise<void>;
 }

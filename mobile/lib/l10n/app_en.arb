@@ -77,6 +77,18 @@
   "disappearingActive7d": "Messages in this chat disappear after 7 days",
   "disappearingActive90d": "Messages in this chat disappear after 90 days",
   "deleteMessageConfirm": "Delete this message permanently?",
+  "star": "Star",
+  "unstar": "Unstar",
+  "starredMessages": "Starred messages",
+  "starredEmpty": "No starred messages yet",
+  "starredEmptyHint": "Star a message to find it here later.",
+  "searchStarred": "Search starred messages",
+  "archived": "Archived",
+  "archive": "Archive",
+  "unarchive": "Unarchive",
+  "archivedEmpty": "No archived chats",
+  "archivedEmptyHint": "Archived chats will appear here.",
+  "aiChatLabel": "AI chat",
   "lastSeen": "Last seen {time}",
   "@lastSeen": {
     "placeholders": {

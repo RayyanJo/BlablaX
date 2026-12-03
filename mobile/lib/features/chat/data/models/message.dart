@@ -254,6 +254,7 @@ class Message {
     this.reactions = const <MessageReaction>[],
     this.editedAt,
     this.replyTo,
+    this.starredByMe = false,
   });
 
   factory Message.fromJson(Map<String, dynamic> json) {
@@ -290,6 +291,9 @@ class Message {
       // quote at all for such a message.
       replyTo:
           replyToJson == null ? null : QuotedMessage.fromJson(replyToJson),
+      // `starredByMe` arrives on list/search/send/edit/markRead
+      // responses; absent on older payloads means "not starred".
+      starredByMe: json['starredByMe'] as bool? ?? false,
     );
   }
 
@@ -316,6 +320,10 @@ class Message {
   /// original was deleted.
   final QuotedMessage? replyTo;
 
+  /// Whether the signed-in user starred this message. Set from the
+  /// backend `starredByMe` field; false when the field is absent.
+  final bool starredByMe;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'conversationId': conversationId,
@@ -331,6 +339,7 @@ class Message {
           'reactions': reactions.map((MessageReaction r) => r.toJson()).toList(),
         if (editedAt != null) 'editedAt': editedAt!.toIso8601String(),
         if (replyTo != null) 'replyTo': replyTo!.toJson(),
+        'starredByMe': starredByMe,
       };
 
   Message copyWith({
@@ -347,6 +356,7 @@ class Message {
     List<MessageReaction>? reactions,
     DateTime? editedAt,
     QuotedMessage? replyTo,
+    bool? starredByMe,
   }) {
     // Note: `editedAt` and `replyTo` cannot be cleared back to null via
     // copyWith (a null argument keeps the current value). Nothing in the
@@ -366,6 +376,7 @@ class Message {
       reactions: reactions ?? this.reactions,
       editedAt: editedAt ?? this.editedAt,
       replyTo: replyTo ?? this.replyTo,
+      starredByMe: starredByMe ?? this.starredByMe,
     );
   }
 }
@@ -382,6 +393,7 @@ class Conversation {
     required this.participantIds,
     this.isMuted = false,
     this.disappearingSeconds,
+    this.archived = false,
   });
 
   factory Conversation.fromJson(Map<String, dynamic> json) {
@@ -416,6 +428,7 @@ class Conversation {
       participantIds: participantIds,
       isMuted: json['isMuted'] as bool? ?? false,
       disappearingSeconds: (json['disappearingSeconds'] as num?)?.toInt(),
+      archived: json['archived'] as bool? ?? false,
     );
   }
 
@@ -433,6 +446,12 @@ class Conversation {
   /// null when the timer is off.
   final int? disappearingSeconds;
 
+  /// Whether the conversation is archived. The default list endpoint
+  /// excludes archived conversations, so the main list never shows
+  /// one — this flag is carried so an archived item can still render
+  /// its state on the Archived screen.
+  final bool archived;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'title': title,
@@ -445,6 +464,7 @@ class Conversation {
         'isMuted': isMuted,
         if (disappearingSeconds != null)
           'disappearingSeconds': disappearingSeconds,
+        'archived': archived,
       };
 
   Conversation copyWith({
@@ -458,6 +478,7 @@ class Conversation {
     List<String>? participantIds,
     bool? isMuted,
     int? disappearingSeconds,
+    bool? archived,
   }) {
     // `disappearingSeconds` cannot be cleared to null via copyWith (a
     // null argument keeps the current value). Use
@@ -473,6 +494,7 @@ class Conversation {
       participantIds: participantIds ?? this.participantIds,
       isMuted: isMuted ?? this.isMuted,
       disappearingSeconds: disappearingSeconds ?? this.disappearingSeconds,
+      archived: archived ?? this.archived,
     );
   }
 
@@ -489,6 +511,7 @@ class Conversation {
       participantIds: participantIds,
       isMuted: isMuted,
       disappearingSeconds: disappearingSeconds,
+      archived: archived,
     );
   }
 }

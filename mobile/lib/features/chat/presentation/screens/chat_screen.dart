@@ -43,9 +43,13 @@ const List<String> kReactionEmojis = <String>[
 const List<int?> kDisappearingOptions = <int?>[null, 86400, 604800, 7776000];
 
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({required this.conversationId, super.key});
+  const ChatScreen({required this.conversationId, this.targetMessageId, super.key});
 
   final String conversationId;
+
+  /// When set (e.g. from the Starred hub), the list scrolls to this
+  /// message once it is loaded. Null opens the chat normally.
+  final String? targetMessageId;
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
@@ -102,6 +106,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Message being edited inline (Phase 1 #4), or null. While set, the
   /// composer edits this message instead of sending a new one.
   Message? _editingMessage;
+
+  /// Whether the jump to [_targetMessageId] (from the Starred hub)
+  /// already ran. Once only: the list rebuilds on every realtime
+  /// event, and re-jumping would yank the user away from where they
+  /// scrolled to.
+  bool _jumpedToTarget = false;
 
   /// Keys per message id, so tapping a quote can scroll to the original.
   final Map<String, GlobalKey> _messageKeys = <String, GlobalKey>{};
@@ -572,6 +582,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
+  /// Star / unstar a message. The notifier flips the flag
+  /// optimistically (same pattern as reactions) and rolls back on
+  /// failure; the error is reported, never swallowed.
+  Future<void> _toggleStar(Message message) async {
+    try {
+      await ref
+          .read(messagesProvider(_conversationId).notifier)
+          .toggleStar(message.id);
+    } on AppException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    }
+  }
+
   /// Copies a message's text to the clipboard and confirms. (Forwarding
   /// to another chat is NOT in this round: it needs a conversation /
   /// contact picker that does not exist yet — recorded as a follow-up.)
@@ -642,6 +668,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     unawaited(_copyMessageText(message.text!));
                   },
                 ),
+              ListTile(
+                leading: Icon(
+                  message.starredByMe
+                      ? Icons.star
+                      : Icons.star_border_outlined,
+                  color: message.starredByMe
+                      ? BlablaXColors.starGold
+                      : null,
+                ),
+                title: Text(
+                  message.starredByMe ? l10n.unstar : l10n.star,
+                ),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_toggleStar(message));
+                },
+              ),
               if (isMine && message.type == MessageType.text) ...<Widget>[
                 ListTile(
                   leading: const Icon(Icons.edit_outlined),
@@ -1023,6 +1066,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 if (messages.isEmpty) {
                   return const Center(
                     child: Text('No messages yet. Say hello!'),
+                  );
+                }
+                // Starred-hub deep link: once the target message is
+                // rendered, scroll it into view (once only — see
+                // [_jumpedToTarget]). Checked here, not in a listener,
+                // so it also fires when the messages were already
+                // cached before this screen built.
+                final String? targetMessageId = widget.targetMessageId;
+                if (targetMessageId != null &&
+                    !_jumpedToTarget &&
+                    messages.any((Message m) => m.id == targetMessageId)) {
+                  _jumpedToTarget = true;
+                  WidgetsBinding.instance.addPostFrameCallback(
+                    (_) => _jumpToMessage(targetMessageId),
                   );
                 }
                 // Newest at the bottom: the list is reversed so the input

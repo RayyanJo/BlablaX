@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:blablax/core/storage/ai_starred_store.dart';
 import 'package:blablax/core/storage/composer_draft_store.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/markdown_strip.dart';
@@ -50,6 +51,12 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
   /// of appending a new turn.
   AiChatMessage? _editingMessage;
 
+  /// Starred AI message ids (local-only store — AI messages have no
+  /// server id). Loaded on open; the bubbles read this set for their
+  /// star marker, and the Starred hub reads the store directly.
+  final AiStarredStore _starStore = const AiStarredStore();
+  Set<String> _starredIds = <String>{};
+
   /// The chat notifier, captured in [initState]: `ref` cannot be used
   /// in [dispose] ("Cannot use ref after the widget was disposed"),
   /// and dispose is where the dialogue is persisted on exit.
@@ -62,6 +69,7 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
     _aiChatNotifier = ref.read(aiChatProvider.notifier);
     _controller.addListener(_onInputChanged);
     unawaited(_restoreDraft());
+    unawaited(_loadStars());
     // Round 4, item 36: the dialogue is no longer memory-only — the
     // saved conversation is restored on open, so leaving the app
     // (or restarting it) no longer deletes it.
@@ -224,6 +232,25 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
               ),
               ListTile(
                 leading: Icon(
+                  _starredIds.contains(message.id)
+                      ? Icons.star
+                      : Icons.star_border_outlined,
+                  color: _starredIds.contains(message.id)
+                      ? BlablaXColors.starGold
+                      : null,
+                ),
+                title: Text(
+                  _starredIds.contains(message.id)
+                      ? (_isArabic ? 'إلغاء التمييز بنجمة' : 'Unstar')
+                      : (_isArabic ? 'تمييز بنجمة' : 'Star'),
+                ),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_toggleAiStar(message));
+                },
+              ),
+              ListTile(
+                leading: Icon(
                   Icons.delete_outline,
                   color: Theme.of(context).colorScheme.error,
                 ),
@@ -272,12 +299,55 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
     }
   }
 
+  /// Loads the starred ids for the star markers on the bubbles.
+  Future<void> _loadStars() async {
+    final List<AiStarredMessage> starred = await _starStore.load();
+    if (!mounted) return;
+    setState(() {
+      _starredIds = starred.map((AiStarredMessage m) => m.id).toSet();
+    });
+  }
+
+  /// Stars / unstars an AI message in the local store. The stored copy
+  /// keeps the text as shown (assistant replies without Markdown
+  /// markers), so the Starred hub can list it even after the chat is
+  /// cleared. The bubble's star marker updates from [_starredIds].
+  Future<void> _toggleAiStar(AiChatMessage message) async {
+    final bool isUser = message.role == AiMessageRole.user;
+    final String displayText = isUser
+        ? message.content
+        : stripMarkdownSymbols(message.content);
+    final bool starred = await _starStore.toggle(
+      AiStarredMessage(
+        id: message.id,
+        content: displayText,
+        modelId: message.modelId,
+        isUser: isUser,
+        createdAt: message.createdAt,
+      ),
+    );
+    if (!mounted) return;
+    setState(() {
+      if (starred) {
+        _starredIds = <String>{..._starredIds, message.id};
+      } else {
+        _starredIds = _starredIds.where((String id) => id != message.id).toSet();
+      }
+    });
+  }
+
   /// Deletes one message (user or AI reply alike) and confirms. The
   /// provider removes it from the persisted history too, so it never
   /// comes back after a restart (round 4, item 38b).
   Future<void> _deleteMessage(AiChatMessage message) async {
     await ref.read(aiChatProvider.notifier).deleteMessage(message.id);
+    // A deleted message loses its star too, so it never reappears in
+    // the Starred hub after being deleted here.
+    await _starStore.remove(message.id);
     if (!mounted) return;
+    setState(() {
+      _starredIds = _starredIds.where((String id) => id != message.id).toSet();
+    });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(_isArabic ? 'تم الحذف' : 'Deleted'),
@@ -362,6 +432,7 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
                   itemCount: messages.length,
                   itemBuilder: (context, index) => _MessageBubble(
                     message: messages[index],
+                    isStarred: _starredIds.contains(messages[index].id),
                     onOpenActions: () =>
                         _showMessageActions(messages[index]),
                   ),
@@ -480,9 +551,17 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
 }
 
 class _MessageBubble extends StatefulWidget {
-  const _MessageBubble({required this.message, required this.onOpenActions});
+  const _MessageBubble({
+    required this.message,
+    required this.onOpenActions,
+    this.isStarred = false,
+  });
 
   final AiChatMessage message;
+
+  /// Whether this message is starred (local store): a small gold star
+  /// under the bubble marks it.
+  final bool isStarred;
 
   /// Opens the long-press action menu (Reply / Forward / Edit /
   /// Copy / Delete) — from a long-press or a horizontal swipe.
@@ -631,6 +710,17 @@ class _MessageBubbleState extends State<_MessageBubble> {
             constraints:
                 const BoxConstraints.tightFor(width: 32, height: 32),
             onPressed: () => _copyText(context, displayText),
+          ),
+        // Starred marker: a small gold star under the bubble, aligned
+        // to the bubble's side (end for own messages, start for AI).
+        if (widget.isStarred && !message.hasError)
+          const Padding(
+            padding: EdgeInsets.only(top: 2),
+            child: Icon(
+              Icons.star,
+              size: 14,
+              color: BlablaXColors.starGold,
+            ),
           ),
         if (message.isStreaming)
           const Row(

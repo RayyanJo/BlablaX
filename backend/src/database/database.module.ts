@@ -3,11 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
 import type Redis from 'ioredis';
 import { createRedisClient } from './redis-client';
-import { PgUserRepository, PgConversationRepository, PgMessageRepository, PgSessionRepository, PgMediaRepository, PgPushDeviceRepository } from './pg-repositories';
-import { InMemoryUserRepository, InMemoryConversationRepository, InMemoryMessageRepository, InMemorySessionRepository, InMemoryMediaRepository, InMemoryPushDeviceRepository } from './in-memory-repositories';
+import { PgUserRepository, PgConversationRepository, PgMessageRepository, PgSessionRepository, PgMediaRepository, PgPushDeviceRepository, PgStarredMessageRepository } from './pg-repositories';
+import { InMemoryUserRepository, InMemoryConversationRepository, InMemoryMessageRepository, InMemorySessionRepository, InMemoryMediaRepository, InMemoryPushDeviceRepository, InMemoryStarredMessageRepository } from './in-memory-repositories';
 import { InMemoryPresenceStore, RedisPresenceStore } from './presence-store';
 import { InMemoryOfflineQueueStore, RedisOfflineQueueStore } from './offline-queue-store';
-import { USER_REPOSITORY, CONVERSATION_REPOSITORY, MESSAGE_REPOSITORY, SESSION_REPOSITORY, MEDIA_REPOSITORY, PUSH_DEVICE_REPOSITORY, PRESENCE_STORE, OFFLINE_QUEUE_STORE } from './repositories';
+import { USER_REPOSITORY, CONVERSATION_REPOSITORY, MESSAGE_REPOSITORY, SESSION_REPOSITORY, MEDIA_REPOSITORY, PUSH_DEVICE_REPOSITORY, STARRED_REPOSITORY, PRESENCE_STORE, OFFLINE_QUEUE_STORE } from './repositories';
+import type { MessageRepository } from './repositories';
 
 /**
  * Persistence wiring (Phase 3–4).
@@ -80,6 +81,15 @@ export function isRedisConfigured(cfg: ConfigService): boolean {
       inject: [PG_POOL, ConfigService],
     },
     {
+      // In-memory stars need the shared message repository so listStarred
+      // can return the message row (and filter soft-deleted rows), exactly
+      // like the Pg join does. The Pg implementation needs only the pool.
+      provide: STARRED_REPOSITORY,
+      useFactory: (pool: Pool, cfg: ConfigService, messages: MessageRepository) =>
+        isDatabaseConfigured(cfg) ? new PgStarredMessageRepository(pool) : new InMemoryStarredMessageRepository(messages),
+      inject: [PG_POOL, ConfigService, MESSAGE_REPOSITORY],
+    },
+    {
       provide: PRESENCE_STORE,
       useFactory: (redis: Redis | null) => (redis ? new RedisPresenceStore(redis) : new InMemoryPresenceStore()),
       inject: [REDIS_CLIENT],
@@ -90,7 +100,7 @@ export function isRedisConfigured(cfg: ConfigService): boolean {
       inject: [REDIS_CLIENT],
     },
   ],
-  exports: [PG_POOL, REDIS_CLIENT, USER_REPOSITORY, CONVERSATION_REPOSITORY, MESSAGE_REPOSITORY, SESSION_REPOSITORY, MEDIA_REPOSITORY, PUSH_DEVICE_REPOSITORY, PRESENCE_STORE, OFFLINE_QUEUE_STORE],
+  exports: [PG_POOL, REDIS_CLIENT, USER_REPOSITORY, CONVERSATION_REPOSITORY, MESSAGE_REPOSITORY, SESSION_REPOSITORY, MEDIA_REPOSITORY, PUSH_DEVICE_REPOSITORY, STARRED_REPOSITORY, PRESENCE_STORE, OFFLINE_QUEUE_STORE],
 })
 export class DatabaseModule implements OnModuleDestroy {
   private readonly logger = new Logger(DatabaseModule.name);

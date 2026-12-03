@@ -61,39 +61,8 @@ class AppLocalizationsAr extends AppLocalizations {
   String get delete => 'حذف';
 
   @override
-  String get deleteMessageConfirm => 'حذف هذه الرسالة نهائيًا؟';
-
-  @override
-  String get disappearing24h => '24 ساعة';
-
-  @override
-  String get disappearing7d => '7 أيام';
-
-  @override
-  String get disappearing90d => '90 يومًا';
-
-  @override
-  String get disappearingActive24h => 'الرسائل في هذه المحادثة تختفي بعد 24 ساعة';
-
-  @override
-  String get disappearingActive7d => 'الرسائل في هذه المحادثة تختفي بعد 7 أيام';
-
-  @override
-  String get disappearingActive90d => 'الرسائل في هذه المحادثة تختفي بعد 90 يومًا';
-
-  @override
-  String get disappearingMessages => 'رسائل مختفية';
-
-  @override
-  String get disappearingOff => 'إيقاف';
-  @override
   String get email => 'البريد الإلكتروني';
 
-  @override
-  String get edit => 'تعديل';
-
-  @override
-  String get edited => 'تم التعديل';
   @override
   String get emptyChats => 'لا توجد محادثات بعد';
 
@@ -114,11 +83,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get language => 'اللغة';
-
-  @override
-  String lastSeen(String time) {
-    return 'آخر ظهور $time';
-  }
 
   @override
   String get lightMode => 'الوضع الفاتح';
@@ -172,8 +136,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get register => 'إنشاء حساب';
 
   @override
-  String get reply => 'رد';
-  @override
   String get retry => 'إعادة المحاولة';
 
   @override
@@ -220,4 +182,81 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get voiceNote => 'رسالة صوتية';
+
+  @override
+  String get reply => 'رد';
+
+  @override
+  String get edit => 'تعديل';
+
+  @override
+  String get edited => 'تم التعديل';
+
+  @override
+  String get disappearingMessages => 'رسائل مختفية';
+
+  @override
+  String get disappearingOff => 'إيقاف';
+
+  @override
+  String get disappearing24h => '24 ساعة';
+
+  @override
+  String get disappearing7d => '7 أيام';
+
+  @override
+  String get disappearing90d => '90 يومًا';
+
+  @override
+  String get disappearingActive24h => 'الرسائل في هذه المحادثة تختفي بعد 24 ساعة';
+
+  @override
+  String get disappearingActive7d => 'الرسائل في هذه المحادثة تختفي بعد 7 أيام';
+
+  @override
+  String get disappearingActive90d => 'الرسائل في هذه المحادثة تختفي بعد 90 يومًا';
+
+  @override
+  String get deleteMessageConfirm => 'حذف هذه الرسالة نهائيًا؟';
+
+  @override
+  String get star => 'تمييز بنجمة';
+
+  @override
+  String get unstar => 'إلغاء التمييز بنجمة';
+
+  @override
+  String get starredMessages => 'الرسائل المميزة بنجمة';
+
+  @override
+  String get starredEmpty => 'لا توجد رسائل مميزة بنجمة بعد';
+
+  @override
+  String get starredEmptyHint => 'ميّز رسالة بنجمة لتجدها هنا لاحقاً.';
+
+  @override
+  String get searchStarred => 'ابحث في الرسائل المميزة';
+
+  @override
+  String get archived => 'المؤرشفة';
+
+  @override
+  String get archive => 'أرشفة';
+
+  @override
+  String get unarchive => 'إلغاء الأرشفة';
+
+  @override
+  String get archivedEmpty => 'لا توجد محادثات مؤرشفة';
+
+  @override
+  String get archivedEmptyHint => 'ستظهر المحادثات المؤرشفة هنا.';
+
+  @override
+  String get aiChatLabel => 'محادثة الذكاء الاصطناعي';
+
+  @override
+  String lastSeen(String time) {
+    return 'آخر ظهور $time';
+  }
 }

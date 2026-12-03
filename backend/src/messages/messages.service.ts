@@ -1,7 +1,7 @@
 import { BadRequestException, ForbiddenException, forwardRef, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { MessageType } from './dto';
 import { normalizeArabicText } from './arabic-normalize';
-import { MESSAGE_REPOSITORY, MessageRepository, OFFLINE_QUEUE_STORE, USER_REPOSITORY, UserRepository } from '../database/repositories';
+import { MESSAGE_REPOSITORY, MessageRepository, OFFLINE_QUEUE_STORE, STARRED_REPOSITORY, StarredMessageRepository, USER_REPOSITORY, UserRepository } from '../database/repositories';
 import type { OfflineQueueStore } from '../database/offline-queue-store';
 import { InMemoryMessageDeliveryStore, MessageDelivery, MessageDeliveryStore } from './delivery.store';
 import { ConversationsService } from '../conversations/conversations.service';
@@ -10,7 +10,9 @@ import { MetricsService } from '../common/observability/metrics.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { REALTIME_EMITTER } from '../realtime/realtime-emitter';
 import type { RealtimeEmitter } from '../realtime/realtime-emitter';
-export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; /** From messages.is_e2ee_encrypted (always false today — E2EE is design-only); when real E2EE lands, the push trigger uses it for the generic body. */ isE2eeEncrypted?: boolean; }
+export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; /** From messages.is_e2ee_encrypted (always false today — E2EE is design-only); when real E2EE lands, the push trigger uses it for the generic body. */ isE2eeEncrypted?: boolean; /** Whether the viewer starred this message (false when no starred store is wired). Attached by send/list/search/edit/markRead. */ starredByMe?: boolean; }
+/** One row of GET /starred: the message plus who sent it, where it lives, and when it was starred. */
+export interface StarredMessageItem { id: string; conversationId: string; conversationTitle?: string; senderId: string; senderDisplayName?: string; type: MessageType; content?: string; createdAt: Date; starredAt: Date; }
 /** One emoji group on a message: the emoji, how many users reacted, and who. */
 export interface MessageReaction { emoji: string; count: number; userIds: string[]; }
 /** A reaction group as returned to a caller, with their own state flagged. */
@@ -43,6 +45,11 @@ export const EXPIRY_SWEEP_BATCH = 100;
  * reactedByMe}]) and `replyTo` (null, or {id, senderId, content} of the
  * original). A reply quoting a deleted/missing/cross-conversation
  * message resolves to replyTo null — never a tombstone.
+ *
+ * Stars: the same messages also carry `starredByMe` (one batched
+ * lookup per request). toggleStar / listStarred are per-user; deleting
+ * a message removes all of its stars, so a deleted message can never
+ * resurface through the starred list.
  *
  * Silent delete: delete soft-deletes (deleted_at set, content NULL) and
  * returns {deleted: true, messageId} — never the row, never a
@@ -91,6 +98,11 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     // best-effort and never fails message delivery.
     @Optional() private readonly notifications?: NotificationsService,
     @Optional() @Inject(USER_REPOSITORY) private readonly users?: UserRepository,
+    // Starred messages (optional so older unit tests that construct this
+    // service without a starred store keep working; toggleStar /
+    // listStarred throw a plain error when it is not wired, and
+    // enrichment defaults starredByMe to false).
+    @Optional() @Inject(STARRED_REPOSITORY) private readonly starred?: StarredMessageRepository,
   ) {}
   onModuleInit() {
     // Disappearing-message sweeper: no separate service/process — a
@@ -107,6 +119,14 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     // Delivery rows for every other participant start as 'sent'.
     const recipients = (participantIds ?? []).filter((id) => id !== senderId);
     if (recipients.length > 0) await this.deliveries.recordSent(created.id, recipients);
+    // Auto-unarchive for the RECIPIENTS (not the sender): a new message
+    // brings the conversation back into their list. Best-effort — it
+    // must never fail message delivery.
+    if (recipients.length > 0) {
+      await this.convs?.clearArchivedForConversationExcept(conversationId, senderId).catch((err) =>
+        this.logger.warn(`auto-unarchive failed: ${(err as Error).message}`),
+      );
+    }
     this.metrics?.recordMessageSent();
     const message = await this.enrich(created, senderId);
     this.realtime?.emitMessage(conversationId, message);
@@ -205,6 +225,12 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
   async delete(id: string, senderId: string): Promise<{ deleted: boolean; messageId: string }> {
     const m = await this.require(id); if (m.senderId !== senderId) throw new ForbiddenException('Only the sender can delete');
     const updated = await this.repo.softDelete(id); if (!updated) throw new NotFoundException('Message not found');
+    // A silently-deleted message loses its stars too, so it can never
+    // resurface through the starred list. Best-effort: star cleanup
+    // must never fail the delete itself.
+    await this.starred?.removeStarsForMessage(id).catch((err) =>
+      this.logger.warn(`star cleanup on delete failed: ${(err as Error).message}`),
+    );
     this.realtime?.emitMessageDeleted(m.conversationId, id);
     return { deleted: true, messageId: id };
   }
@@ -221,6 +247,52 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     const views = this.toViews(groups, userId);
     this.realtime?.emitMessageReaction(conversationId, messageId, views);
     return views;
+  }
+  /**
+   * Toggle one user's star on a message (participant-checked by the
+   * controller, mirroring toggleReaction). 404 when the message is
+   * missing or belongs to another conversation. Returns whether the
+   * message is now starred.
+   */
+  async toggleStar(messageId: string, conversationId: string, userId: string): Promise<{ starred: boolean; messageId: string }> {
+    const m = await this.require(messageId);
+    if (m.conversationId !== conversationId) throw new NotFoundException('Message not found');
+    if (!this.starred) throw new Error('Starred messages are not configured (no starred repository wired).');
+    const starred = await this.starred.toggleStar(userId, messageId, conversationId);
+    return { starred, messageId };
+  }
+  /**
+   * The caller's starred messages, newest starred first, with the
+   * sender's display name and the conversation title resolved when the
+   * user / conversation stores are wired (both are optional — when a
+   * store is missing the id is returned and the name is omitted, so the
+   * app can resolve it). limit defaults to 50, clamps to 1–100; offset
+   * defaults to 0. `q` filters by message content.
+   */
+  async listStarred(userId: string, opts: { limit?: number; offset?: number; q?: string } = {}): Promise<{ items: StarredMessageItem[]; total: number }> {
+    if (!this.starred) throw new Error('Starred messages are not configured (no starred repository wired).');
+    const limit = Math.min(100, Math.max(1, opts.limit ?? 50));
+    const offset = Math.max(0, opts.offset ?? 0);
+    const { items, total } = await this.starred.listStarred(userId, { limit, offset, q: opts.q });
+    const out: StarredMessageItem[] = [];
+    for (const { message, starredAt } of items) {
+      const [sender, conv] = await Promise.all([
+        this.users?.findById(message.senderId).catch(() => undefined),
+        this.convs?.get(message.conversationId).catch(() => undefined),
+      ]);
+      out.push({
+        id: message.id,
+        conversationId: message.conversationId,
+        conversationTitle: conv?.title,
+        senderId: message.senderId,
+        senderDisplayName: sender?.displayName,
+        type: message.type,
+        content: message.content,
+        createdAt: message.createdAt,
+        starredAt,
+      });
+    }
+    return { items: out, total };
   }
   async markRead(id: string, userId: string): Promise<Message> {
     const updated = await this.repo.addReader(id, userId); if (!updated) throw new NotFoundException('Message not found');
@@ -288,15 +360,22 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     const [enriched] = await this.enrichMany([message], viewerId);
     return enriched;
   }
-  /** Enrich many messages: one batched reactions query + cached quote lookups. */
+  /** Enrich many messages: one batched reactions query + one batched stars query + cached quote lookups. */
   private async enrichMany(messages: Message[], viewerId?: string): Promise<Message[]> {
     if (messages.length === 0) return [];
     const reactionsById = await this.repo.reactionsForMany(messages.map((m) => m.id));
+    // Batched star state for the viewer; when no starred store is wired
+    // (older unit tests) every message defaults to starredByMe: false —
+    // enrichment never throws.
+    let starsById = new Map<string, boolean>();
+    if (viewerId && this.starred) {
+      starsById = await this.starred.starredIdsFor(viewerId, messages.map((m) => m.id)).catch(() => new Map<string, boolean>());
+    }
     const quoteCache = new Map<string, Message | undefined>();
     const out: Message[] = [];
     for (const m of messages) {
       const groups = reactionsById.get(m.id) ?? [];
-      out.push({ ...m, reactions: this.toViews(groups, viewerId), replyTo: await this.resolveReplyTo(m, quoteCache) });
+      out.push({ ...m, reactions: this.toViews(groups, viewerId), replyTo: await this.resolveReplyTo(m, quoteCache), starredByMe: starsById.get(m.id) ?? false });
     }
     return out;
   }

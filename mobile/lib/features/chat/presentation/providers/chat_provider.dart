@@ -57,6 +57,32 @@ class ConversationsNotifier extends AsyncNotifier<List<Conversation>> {
     );
   }
 
+  /// Archives or unarchives one conversation (`PATCH
+  /// /conversations/:cid/archive`). An archived conversation is
+  /// removed from this (main) list immediately — the backend excludes
+  /// archived conversations from `GET /conversations` anyway, so the
+  /// list never shows one. On failure the list is refreshed to restore
+  /// it and the error rethrown for the UI to report.
+  Future<void> setArchived(String conversationId, bool archived) async {
+    final List<Conversation>? current = state.valueOrNull;
+    await ref.read(chatRepositoryProvider).setArchived(
+          conversationId: conversationId,
+          archived: archived,
+        );
+    if (archived) {
+      if (current == null) return;
+      state = AsyncValue.data(
+        current.where((Conversation c) => c.id != conversationId).toList(),
+      );
+    } else {
+      // Unarchived from the Archived screen: the conversation belongs
+      // in the main list again — refetch so its preview/time are fresh.
+      await refresh();
+    }
+    // The archived list (if open) needs the change too.
+    ref.invalidate(archivedConversationsProvider);
+  }
+
   /// Updates the preview/last-message of one conversation in place after a
   /// message is sent, without refetching the whole list.
   void updateLastMessage(String conversationId, Message message) {
@@ -70,6 +96,39 @@ class ConversationsNotifier extends AsyncNotifier<List<Conversation>> {
                 : c,
           )
           .toList(),
+    );
+  }
+}
+
+/// Archived conversations (`GET /conversations/archived`). Loaded on
+/// first watch by the Archived screen (and the chats-list Archived
+/// row count); [ArchivedConversationsNotifier.removeLocal] drops a
+/// conversation that was just unarchived without a refetch.
+final archivedConversationsProvider = AsyncNotifierProvider<
+    ArchivedConversationsNotifier, List<Conversation>>(
+  ArchivedConversationsNotifier.new,
+);
+
+class ArchivedConversationsNotifier
+    extends AsyncNotifier<List<Conversation>> {
+  @override
+  Future<List<Conversation>> build() async {
+    final ChatRepository repository = ref.watch(chatRepositoryProvider);
+    return repository.listArchived();
+  }
+
+  Future<void> refresh() async {
+    state = const AsyncValue.loading();
+    state = await AsyncValue.guard(
+      () => ref.read(chatRepositoryProvider).listArchived(),
+    );
+  }
+
+  void removeLocal(String conversationId) {
+    final List<Conversation>? current = state.valueOrNull;
+    if (current == null) return;
+    state = AsyncValue.data(
+      current.where((Conversation c) => c.id != conversationId).toList(),
     );
   }
 }
@@ -249,6 +308,33 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
   }
 
   // ---- Phase 1 batch A: reactions, edit, silent delete, realtime ----
+
+  /// Toggles the star on a message (`POST
+  /// /conversations/:cid/messages/:mid/star`). Applies the toggle
+  /// optimistically (same pattern as [toggleReaction]), then replaces
+  /// the flag with the server-confirmed value; on failure the
+  /// optimistic change is reverted and the error rethrown for the UI
+  /// to report.
+  Future<bool> toggleStar(String messageId) async {
+    final List<Message> current = state.valueOrNull ?? <Message>[];
+    final Message? target =
+        current.where((Message m) => m.id == messageId).firstOrNull;
+    if (target == null) return false;
+    final bool optimistic = !target.starredByMe;
+    _replaceMessage(target.copyWith(starredByMe: optimistic));
+    try {
+      final bool confirmed =
+          await ref.read(chatRepositoryProvider).toggleStar(
+                conversationId: _conversationId,
+                messageId: messageId,
+              );
+      _replaceMessage(target.copyWith(starredByMe: confirmed));
+      return confirmed;
+    } on AppException {
+      _replaceMessage(target);
+      rethrow;
+    }
+  }
 
   /// Toggles one emoji reaction on a message. Applies the toggle
   /// optimistically (see [toggleReactionInList]), then replaces the list

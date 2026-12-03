@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import '../models/message.dart';
+import '../models/starred_message.dart';
 
 /// Chat repository. Endpoints follow the NestJS backend:
 /// - `GET /conversations`, `POST /conversations`
@@ -92,6 +93,34 @@ abstract class ChatRepository {
     required String conversationId,
     required int? seconds,
   });
+
+  /// Toggles the star on a message (`POST
+  /// /conversations/:cid/messages/:mid/star`). Returns whether the
+  /// message is starred after the toggle.
+  Future<bool> toggleStar({
+    required String conversationId,
+    required String messageId,
+  });
+
+  /// Starred messages across all chats (`GET /starred?limit=&offset=&q=`),
+  /// newest first. [query] filters server-side; null/empty returns all.
+  Future<StarredPage> listStarred({
+    int limit = 50,
+    int offset = 0,
+    String? query,
+  });
+
+  /// Archives or unarchives a conversation (`PATCH
+  /// /conversations/:cid/archive` {"archived"}). Returns the updated
+  /// conversation.
+  Future<Conversation> setArchived({
+    required String conversationId,
+    required bool archived,
+  });
+
+  /// Archived conversations (`GET /conversations/archived`), same shape
+  /// as the main list (with lastMessage + updatedAt).
+  Future<List<Conversation>> listArchived();
 
   /// Presence of one user (`GET /users/:id/presence`).
   Future<UserPresence> getPresence(String userId);
@@ -329,6 +358,90 @@ class ChatRepositoryImpl implements ChatRepository {
         data: <String, dynamic>{'seconds': seconds},
       );
       return Conversation.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<bool> toggleStar({
+    required String conversationId,
+    required String messageId,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.post<Map<String, dynamic>>(
+        '/conversations/$conversationId/messages/$messageId/star',
+      );
+      return res.data?['starred'] as bool? ?? false;
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<StarredPage> listStarred({
+    int limit = 50,
+    int offset = 0,
+    String? query,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.get<Map<String, dynamic>>(
+        '/starred',
+        queryParameters: <String, dynamic>{
+          'limit': limit,
+          'offset': offset,
+          if (query != null && query.isNotEmpty) 'q': query,
+        },
+      );
+      return StarredPage.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<Conversation> setArchived({
+    required String conversationId,
+    required bool archived,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.patch<Map<String, dynamic>>(
+        '/conversations/$conversationId/archive',
+        data: <String, dynamic>{'archived': archived},
+      );
+      final Map<String, dynamic> data = res.data ?? <String, dynamic>{};
+      // The endpoint returns `{conversationId, archived}`; when it
+      // carries no full conversation, keep the local shape and only
+      // update the flag (the caller re-reads the list anyway).
+      if (data['id'] == null) {
+        return Conversation(
+          id: data['conversationId'] as String? ?? conversationId,
+          title: '',
+          isGroup: false,
+          updatedAt: DateTime.now(),
+          participantIds: const <String>[],
+          archived: data['archived'] as bool? ?? archived,
+        );
+      }
+      return Conversation.fromJson(data);
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<List<Conversation>> listArchived() async {
+    try {
+      final Response<List<dynamic>> res =
+          await _dio.get<List<dynamic>>('/conversations/archived');
+      final List<dynamic> data = res.data ?? const <dynamic>[];
+      return data
+          .whereType<Map<String, dynamic>>()
+          .map(Conversation.fromJson)
+          .toList();
     } on DioException catch (e) {
       throw _mapError(e);
     }

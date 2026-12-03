@@ -25,7 +25,7 @@ import type { Conversation, Participant } from '../conversations/conversations.s
 import type { Message, MessageReaction } from '../messages/messages.service';
 import type { SessionRecord } from '../auth/auth.service';
 import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
-import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice } from './repositories';
+import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice, StarredMessageRepository, StarredMessage } from './repositories';
 import type { UsageStore, UsageRecord } from '../ai/usage.service';
 
 /* ---------- row mappers (snake_case -> camelCase) ---------- */
@@ -198,6 +198,27 @@ export class PgConversationRepository implements ConversationRepository {
   async listDisappearingTimers(): Promise<Array<{ conversationId: string; seconds: number }>> {
     const { rows } = await this.pool.query('SELECT id, disappearing_seconds FROM conversations WHERE disappearing_seconds IS NOT NULL');
     return rows.map((r: any) => ({ conversationId: r.id, seconds: Number(r.disappearing_seconds) }));
+  }
+  async setArchived(userId: string, conversationId: string, archived: boolean): Promise<void> {
+    if (archived) {
+      await this.pool.query(
+        'INSERT INTO conversation_archives (user_id, conversation_id) VALUES ($1, $2) ON CONFLICT (user_id, conversation_id) DO NOTHING',
+        [userId, conversationId],
+      );
+    } else {
+      await this.pool.query('DELETE FROM conversation_archives WHERE user_id = $1 AND conversation_id = $2', [userId, conversationId]);
+    }
+  }
+  async isArchived(userId: string, conversationId: string): Promise<boolean> {
+    const { rows } = await this.pool.query('SELECT 1 FROM conversation_archives WHERE user_id = $1 AND conversation_id = $2 LIMIT 1', [userId, conversationId]);
+    return rows.length > 0;
+  }
+  async listArchivedForUser(userId: string): Promise<string[]> {
+    const { rows } = await this.pool.query('SELECT conversation_id FROM conversation_archives WHERE user_id = $1 ORDER BY archived_at DESC', [userId]);
+    return rows.map((r: any) => r.conversation_id as string);
+  }
+  async clearArchivedForConversationExcept(conversationId: string, exceptUserId: string): Promise<void> {
+    await this.pool.query('DELETE FROM conversation_archives WHERE conversation_id = $1 AND user_id <> $2', [conversationId, exceptUserId]);
   }
 }
 
@@ -463,5 +484,66 @@ export class PgPushDeviceRepository implements PushDeviceRepository {
   async delete(userId: string, deviceId: string): Promise<boolean> {
     const { rowCount } = await this.pool.query('DELETE FROM push_devices WHERE user_id = $1 AND device_id = $2', [userId, deviceId]);
     return (rowCount ?? 0) > 0;
+  }
+}
+
+/**
+ * Postgres StarredMessageRepository (migration 006).
+ *
+ * listStarred joins starred_messages to messages so a silently-deleted
+ * message (deleted_at IS NULL filter) never appears in the starred
+ * list, and its content is never surfaced. The `q` filter matches the
+ * raw content (ILIKE) and the normalised content_normalized column
+ * (migration 002) so Arabic hamza/alef variants match.
+ */
+export class PgStarredMessageRepository implements StarredMessageRepository {
+  constructor(private readonly pool: Pool) {}
+  async toggleStar(userId: string, messageId: string, conversationId: string): Promise<boolean> {
+    return withTx(this.pool, async (client) => {
+      const { rows } = await client.query('SELECT 1 FROM starred_messages WHERE user_id = $1 AND message_id = $2', [userId, messageId]);
+      if (rows.length > 0) {
+        await client.query('DELETE FROM starred_messages WHERE user_id = $1 AND message_id = $2', [userId, messageId]);
+        return false;
+      }
+      await client.query('INSERT INTO starred_messages (user_id, message_id, conversation_id) VALUES ($1, $2, $3)', [userId, messageId, conversationId]);
+      return true;
+    });
+  }
+  async isStarred(userId: string, messageId: string): Promise<boolean> {
+    const { rows } = await this.pool.query('SELECT 1 FROM starred_messages WHERE user_id = $1 AND message_id = $2 LIMIT 1', [userId, messageId]);
+    return rows.length > 0;
+  }
+  async starredIdsFor(userId: string, messageIds: string[]): Promise<Map<string, boolean>> {
+    const out = new Map<string, boolean>();
+    if (messageIds.length === 0) return out;
+    const { rows } = await this.pool.query('SELECT message_id FROM starred_messages WHERE user_id = $1 AND message_id = ANY($2)', [userId, messageIds]);
+    for (const r of rows as any[]) out.set(r.message_id as string, true);
+    return out;
+  }
+  async listStarred(userId: string, opts: { limit: number; offset: number; q?: string }): Promise<{ items: StarredMessage[]; total: number }> {
+    const q = (opts.q ?? '').trim();
+    const pattern = `%${q}%`;
+    const normalizedPattern = `%${normalizeArabicText(q)}%`;
+    const where = q
+      ? `s.user_id = $1 AND m.deleted_at IS NULL AND (m.content ILIKE $2 OR m.content_normalized ILIKE $3)`
+      : `s.user_id = $1 AND m.deleted_at IS NULL`;
+    const params: unknown[] = q ? [userId, pattern, normalizedPattern] : [userId];
+    const { rows } = await this.pool.query(
+      `SELECT m.*, s.starred_at FROM starred_messages s JOIN messages m ON m.id = s.message_id
+        WHERE ${where} ORDER BY s.starred_at DESC, s.message_id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, opts.limit, opts.offset],
+    );
+    const countParams: unknown[] = q ? [userId, pattern, normalizedPattern] : [userId];
+    const counted = await this.pool.query(
+      `SELECT COUNT(*)::int AS n FROM starred_messages s JOIN messages m ON m.id = s.message_id WHERE ${where}`,
+      countParams,
+    );
+    return {
+      items: rows.map((r: any) => ({ message: toMessage(r), starredAt: r.starred_at as Date })),
+      total: Number(counted.rows[0]?.n ?? 0),
+    };
+  }
+  async removeStarsForMessage(messageId: string): Promise<void> {
+    await this.pool.query('DELETE FROM starred_messages WHERE message_id = $1', [messageId]);
   }
 }

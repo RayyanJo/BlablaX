@@ -16,7 +16,7 @@ import type { Conversation, Participant } from '../conversations/conversations.s
 import type { Message } from '../messages/messages.service';
 import type { SessionRecord } from '../auth/auth.service';
 import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
-import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice } from './repositories';
+import type { UserRepository, ConversationRepository, MessageRepository, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice, StarredMessageRepository, StarredMessage } from './repositories';
 import type { MessageReaction } from '../messages/messages.service';
 
 export class InMemoryUserRepository implements UserRepository {
@@ -75,6 +75,8 @@ export class InMemoryUserRepository implements UserRepository {
 
 export class InMemoryConversationRepository implements ConversationRepository {
   private readonly convs = new Map<string, Conversation>();
+  /** `${userId}\n${conversationId}` -> archivedAt */
+  private readonly archives = new Map<string, Date>();
 
   async create(input: { createdBy: string; type: Conversation['type']; title?: string; participants: Participant[] }): Promise<Conversation> {
     const c: Conversation = { id: uuid(), type: input.type, title: input.title, participants: [...input.participants], createdBy: input.createdBy, createdAt: new Date(), disappearingSeconds: null };
@@ -97,6 +99,26 @@ export class InMemoryConversationRepository implements ConversationRepository {
   }
   async listDisappearingTimers(): Promise<Array<{ conversationId: string; seconds: number }>> {
     return [...this.convs.values()].filter((c) => c.disappearingSeconds).map((c) => ({ conversationId: c.id, seconds: c.disappearingSeconds as number }));
+  }
+  async setArchived(userId: string, conversationId: string, archived: boolean): Promise<void> {
+    const key = `${userId}\n${conversationId}`;
+    if (archived) this.archives.set(key, new Date());
+    else this.archives.delete(key);
+  }
+  async isArchived(userId: string, conversationId: string): Promise<boolean> {
+    return this.archives.has(`${userId}\n${conversationId}`);
+  }
+  async listArchivedForUser(userId: string): Promise<string[]> {
+    return [...this.archives.entries()]
+      .filter(([key]) => key.startsWith(`${userId}\n`))
+      .sort((a, b) => b[1].getTime() - a[1].getTime())
+      .map(([key]) => key.slice(userId.length + 1));
+  }
+  async clearArchivedForConversationExcept(conversationId: string, exceptUserId: string): Promise<void> {
+    for (const key of [...this.archives.keys()]) {
+      const [userId, convId] = key.split('\n');
+      if (convId === conversationId && userId !== exceptUserId) this.archives.delete(key);
+    }
   }
 }
 
@@ -242,5 +264,64 @@ export class InMemoryPushDeviceRepository implements PushDeviceRepository {
   }
   async delete(userId: string, deviceId: string): Promise<boolean> {
     return this.devices.delete(`${userId}\n${deviceId}`);
+  }
+}
+
+/**
+ * In-memory StarredMessageRepository. Holds a reference to the shared
+ * message repository so listStarred can return the message row (and
+ * filter out soft-deleted messages) exactly like the Pg join does.
+ */
+export class InMemoryStarredMessageRepository implements StarredMessageRepository {
+  /** `${userId}\n${messageId}` -> { conversationId, starredAt, seq } */
+  private readonly stars = new Map<string, { conversationId: string; starredAt: Date; seq: number }>();
+  private seq = 0;
+
+  constructor(private readonly messages: MessageRepository) {}
+
+  async toggleStar(userId: string, messageId: string, conversationId: string): Promise<boolean> {
+    const key = `${userId}\n${messageId}`;
+    if (this.stars.has(key)) {
+      this.stars.delete(key);
+      return false;
+    }
+    this.stars.set(key, { conversationId, starredAt: new Date(), seq: ++this.seq });
+    return true;
+  }
+  async isStarred(userId: string, messageId: string): Promise<boolean> {
+    return this.stars.has(`${userId}\n${messageId}`);
+  }
+  async starredIdsFor(userId: string, messageIds: string[]): Promise<Map<string, boolean>> {
+    const out = new Map<string, boolean>();
+    for (const id of messageIds) if (this.stars.has(`${userId}\n${id}`)) out.set(id, true);
+    return out;
+  }
+  async listStarred(userId: string, opts: { limit: number; offset: number; q?: string }): Promise<{ items: StarredMessage[]; total: number }> {
+    const q = (opts.q ?? '').trim();
+    const qLower = q.toLowerCase();
+    const qNorm = normalizeArabicText(q);
+    const mine = [...this.stars.entries()]
+      .filter(([key]) => key.startsWith(`${userId}\n`))
+      .map(([key, v]) => ({ messageId: key.slice(userId.length + 1), ...v }))
+      // Newest starred first; seq breaks same-millisecond ties (later star wins).
+      .sort((a, b) => b.starredAt.getTime() - a.starredAt.getTime() || b.seq - a.seq);
+    const items: StarredMessage[] = [];
+    for (const s of mine) {
+      const message = await this.messages.findById(s.messageId);
+      if (!message || message.deletedAt) continue; // silent-deleted: never listed
+      if (q) {
+        const content = message.content ?? '';
+        const matches = content.toLowerCase().includes(qLower) || (qNorm !== '' && normalizeArabicText(content).includes(qNorm));
+        if (!matches) continue;
+      }
+      items.push({ message, starredAt: s.starredAt });
+    }
+    const total = items.length;
+    return { items: items.slice(opts.offset, opts.offset + opts.limit), total };
+  }
+  async removeStarsForMessage(messageId: string): Promise<void> {
+    for (const key of [...this.stars.keys()]) {
+      if (key.endsWith(`\n${messageId}`)) this.stars.delete(key);
+    }
   }
 }

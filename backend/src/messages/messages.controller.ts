@@ -27,4 +27,9 @@ export class MessagesController {
     const reactions = await this.msgs.toggleReaction(messageId, c, u, dto.emoji);
     return { messageId, reactions };
   }
+  /** Toggle the caller's star on a message (participant-only). Returns {starred, messageId}. */
+  @Post(':messageId/star') async star(@Param('conversationId') c: string, @Param('messageId') messageId: string, @CurrentUser('sub') u: string) {
+    await this.assertMember(c, u);
+    return this.msgs.toggleStar(messageId, c, u);
+  }
 }

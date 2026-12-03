@@ -17,6 +17,9 @@
  * - 005_push_devices.sql: production push trigger — `push_devices`
  *   table (AES-256-GCM encrypted token + SHA-256 hash per device).
  *   Idempotent (IF NOT EXISTS).
+ * - 006_starred_archive.sql: starred messages + per-user conversation
+ *   archive — `starred_messages` and `conversation_archives` tables.
+ *   Idempotent (IF NOT EXISTS).
  *
  * Usage:  DATABASE_URL=postgres://blablax:<password>@localhost:5432/blablax npm run migrate
  * (or `docker compose up` — the compose stack applies 001 on first start.)
@@ -30,7 +33,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Pool } from 'pg';
 
-const MIGRATIONS = ['001_init.sql', '002_search_trgm.sql', '003_google_auth.sql', '004_phase1_batch_a.sql', '005_push_devices.sql'];
+const MIGRATIONS = ['001_init.sql', '002_search_trgm.sql', '003_google_auth.sql', '004_phase1_batch_a.sql', '005_push_devices.sql', '006_starred_archive.sql'];
 
 async function main(): Promise<void> {
   const url = process.env.DATABASE_URL;

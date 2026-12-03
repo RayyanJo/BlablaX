@@ -203,77 +203,11 @@ abstract class AppLocalizations {
   /// **'Delete'**
   String get delete;
 
-  /// No description provided for @deleteMessageConfirm.
-  ///
-  /// In en, this message translates to:
-  /// **'Delete this message permanently?'**
-  String get deleteMessageConfirm;
-
-  /// No description provided for @disappearing24h.
-  ///
-  /// In en, this message translates to:
-  /// **'24 hours'**
-  String get disappearing24h;
-
-  /// No description provided for @disappearing7d.
-  ///
-  /// In en, this message translates to:
-  /// **'7 days'**
-  String get disappearing7d;
-
-  /// No description provided for @disappearing90d.
-  ///
-  /// In en, this message translates to:
-  /// **'90 days'**
-  String get disappearing90d;
-
-  /// No description provided for @disappearingActive24h.
-  ///
-  /// In en, this message translates to:
-  /// **'Messages in this chat disappear after 24 hours'**
-  String get disappearingActive24h;
-
-  /// No description provided for @disappearingActive7d.
-  ///
-  /// In en, this message translates to:
-  /// **'Messages in this chat disappear after 7 days'**
-  String get disappearingActive7d;
-
-  /// No description provided for @disappearingActive90d.
-  ///
-  /// In en, this message translates to:
-  /// **'Messages in this chat disappear after 90 days'**
-  String get disappearingActive90d;
-
-  /// No description provided for @disappearingMessages.
-  ///
-  /// In en, this message translates to:
-  /// **'Disappearing messages'**
-  String get disappearingMessages;
-
-  /// No description provided for @disappearingOff.
-  ///
-  /// In en, this message translates to:
-  /// **'Off'**
-  String get disappearingOff;
-
   /// No description provided for @email.
   ///
   /// In en, this message translates to:
   /// **'Email'**
   String get email;
-
-  /// No description provided for @edit.
-  ///
-  /// In en, this message translates to:
-  /// **'Edit'**
-  String get edit;
-
-  /// No description provided for @edited.
-  ///
-  /// In en, this message translates to:
-  /// **'Edited'**
-  String get edited;
 
   /// No description provided for @emptyChats.
   ///
@@ -321,12 +255,6 @@ abstract class AppLocalizations {
   ///
   /// In en, this message translates to:
   /// **'Light mode'**
-  /// No description provided for @lastSeen.
-  ///
-  /// In en, this message translates to:
-  /// **'Last seen {time}'**
-  String lastSeen(String time);
-
   String get lightMode;
 
   /// No description provided for @loading.
@@ -425,12 +353,6 @@ abstract class AppLocalizations {
   /// **'Register'**
   String get register;
 
-  /// No description provided for @reply.
-  ///
-  /// In en, this message translates to:
-  /// **'Reply'**
-  String get reply;
-
   /// Shared by chat and common sections.
   ///
   /// In en, this message translates to:
@@ -526,6 +448,156 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Voice note'**
   String get voiceNote;
+
+  /// No description provided for @reply.
+  ///
+  /// In en, this message translates to:
+  /// **'Reply'**
+  String get reply;
+
+  /// No description provided for @edit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get edit;
+
+  /// No description provided for @edited.
+  ///
+  /// In en, this message translates to:
+  /// **'Edited'**
+  String get edited;
+
+  /// No description provided for @disappearingMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Disappearing messages'**
+  String get disappearingMessages;
+
+  /// No description provided for @disappearingOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get disappearingOff;
+
+  /// No description provided for @disappearing24h.
+  ///
+  /// In en, this message translates to:
+  /// **'24 hours'**
+  String get disappearing24h;
+
+  /// No description provided for @disappearing7d.
+  ///
+  /// In en, this message translates to:
+  /// **'7 days'**
+  String get disappearing7d;
+
+  /// No description provided for @disappearing90d.
+  ///
+  /// In en, this message translates to:
+  /// **'90 days'**
+  String get disappearing90d;
+
+  /// No description provided for @disappearingActive24h.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages in this chat disappear after 24 hours'**
+  String get disappearingActive24h;
+
+  /// No description provided for @disappearingActive7d.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages in this chat disappear after 7 days'**
+  String get disappearingActive7d;
+
+  /// No description provided for @disappearingActive90d.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages in this chat disappear after 90 days'**
+  String get disappearingActive90d;
+
+  /// No description provided for @deleteMessageConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this message permanently?'**
+  String get deleteMessageConfirm;
+
+  /// No description provided for @star.
+  ///
+  /// In en, this message translates to:
+  /// **'Star'**
+  String get star;
+
+  /// No description provided for @unstar.
+  ///
+  /// In en, this message translates to:
+  /// **'Unstar'**
+  String get unstar;
+
+  /// No description provided for @starredMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Starred messages'**
+  String get starredMessages;
+
+  /// No description provided for @starredEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No starred messages yet'**
+  String get starredEmpty;
+
+  /// No description provided for @starredEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Star a message to find it here later.'**
+  String get starredEmptyHint;
+
+  /// No description provided for @searchStarred.
+  ///
+  /// In en, this message translates to:
+  /// **'Search starred messages'**
+  String get searchStarred;
+
+  /// No description provided for @archived.
+  ///
+  /// In en, this message translates to:
+  /// **'Archived'**
+  String get archived;
+
+  /// No description provided for @archive.
+  ///
+  /// In en, this message translates to:
+  /// **'Archive'**
+  String get archive;
+
+  /// No description provided for @unarchive.
+  ///
+  /// In en, this message translates to:
+  /// **'Unarchive'**
+  String get unarchive;
+
+  /// No description provided for @archivedEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No archived chats'**
+  String get archivedEmpty;
+
+  /// No description provided for @archivedEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Archived chats will appear here.'**
+  String get archivedEmptyHint;
+
+  /// No description provided for @aiChatLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'AI chat'**
+  String get aiChatLabel;
+
+  /// No description provided for @lastSeen.
+  ///
+  /// In en, this message translates to:
+  /// **'Last seen {time}'**
+  String lastSeen(String time);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

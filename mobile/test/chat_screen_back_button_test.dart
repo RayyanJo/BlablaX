@@ -11,6 +11,7 @@ import 'package:blablax/features/auth/data/models/auth_models.dart';
 import 'package:blablax/features/auth/data/repositories/auth_repository.dart';
 import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
 import 'package:blablax/features/chat/data/models/message.dart';
+import 'package:blablax/features/chat/data/models/starred_message.dart';
 import 'package:blablax/features/chat/data/repositories/chat_repository.dart';
 import 'package:blablax/features/chat/presentation/providers/chat_provider.dart';
 import 'package:blablax/features/chat/presentation/providers/realtime_chat.dart';
@@ -135,6 +136,31 @@ class _FakeChatRepository implements ChatRepository {
     required int? seconds,
   }) =>
       throw UnimplementedError();
+
+  @override
+  Future<bool> toggleStar({
+    required String conversationId,
+    required String messageId,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<StarredPage> listStarred({
+    int limit = 50,
+    int offset = 0,
+    String? query,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Conversation> setArchived({
+    required String conversationId,
+    required bool archived,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<List<Conversation>> listArchived() => throw UnimplementedError();
 
   @override
   Future<UserPresence> getPresence(String userId) =>

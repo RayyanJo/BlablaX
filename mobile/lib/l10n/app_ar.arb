@@ -77,6 +77,18 @@
   "disappearingActive7d": "الرسائل في هذه المحادثة تختفي بعد 7 أيام",
   "disappearingActive90d": "الرسائل في هذه المحادثة تختفي بعد 90 يومًا",
   "deleteMessageConfirm": "حذف هذه الرسالة نهائيًا؟",
+  "star": "تمييز بنجمة",
+  "unstar": "إلغاء التمييز بنجمة",
+  "starredMessages": "الرسائل المميزة بنجمة",
+  "starredEmpty": "لا توجد رسائل مميزة بنجمة بعد",
+  "starredEmptyHint": "ميّز رسالة بنجمة لتجدها هنا لاحقاً.",
+  "searchStarred": "ابحث في الرسائل المميزة",
+  "archived": "المؤرشفة",
+  "archive": "أرشفة",
+  "unarchive": "إلغاء الأرشفة",
+  "archivedEmpty": "لا توجد محادثات مؤرشفة",
+  "archivedEmptyHint": "ستظهر المحادثات المؤرشفة هنا.",
+  "aiChatLabel": "محادثة الذكاء الاصطناعي",
   "lastSeen": "آخر ظهور {time}",
   "@lastSeen": {
     "placeholders": {

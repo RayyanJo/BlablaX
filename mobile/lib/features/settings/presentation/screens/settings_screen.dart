@@ -2,8 +2,10 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
+import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -58,6 +60,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final themeMode = ref.watch(themeModeProvider);
     final Locale? locale = ref.watch(localeProvider);
     final String localeValue = locale?.languageCode ?? 'system';
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final String transcribeLocale = ref.watch(transcribeLocaleProvider);
     final TranscriptOutputStyle transcribeStyle =
         ref.watch(transcribeStyleProvider);
@@ -134,6 +137,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ],
               ),
             ),
+          ),
+
+          // Starred messages + archived chats.
+          SectionHeader(title: l10n.chats),
+          _SettingsCard(
+            children: <Widget>[
+              ListTile(
+                leading: const Icon(
+                  Icons.star,
+                  color: BlablaXColors.starGold,
+                ),
+                title: Text(l10n.starredMessages),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/starred'),
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.archive_outlined,
+                  color: BlablaXColors.violet,
+                ),
+                title: Text(l10n.archived),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/archived'),
+              ),
+            ],
           ),
 
           // Appearance.

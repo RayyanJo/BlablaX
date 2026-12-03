@@ -12,8 +12,10 @@ import '../../features/auth/presentation/screens/login_screen.dart';
 import '../../features/auth/presentation/screens/register_screen.dart';
 import '../../features/auth/presentation/screens/two_factor_screen.dart';
 import '../../features/calls/presentation/screens/call_screen.dart';
+import '../../features/chat/presentation/screens/archived_conversations_screen.dart';
 import '../../features/chat/presentation/screens/chat_screen.dart';
 import '../../features/chat/presentation/screens/conversation_list_screen.dart';
+import '../../features/chat/presentation/screens/starred_messages_screen.dart';
 import '../../features/groups/presentation/screens/group_detail_screen.dart';
 import '../../features/groups/presentation/screens/groups_screen.dart';
 import '../../features/settings/presentation/screens/settings_screen.dart';
@@ -56,8 +58,20 @@ final GoRouter appRouter = GoRouter(
       path: '/chat/:conversationId',
       builder: (context, state) {
         final id = state.pathParameters['conversationId']!;
-        return ChatScreen(conversationId: id);
+        // Starred-hub deep link: ?messageId= scrolls to that message.
+        return ChatScreen(
+          conversationId: id,
+          targetMessageId: state.uri.queryParameters['messageId'],
+        );
       },
+    ),
+    GoRoute(
+      path: '/starred',
+      builder: (context, state) => const StarredMessagesScreen(),
+    ),
+    GoRoute(
+      path: '/archived',
+      builder: (context, state) => const ArchivedConversationsScreen(),
     ),
     GoRoute(
       path: '/groups/:groupId',

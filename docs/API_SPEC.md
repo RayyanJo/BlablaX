@@ -1150,6 +1150,38 @@ This is a convenience create; full group management is in §13. The two must be 
 - `last_read_message_id` is optional; if omitted, all messages up to the latest are marked read. Read receipts are also delivered over WebSocket (§23.5).
 - Marking read in a conversation the caller is not part of: `404 NOT_FOUND`.
 
+### 10.9 Archive — `PATCH /conversations/{conversation_id}/archive`, `GET /conversations/archived` (implemented 2026-12-03)
+
+Archive is **per-user**: archiving hides the conversation from the caller's own list only — never from other participants. It is stored in a `conversation_archives` table (`user_id`, `conversation_id`, `archived_at`), not as a column on the shared conversation row (see §10.1: the `archived` flag in the conversation object is caller-scoped).
+
+#### Archive / unarchive — `PATCH /conversations/{conversation_id}/archive`
+
+**Auth:** Authenticated; caller must be a participant (non-participant: `403 FORBIDDEN`; missing conversation: `404 NOT_FOUND`).
+
+**Request**
+
+```json
+{ "archived": true }
+```
+
+**Response — `200 OK`**
+
+```json
+{ "conversationId": "019a1f2e-0000-7000-8000-000000000010", "archived": true }
+```
+
+#### List archived conversations — `GET /conversations/archived`
+
+**Auth:** Authenticated.
+
+**Response — `200 OK`**: the caller's archived conversations, most recently archived first, each with the same `lastMessage` / `updatedAt` enrichment as `GET /conversations` (§10.2).
+
+**Notes**
+
+- `GET /conversations` excludes archived conversations. `GET /conversations/{conversation_id}` still returns an archived conversation (archiving hides it from the list, it does not block opening it).
+- **Auto-unarchive:** sending a message unarchives the conversation for its **recipients** — a new message brings the conversation back into their list. The **sender** stays archived: sending a message never unarchives the conversation for the sender.
+- Archive does not affect message delivery, push notifications, or search scoping except that global message search (`GET /messages/search`) only covers the caller's non-archived conversations, because it builds on the conversation list.
+
 ---
 
 ## 11. Messages
@@ -1386,6 +1418,59 @@ Read receipts are primarily a WebSocket concern (§23.5). The REST surface is:
 - **E2EE limitation:** server-side search can only match non-E2EE content. E2EE messages are not searchable by the server. Client-side (on-device) search of E2EE messages is a client responsibility and is not specified here.
 - Search index freshness, language handling and ranking are implementation details; `rank` is illustrative.
 - Global search (`GET /messages/search`) searches only conversations the caller participates in.
+
+### 11.9 Starred messages — `POST /conversations/{conversation_id}/messages/{message_id}/star`, `GET /starred` (implemented 2026-12-03)
+
+A star is a per-user bookmark on a message: one row per (user, message) in `starred_messages`. Starring is a toggle — starring an already-starred message removes the star.
+
+#### Toggle a star — `POST /conversations/{conversation_id}/messages/{message_id}/star`
+
+**Auth:** Authenticated; caller must be a participant of the conversation (non-participant: `403 FORBIDDEN`).
+
+**Response — `200 OK`**
+
+```json
+{ "starred": true, "messageId": "019a1f2e-0000-7000-8000-000000000011" }
+```
+
+**Notes**
+
+- Missing message, or a message belonging to another conversation: `404 NOT_FOUND`.
+- No request body. The response reports the state *after* the toggle (`starred: true` = now starred).
+
+#### List starred messages — `GET /starred`
+
+**Auth:** Authenticated.
+
+**Query parameters:** `limit` (default 50, max 100), `offset` (default 0), optional `q` (filters by message content, case-insensitive, Arabic hamza/alef-normalised — the same normalisation as message search, §11.8).
+
+**Response — `200 OK`**
+
+```json
+{
+  "items": [
+    {
+      "id": "019a1f2e-0000-7000-8000-000000000011",
+      "conversationId": "019a1f2e-0000-7000-8000-000000000010",
+      "conversationTitle": "Weekend trip",
+      "senderId": "019a1f2e-0000-7000-8000-000000000005",
+      "senderDisplayName": "Friend",
+      "type": "text",
+      "content": "Hello, BlablaX.",
+      "createdAt": "2026-12-01T12:16:46.000Z",
+      "starredAt": "2026-12-03T10:00:00.000Z"
+    }
+  ],
+  "total": 1
+}
+```
+
+**Notes**
+
+- Ordering: newest starred first. `total` counts all matching stars before `limit`/`offset` are applied.
+- `conversationTitle` / `senderDisplayName` are omitted when the conversation or sender cannot be resolved.
+- **Silent delete:** deleting a message removes all of its stars, and the starred list only ever returns non-deleted messages — a deleted message never resurfaces through `GET /starred`, and no tombstone/placeholder is shown.
+- Every message returned by send / list / search / edit / mark-read also carries `starredByMe: boolean` (the caller's own star state), resolved in one batched lookup per request.
 
 ---
 

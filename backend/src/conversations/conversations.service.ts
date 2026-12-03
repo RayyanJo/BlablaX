@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ConversationType } from './dto';
 import { CONVERSATION_REPOSITORY, ConversationRepository, MESSAGE_REPOSITORY, MessageRepository } from '../database/repositories';
 import type { Message } from '../messages/messages.service';
@@ -24,20 +24,62 @@ export class ConversationsService {
   }
   async get(id: string): Promise<Conversation> { const c = await this.repo.get(id); if (!c) throw new NotFoundException('Conversation not found'); return c; }
   /**
-   * Every conversation the user participates in, each with its latest
-   * NON-deleted message attached as `lastMessage` (null when the
-   * conversation has no surviving message) and `updatedAt` set to that
-   * message's time (else the creation time). One batched lookup for
-   * all conversations — never one query per conversation.
+   * Every NON-archived conversation the user participates in, each with
+   * its latest NON-deleted message attached as `lastMessage` (null when
+   * the conversation has no surviving message) and `updatedAt` set to
+   * that message's time (else the creation time). One batched lookup for
+   * all conversations — never one query per conversation. Archived
+   * conversations are excluded here; see listArchived.
    */
   async listForUser(userId: string): Promise<Conversation[]> {
     const convs = await this.repo.listForUser(userId);
+    if (convs.length === 0) return convs;
+    const archived = new Set(await this.repo.listArchivedForUser(userId));
+    const visible = convs.filter((c) => !archived.has(c.id));
+    return this.attachLatest(visible);
+  }
+  /**
+   * The user's ARCHIVED conversations, with the same lastMessage /
+   * updatedAt enrichment as listForUser. Most recently archived first.
+   */
+  async listArchived(userId: string): Promise<Conversation[]> {
+    const convs = await this.repo.listForUser(userId);
+    if (convs.length === 0) return convs;
+    const archived = await this.repo.listArchivedForUser(userId);
+    const order = new Map(archived.map((id, i) => [id, i]));
+    const mine = convs.filter((c) => order.has(c.id)).sort((a, b) => (order.get(a.id) as number) - (order.get(b.id) as number));
+    return this.attachLatest(mine);
+  }
+  /** Attach lastMessage + updatedAt to each conversation (one batched lookup). */
+  private async attachLatest(convs: Conversation[]): Promise<Conversation[]> {
     if (convs.length === 0) return convs;
     const latest = await this.messages.latestForConversations(convs.map((c) => c.id));
     return convs.map((c) => {
       const last = latest.get(c.id);
       return { ...c, lastMessage: last ?? null, updatedAt: last?.createdAt ?? c.createdAt };
     });
+  }
+  /**
+   * Archive / unarchive a conversation for ONE user only (per-user row
+   * in conversation_archives — never a column on the shared
+   * conversation). Any participant may archive for themselves.
+   * 404 when the conversation does not exist, 403 when the caller is
+   * not a participant.
+   */
+  async setArchived(conversationId: string, userId: string, archived: boolean): Promise<{ conversationId: string; archived: boolean }> {
+    const c = await this.repo.get(conversationId);
+    if (!c) throw new NotFoundException('Conversation not found');
+    if (!c.participants.some((p) => p.userId === userId)) throw new ForbiddenException('Not a participant');
+    await this.repo.setArchived(userId, conversationId, archived);
+    return { conversationId, archived };
+  }
+  /**
+   * Auto-unarchive hook (called by MessagesService.send): a new message
+   * brings the conversation back for every recipient, but NOT for the
+   * sender (their own archive stays until they unarchive it).
+   */
+  clearArchivedForConversationExcept(conversationId: string, exceptUserId: string): Promise<void> {
+    return this.repo.clearArchivedForConversationExcept(conversationId, exceptUserId);
   }
   isParticipant(id: string, userId: string): Promise<boolean> { return this.repo.isParticipant(id, userId); }
   async addParticipant(id: string, userId: string, role: Participant['role'] = 'member'): Promise<Conversation> {

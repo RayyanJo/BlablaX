@@ -381,6 +381,20 @@ class MessageBubble extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
+                      // Starred marker: a small gold star at the start
+                      // of the status corner, next to the time. Subtle
+                      // (12 px) so the bubble layout and directionality
+                      // are untouched — it sits inside the existing
+                      // bottom-end status pill.
+                      if (message.starredByMe)
+                        const Padding(
+                          padding: EdgeInsets.only(right: 4),
+                          child: Icon(
+                            Icons.star,
+                            size: 12,
+                            color: BlablaXColors.starGold,
+                          ),
+                        ),
                       if (message.editedAt != null)
                         Padding(
                           padding: const EdgeInsets.only(right: 4),
