@@ -450,4 +450,78 @@ class AppLocalizationsEn extends AppLocalizations {
   String lastSeen(String time) {
     return 'Last seen $time';
   }
+
+  @override
+  String get myQrCode => 'My QR code';
+
+  @override
+  String get scanQrCode => 'Scan QR code';
+
+  @override
+  String get shareQrCode => 'Share QR code';
+
+  @override
+  String get qrShareFileName => 'blablax-qr.png';
+
+  @override
+  String get qrScanHint => 'Point your camera at a BlablaX QR code';
+
+  @override
+  String get qrNotBlablaX => 'This is not a BlablaX code';
+
+  @override
+  String get qrUserNotFound => 'User not found';
+
+  @override
+  String get qrCameraDenied => 'Camera access is needed to scan QR codes. Allow camera access in your phone settings and try again.';
+
+  @override
+  String get qrCameraError => 'Could not open the camera';
+
+  @override
+  String get qrScanFailed => 'Could not read that code. Try again.';
+
+  @override
+  String get startChat => 'Start chat';
+
+  @override
+  String get contacts => 'Contacts';
+
+  @override
+  String get contactsEmpty => 'No contacts yet';
+
+  @override
+  String get contactsEmptyHint => 'Add someone by scanning their QR code or entering their BlablaX ID.';
+
+  @override
+  String get contactsNoResults => 'No contacts match your search';
+
+  @override
+  String get searchContacts => 'Search contacts';
+
+  @override
+  String get addContact => 'Add contact';
+
+  @override
+  String get addById => 'Enter a BlablaX ID';
+
+  @override
+  String get addByIdHint => 'Paste a BlablaX user ID or a blablax:// code';
+
+  @override
+  String get userIdInvalid => 'Enter a valid BlablaX ID';
+
+  @override
+  String get shareInvite => 'Share invite';
+
+  @override
+  String inviteText(String code) {
+    return 'Join me on BlablaX! Add me with my code: $code';
+  }
+
+  @override
+  String get contactsNote => 'BlablaX accounts use email, not phone numbers, so contacts here are people you chat with or add by QR code or ID — never matched from your phone\'s address book.';
+
+  @override
+  String get addedToContacts => 'Added to contacts';
 }

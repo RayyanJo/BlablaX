@@ -1,12 +1,22 @@
-import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
 import { ConversationsService } from './conversations.service';
-import { AddParticipantDto, CreateConversationDto, SetArchivedDto, SetDisappearingDto } from './dto';
+import { AddParticipantDto, CreateConversationDto, CreateDmDto, SetArchivedDto, SetDisappearingDto } from './dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 @Controller('conversations') @UseGuards(JwtAuthGuard)
 export class ConversationsController {
   constructor(private readonly convs: ConversationsService) {}
   @Post() create(@CurrentUser('sub') id: string, @Body() dto: CreateConversationDto) { return this.convs.create(id, dto.type, dto.participantIds, dto.title); }
+  /**
+   * Create-or-get a 1:1 DM (QR add-friend flow). Idempotent: 200 with the
+   * existing DM when one already exists, 201 when a new one is created.
+   * 400 for a self-DM, 404 when the other user does not exist.
+   */
+  @Post('dm') async createDm(@CurrentUser('sub') id: string, @Body() dto: CreateDmDto, @Res() res: Response) {
+    const { conversation, created } = await this.convs.getOrCreateDm(id, dto.userId);
+    res.status(created ? 201 : 200).json(conversation);
+  }
   @Get() list(@CurrentUser('sub') id: string) { return this.convs.listForUser(id); }
   // NOTE: 'archived' MUST be declared before ':id' — otherwise Nest
   // captures 'archived' as a conversation id.

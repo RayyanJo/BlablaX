@@ -450,4 +450,78 @@ class AppLocalizationsAr extends AppLocalizations {
   String lastSeen(String time) {
     return 'آخر ظهور $time';
   }
+
+  @override
+  String get myQrCode => 'رمز QR الخاص بي';
+
+  @override
+  String get scanQrCode => 'مسح رمز QR';
+
+  @override
+  String get shareQrCode => 'مشاركة رمز QR';
+
+  @override
+  String get qrShareFileName => 'blablax-qr.png';
+
+  @override
+  String get qrScanHint => 'وجّه الكاميرا نحو رمز QR الخاص بـ BlablaX';
+
+  @override
+  String get qrNotBlablaX => 'هذا ليس رمز BlablaX';
+
+  @override
+  String get qrUserNotFound => 'المستخدم غير موجود';
+
+  @override
+  String get qrCameraDenied => 'يلزم السماح بالوصول إلى الكاميرا لمسح رموز QR. اسمح بالوصول إلى الكاميرا من إعدادات الهاتف ثم حاول مجدداً.';
+
+  @override
+  String get qrCameraError => 'تعذّر فتح الكاميرا';
+
+  @override
+  String get qrScanFailed => 'تعذّرت قراءة ذلك الرمز. حاول مجدداً.';
+
+  @override
+  String get startChat => 'ابدأ المحادثة';
+
+  @override
+  String get contacts => 'جهات الاتصال';
+
+  @override
+  String get contactsEmpty => 'لا توجد جهات اتصال بعد';
+
+  @override
+  String get contactsEmptyHint => 'أضف شخصاً بمسح رمز QR الخاص به أو بإدخال معرّف BlablaX الخاص به.';
+
+  @override
+  String get contactsNoResults => 'لا توجد جهات اتصال مطابقة لبحثك';
+
+  @override
+  String get searchContacts => 'ابحث في جهات الاتصال';
+
+  @override
+  String get addContact => 'إضافة جهة اتصال';
+
+  @override
+  String get addById => 'إدخال معرّف BlablaX';
+
+  @override
+  String get addByIdHint => 'الصق معرّف مستخدم BlablaX أو رمز blablax://';
+
+  @override
+  String get userIdInvalid => 'أدخل معرّف BlablaX صحيحاً';
+
+  @override
+  String get shareInvite => 'مشاركة دعوة';
+
+  @override
+  String inviteText(String code) {
+    return 'انضم إليّ على BlablaX! أضفني برمزي: $code';
+  }
+
+  @override
+  String get contactsNote => 'حسابات BlablaX تعتمد البريد الإلكتروني وليس أرقام الهواتف، لذا جهات الاتصال هنا هم أشخاص تراسلهم أو تضيفهم برمز QR أو بالمعرّف — ولا تتم مطابقتها أبداً من دفتر عناوين هاتفك.';
+
+  @override
+  String get addedToContacts => 'تمت الإضافة إلى جهات الاتصال';
 }

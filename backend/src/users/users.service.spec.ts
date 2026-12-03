@@ -45,6 +45,45 @@ describe('UsersService', () => {
     });
   });
 
+  describe('getPublicProfile (QR-safe public view)', () => {
+    it('returns only id, displayName, bio, avatarUrl — never email or private fields', async () => {
+      const s = new UsersService(new InMemoryUserRepository());
+      const u = await s.create({ email: 'pub@x.test', displayName: 'Pub', passwordHash: 'h' });
+      await s.updateProfile(u.id, { bio: 'Hello', avatarUrl: 'https://cdn.example/a.png' });
+      const view = await s.getPublicProfile(u.id);
+      expect(view).toEqual({ id: u.id, displayName: 'Pub', bio: 'Hello', avatarUrl: 'https://cdn.example/a.png' });
+      expect(view).not.toHaveProperty('email');
+      expect(view).not.toHaveProperty('passwordHash');
+      expect(view).not.toHaveProperty('role');
+      expect(view).not.toHaveProperty('plan');
+    });
+
+    it('omits bio / avatarUrl entirely when the record has none', async () => {
+      const s = new UsersService(new InMemoryUserRepository());
+      const u = await s.create({ email: 'bare@x.test', displayName: 'Bare', passwordHash: 'h' });
+      const view = await s.getPublicProfile(u.id);
+      expect(view).toEqual({ id: u.id, displayName: 'Bare' });
+      expect('bio' in view).toBe(false);
+      expect('avatarUrl' in view).toBe(false);
+    });
+
+    it('has the same shape for self and for another user', async () => {
+      const s = new UsersService(new InMemoryUserRepository());
+      const a = await s.create({ email: 'self@x.test', displayName: 'Self', passwordHash: 'h' });
+      const b = await s.create({ email: 'other@x.test', displayName: 'Other', passwordHash: 'h' });
+      const selfView = await s.getPublicProfile(a.id);
+      const otherView = await s.getPublicProfile(b.id);
+      expect(Object.keys(selfView).sort()).toEqual(Object.keys(otherView).sort());
+      expect(selfView).not.toHaveProperty('email');
+      expect(otherView).not.toHaveProperty('email');
+    });
+
+    it('throws NotFoundException for an unknown id', async () => {
+      const s = new UsersService(new InMemoryUserRepository());
+      await expect(s.getPublicProfile('no-such-user')).rejects.toThrow(NotFoundException);
+    });
+  });
+
   describe('UpdateProfileDto validation', () => {
     it('accepts a valid profile payload', async () => {
       const errors = await validate(plainToInstance(UpdateProfileDto, { displayName: 'A', bio: 'b', avatarUrl: 'https://cdn.example/x.png' }));

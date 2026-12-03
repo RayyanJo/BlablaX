@@ -1,6 +1,6 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { ConversationType } from './dto';
-import { CONVERSATION_REPOSITORY, ConversationRepository, MESSAGE_REPOSITORY, MessageRepository } from '../database/repositories';
+import { CONVERSATION_REPOSITORY, ConversationRepository, MESSAGE_REPOSITORY, MessageRepository, USER_REPOSITORY, UserRepository } from '../database/repositories';
 import type { Message } from '../messages/messages.service';
 export interface Participant { userId: string; role: 'owner' | 'admin' | 'member'; joinedAt: Date; }
 export interface Conversation { id: string; type: ConversationType; title?: string; participants: Participant[]; createdBy: string; createdAt: Date; disappearingSeconds?: number | null; /** Latest non-deleted message, attached by listForUser only (null when the conversation has no surviving message). The app parses it with Message.fromJson for the list tile preview. */ lastMessage?: Message | null; /** Last-activity time: the last message's createdAt, else createdAt. The app's tile time reads this (updatedAt), falling back to createdAt. */ updatedAt?: Date; }
@@ -16,11 +16,35 @@ export class ConversationsService {
   constructor(
     @Inject(CONVERSATION_REPOSITORY) private readonly repo: ConversationRepository,
     @Inject(MESSAGE_REPOSITORY) private readonly messages: MessageRepository,
+    // Optional only so existing manual constructions (other services'
+    // tests) keep working — the real module always provides it via
+    // DatabaseModule, and getOrCreateDm refuses without it.
+    @Optional() @Inject(USER_REPOSITORY) private readonly users?: UserRepository,
   ) {}
   create(createdBy: string, type: ConversationType, participantIds: string[], title?: string): Promise<Conversation> {
     const ids = Array.from(new Set([createdBy, ...participantIds]));
     const participants: Participant[] = ids.map((userId, i) => ({ userId, role: i === 0 ? 'owner' : 'member', joinedAt: new Date() }));
     return this.repo.create({ createdBy, type, title, participants });
+  }
+  /**
+   * Create-or-get a 1:1 DM (QR add-friend flow). IDEMPOTENT: when a DM
+   * already exists between the caller and the other user it is returned
+   * with created=false; otherwise a new type-'dm' conversation with
+   * exactly those two participants is created (created=true). 400 for a
+   * self-DM or an empty userId; 404 when either user does not exist. A
+   * group containing the same two users is never returned — only a
+   * type-'dm' conversation with exactly those two participants counts.
+   */
+  async getOrCreateDm(callerId: string, otherUserId: string): Promise<{ conversation: Conversation; created: boolean }> {
+    if (!otherUserId || typeof otherUserId !== 'string' || otherUserId.trim() === '') throw new BadRequestException('userId is required');
+    if (otherUserId === callerId) throw new BadRequestException('Cannot create a DM with yourself');
+    if (!this.users) throw new Error('getOrCreateDm requires a UserRepository');
+    const [caller, other] = await Promise.all([this.users.findById(callerId), this.users.findById(otherUserId)]);
+    if (!caller || !other) throw new NotFoundException('User not found');
+    const existing = await this.repo.findDmByParticipants(callerId, otherUserId);
+    if (existing) return { conversation: existing, created: false };
+    const conversation = await this.create(callerId, ConversationType.DM, [otherUserId]);
+    return { conversation, created: true };
   }
   async get(id: string): Promise<Conversation> { const c = await this.repo.get(id); if (!c) throw new NotFoundException('Conversation not found'); return c; }
   /**

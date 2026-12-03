@@ -166,5 +166,36 @@
         "type": "String"
       }
     }
-  }
+  },
+  "myQrCode": "My QR code",
+  "scanQrCode": "Scan QR code",
+  "shareQrCode": "Share QR code",
+  "qrShareFileName": "blablax-qr.png",
+  "qrScanHint": "Point your camera at a BlablaX QR code",
+  "qrNotBlablaX": "This is not a BlablaX code",
+  "qrUserNotFound": "User not found",
+  "qrCameraDenied": "Camera access is needed to scan QR codes. Allow camera access in your phone settings and try again.",
+  "qrCameraError": "Could not open the camera",
+  "qrScanFailed": "Could not read that code. Try again.",
+  "startChat": "Start chat",
+  "contacts": "Contacts",
+  "contactsEmpty": "No contacts yet",
+  "contactsEmptyHint": "Add someone by scanning their QR code or entering their BlablaX ID.",
+  "contactsNoResults": "No contacts match your search",
+  "searchContacts": "Search contacts",
+  "addContact": "Add contact",
+  "addById": "Enter a BlablaX ID",
+  "addByIdHint": "Paste a BlablaX user ID or a blablax:// code",
+  "userIdInvalid": "Enter a valid BlablaX ID",
+  "shareInvite": "Share invite",
+  "inviteText": "Join me on BlablaX! Add me with my code: {code}",
+  "@inviteText": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "contactsNote": "BlablaX accounts use email, not phone numbers, so contacts here are people you chat with or add by QR code or ID — never matched from your phone's address book.",
+  "addedToContacts": "Added to contacts"
 }

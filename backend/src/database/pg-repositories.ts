@@ -172,6 +172,20 @@ export class PgConversationRepository implements ConversationRepository {
     if (!rows[0]) return undefined;
     return toConversation(rows[0], await this.loadParticipants(id));
   }
+  async findDmByParticipants(userIdA: string, userIdB: string): Promise<Conversation | undefined> {
+    // Type 'dm' + exactly these two participants: both must be present
+    // and nobody else may be (a group with the same pair must not match).
+    const { rows } = await this.pool.query(
+      `SELECT c.* FROM conversations c WHERE c.type = 'dm'
+        AND EXISTS (SELECT 1 FROM conversation_participants p WHERE p.conversation_id = c.id AND p.user_id = $1)
+        AND EXISTS (SELECT 1 FROM conversation_participants p WHERE p.conversation_id = c.id AND p.user_id = $2)
+        AND NOT EXISTS (SELECT 1 FROM conversation_participants p WHERE p.conversation_id = c.id AND p.user_id NOT IN ($1, $2))
+        LIMIT 1`,
+      [userIdA, userIdB],
+    );
+    if (!rows[0]) return undefined;
+    return toConversation(rows[0], await this.loadParticipants(rows[0].id));
+  }
   async listForUser(userId: string): Promise<Conversation[]> {
     const { rows } = await this.pool.query(
       'SELECT c.* FROM conversations c JOIN conversation_participants p ON p.conversation_id = c.id WHERE p.user_id = $1 ORDER BY c.created_at ASC',

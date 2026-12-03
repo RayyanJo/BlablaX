@@ -1,6 +1,10 @@
 import { ConversationsService } from './conversations.service';
-import { ConversationType } from './dto';
-import { InMemoryConversationRepository, InMemoryMessageRepository } from '../database/in-memory-repositories';
+import { ConversationType, CreateDmDto } from './dto';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { validate } from 'class-validator';
+import { plainToInstance } from 'class-transformer';
+import { InMemoryConversationRepository, InMemoryMessageRepository, InMemoryUserRepository } from '../database/in-memory-repositories';
+import { UsersService } from '../users/users.service';
 import { MessageType } from '../messages/dto';
 describe('ConversationsService', () => {
   it('creates DM/group and enforces membership', async () => {
@@ -74,5 +78,71 @@ describe('ConversationsService', () => {
     await msgRepo.softDelete(m1.id);
     const [rowAfter] = await s.listForUser('u2');
     expect(rowAfter.lastMessage).toBeNull();
+  });
+
+  describe('getOrCreateDm (QR add-friend, idempotent)', () => {
+    async function setup() {
+      const users = new InMemoryUserRepository();
+      const usersService = new UsersService(users);
+      const a = await usersService.create({ email: 'dm-a@x.test', displayName: 'A', passwordHash: 'h' });
+      const b = await usersService.create({ email: 'dm-b@x.test', displayName: 'B', passwordHash: 'h' });
+      const c = await usersService.create({ email: 'dm-c@x.test', displayName: 'C', passwordHash: 'h' });
+      const s = new ConversationsService(new InMemoryConversationRepository(), new InMemoryMessageRepository(), users);
+      return { s, a, b, c };
+    }
+
+    it('creates on first call and returns the same DM on the second call', async () => {
+      const { s, a, b } = await setup();
+      const first = await s.getOrCreateDm(a.id, b.id);
+      expect(first.created).toBe(true);
+      expect(first.conversation.type).toBe(ConversationType.DM);
+      expect(first.conversation.participants.map((p) => p.userId).sort()).toEqual([a.id, b.id].sort());
+      const second = await s.getOrCreateDm(a.id, b.id);
+      expect(second.created).toBe(false);
+      expect(second.conversation.id).toBe(first.conversation.id);
+      // And from the other side: the same DM, not a second one.
+      const fromB = await s.getOrCreateDm(b.id, a.id);
+      expect(fromB.created).toBe(false);
+      expect(fromB.conversation.id).toBe(first.conversation.id);
+      expect(await s.listForUser(a.id)).toHaveLength(1);
+    });
+
+    it('rejects a self-DM with 400', async () => {
+      const { s, a } = await setup();
+      await expect(s.getOrCreateDm(a.id, a.id)).rejects.toThrow(BadRequestException);
+      await expect(s.getOrCreateDm(a.id, '')).rejects.toThrow(BadRequestException);
+    });
+
+    it('throws 404 when either user does not exist', async () => {
+      const { s, a } = await setup();
+      await expect(s.getOrCreateDm(a.id, 'no-such-user')).rejects.toThrow(NotFoundException);
+      await expect(s.getOrCreateDm('no-such-user', a.id)).rejects.toThrow(NotFoundException);
+    });
+
+    it('is not confused with a group containing the same two users', async () => {
+      const { s, a, b, c } = await setup();
+      const group = await s.create(a.id, ConversationType.GROUP, [b.id, c.id], 'Trio');
+      expect(group.participants).toHaveLength(3);
+      // A group with a + b (plus c) must not satisfy the DM lookup.
+      const dm = await s.getOrCreateDm(a.id, b.id);
+      expect(dm.created).toBe(true);
+      expect(dm.conversation.type).toBe(ConversationType.DM);
+      expect(dm.conversation.id).not.toBe(group.id);
+      expect(dm.conversation.participants).toHaveLength(2);
+      // A two-person group must not satisfy it either.
+      const pair = await s.create(a.id, ConversationType.GROUP, [c.id], 'Pair');
+      expect(pair.participants).toHaveLength(2);
+      const dm2 = await s.getOrCreateDm(a.id, c.id);
+      expect(dm2.created).toBe(true);
+      expect(dm2.conversation.id).not.toBe(pair.id);
+    });
+  });
+
+  describe('CreateDmDto validation', () => {
+    it('accepts a UUID userId and rejects anything else', async () => {
+      expect(await validate(plainToInstance(CreateDmDto, { userId: '019a1f2e-0000-7000-8000-000000000005' }))).toHaveLength(0);
+      expect((await validate(plainToInstance(CreateDmDto, { userId: 'not-a-uuid' }))).length).toBeGreaterThan(0);
+      expect((await validate(plainToInstance(CreateDmDto, {}))).length).toBeGreaterThan(0);
+    });
   });
 });

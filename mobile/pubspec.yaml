@@ -43,6 +43,14 @@ dependencies:
   just_audio: ^0.9.46
   emoji_picker_flutter: ^3.1.0
   share_plus: 10.1.4
+  qr_flutter: 4.1.0
+  # QR scanning (Snapcode-style friend adding). Pinned to exactly 6.0.0:
+  # 6.0.11+ hardcodes android compileSdk 36, which the project's AGP
+  # 8.1.0 / Flutter 3.24.5 toolchain cannot build (max compileSdk 34);
+  # 6.0.0 targets compileSdk 34, minSdk 21, and has the same
+  # MobileScanner / onDetect / errorBuilder API used here. Revisit when
+  # the project upgrades AGP/Flutter.
+  mobile_scanner: 6.0.0
 
 dev_dependencies:
   flutter_test:

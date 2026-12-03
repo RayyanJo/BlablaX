@@ -4,6 +4,7 @@ import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/arabic_normalize.dart';
 import 'package:blablax/core/utils/text_direction.dart';
 import 'package:blablax/core/utils/time_format.dart';
+import 'package:blablax/features/qr/presentation/screens/qr_scanner_screen.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import '../../data/models/message.dart';
@@ -112,6 +113,32 @@ class _ConversationPickerSheetState
               ),
             ),
           ),
+          // New-chat flow only: scan a friend's QR code to start a
+          // DM with them. Not shown for forwarding — a scanned person
+          // has no conversation to forward into until the DM exists.
+          if (widget.mode == ConversationPickerMode.open)
+            ListTile(
+              key: const Key('pickerScanQrRow'),
+              leading: const Icon(
+                Icons.qr_code_scanner,
+                color: BlablaXColors.blue,
+              ),
+              title: Text(l10n.scanQrCode),
+              onTap: () {
+                // Capture the root navigator before dismissing: the
+                // sheet's own context is deactivated by the pop, so
+                // the scanner is pushed from the navigator directly.
+                final NavigatorState navigator =
+                    Navigator.of(context, rootNavigator: true);
+                navigator.pop();
+                navigator.push(
+                  MaterialPageRoute<void>(
+                    builder: (BuildContext context) =>
+                        const QrScannerScreen(),
+                  ),
+                );
+              },
+            ),
           Expanded(
             child: conversationsAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),

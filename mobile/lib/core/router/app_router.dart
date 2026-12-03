@@ -20,6 +20,7 @@ import '../../features/chat/presentation/screens/conversation_list_screen.dart';
 import '../../features/chat/presentation/screens/starred_messages_screen.dart';
 import '../../features/groups/presentation/screens/group_detail_screen.dart';
 import '../../features/groups/presentation/screens/groups_screen.dart';
+import '../../features/contacts/presentation/screens/contacts_screen.dart';
 import '../../features/my_blablax/presentation/screens/my_blablax_screen.dart';
 import '../../features/settings/presentation/screens/profile_screen.dart';
 import '../../features/settings/presentation/screens/settings_screen.dart';
@@ -79,6 +80,10 @@ final GoRouter appRouter = GoRouter(
           targetMessageId: state.uri.queryParameters['messageId'],
         );
       },
+    ),
+    GoRoute(
+      path: '/contacts',
+      builder: (context, state) => const ContactsScreen(),
     ),
     GoRoute(
       path: '/profile',

@@ -166,5 +166,36 @@
         "type": "String"
       }
     }
-  }
+  },
+  "myQrCode": "رمز QR الخاص بي",
+  "scanQrCode": "مسح رمز QR",
+  "shareQrCode": "مشاركة رمز QR",
+  "qrShareFileName": "blablax-qr.png",
+  "qrScanHint": "وجّه الكاميرا نحو رمز QR الخاص بـ BlablaX",
+  "qrNotBlablaX": "هذا ليس رمز BlablaX",
+  "qrUserNotFound": "المستخدم غير موجود",
+  "qrCameraDenied": "يلزم السماح بالوصول إلى الكاميرا لمسح رموز QR. اسمح بالوصول إلى الكاميرا من إعدادات الهاتف ثم حاول مجدداً.",
+  "qrCameraError": "تعذّر فتح الكاميرا",
+  "qrScanFailed": "تعذّرت قراءة ذلك الرمز. حاول مجدداً.",
+  "startChat": "ابدأ المحادثة",
+  "contacts": "جهات الاتصال",
+  "contactsEmpty": "لا توجد جهات اتصال بعد",
+  "contactsEmptyHint": "أضف شخصاً بمسح رمز QR الخاص به أو بإدخال معرّف BlablaX الخاص به.",
+  "contactsNoResults": "لا توجد جهات اتصال مطابقة لبحثك",
+  "searchContacts": "ابحث في جهات الاتصال",
+  "addContact": "إضافة جهة اتصال",
+  "addById": "إدخال معرّف BlablaX",
+  "addByIdHint": "الصق معرّف مستخدم BlablaX أو رمز blablax://",
+  "userIdInvalid": "أدخل معرّف BlablaX صحيحاً",
+  "shareInvite": "مشاركة دعوة",
+  "inviteText": "انضم إليّ على BlablaX! أضفني برمزي: {code}",
+  "@inviteText": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "contactsNote": "حسابات BlablaX تعتمد البريد الإلكتروني وليس أرقام الهواتف، لذا جهات الاتصال هنا هم أشخاص تراسلهم أو تضيفهم برمز QR أو بالمعرّف — ولا تتم مطابقتها أبداً من دفتر عناوين هاتفك.",
+  "addedToContacts": "تمت الإضافة إلى جهات الاتصال"
 }

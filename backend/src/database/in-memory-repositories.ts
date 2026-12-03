@@ -83,6 +83,11 @@ export class InMemoryConversationRepository implements ConversationRepository {
     this.convs.set(c.id, c); return c;
   }
   async get(id: string): Promise<Conversation | undefined> { return this.convs.get(id); }
+  async findDmByParticipants(userIdA: string, userIdB: string): Promise<Conversation | undefined> {
+    return [...this.convs.values()].find(
+      (c) => c.type === 'dm' && c.participants.length === 2 && c.participants.some((p) => p.userId === userIdA) && c.participants.some((p) => p.userId === userIdB),
+    );
+  }
   async listForUser(userId: string): Promise<Conversation[]> {
     return [...this.convs.values()].filter((c) => c.participants.some((p) => p.userId === userId));
   }

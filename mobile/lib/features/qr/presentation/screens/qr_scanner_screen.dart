@@ -1,0 +1,314 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:blablax/core/errors/app_exceptions.dart';
+import 'package:blablax/core/theme/design_tokens.dart';
+import 'package:blablax/features/contacts/data/added_contacts_store.dart';
+import 'package:blablax/features/contacts/data/models/public_profile.dart';
+import 'package:blablax/features/contacts/presentation/providers/contacts_provider.dart';
+import 'package:blablax/l10n/gen/app_localizations.dart';
+import '../qr_scan_handler.dart';
+import '../widgets/scanned_user_sheet.dart';
+
+/// Full-screen QR scanner (mobile_scanner 6.x).
+///
+/// - A framed scan area (the scan window) + a hint + a cancel button.
+/// - On a valid BlablaX code: resolves the user, records them as an
+///   explicitly added contact, and shows their profile sheet; "Start
+///   chat" creates (or returns) the DM and navigates to `/chat/:id`.
+/// - On a non-BlablaX code or an unknown user id: shows an honest
+///   inline message and keeps scanning — never a crash, never a fake
+///   result. The same code is ignored while its message is showing, so
+///   the sheet/message does not fire repeatedly.
+/// - A denied camera permission (or any camera failure) shows an
+///   honest message instead of a dead black screen.
+///
+/// Camera scanning itself can only be proven on a real phone; the
+/// resolution logic ([QrScanHandler]) is unit-tested without a camera.
+class QrScannerScreen extends ConsumerStatefulWidget {
+  const QrScannerScreen({super.key});
+
+  /// Pushes the scanner as a plain route (used from the Profile
+  /// screen, the conversation picker and the Contacts screen, where
+  /// no GoRouter route is needed — the scanner navigates to the chat
+  /// itself on success).
+  static Future<void> open(BuildContext context) {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (BuildContext context) => const QrScannerScreen(),
+      ),
+    );
+  }
+
+  @override
+  ConsumerState<QrScannerScreen> createState() => _QrScannerScreenState();
+}
+
+class _QrScannerScreenState extends ConsumerState<QrScannerScreen> {
+  final MobileScannerController _controller = MobileScannerController();
+  bool _handling = false;
+  String? _notice;
+  bool _isNotBlablaX = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _onDetect(BarcodeCapture capture) async {
+    if (_handling) return;
+    final String? raw = capture.barcodes.isEmpty
+        ? null
+        : capture.barcodes.first.rawValue;
+    if (raw == null || raw.isEmpty) return;
+    _handling = true;
+    try {
+      final QrScanResult result =
+          await ref.read(qrScanHandlerProvider).resolve(raw);
+      if (!mounted) return;
+      switch (result) {
+        case QrScanNotBlablaX():
+          setState(() {
+            _notice = AppLocalizations.of(context).qrNotBlablaX;
+            _isNotBlablaX = true;
+          });
+        case QrScanUserNotFound():
+          setState(() {
+            _notice = AppLocalizations.of(context).qrUserNotFound;
+            _isNotBlablaX = false;
+          });
+        case QrScanFound(:final PublicProfile profile):
+          setState(() {
+            _notice = null;
+            _isNotBlablaX = false;
+          });
+          await _showProfile(profile);
+      }
+    } on AppException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _notice = e.message;
+        _isNotBlablaX = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _notice = AppLocalizations.of(context).qrScanFailed;
+        _isNotBlablaX = false;
+      });
+    } finally {
+      // Pause briefly after a notice so the same code does not retrigger
+      // every frame, then resume scanning. After a found profile the
+      // sheet's dismissal also resumes via the same path.
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (mounted) {
+        setState(() {
+          _handling = false;
+          _notice = null;
+          _isNotBlablaX = false;
+        });
+      } else {
+        _handling = false;
+      }
+    }
+  }
+
+  Future<void> _showProfile(PublicProfile profile) async {
+    // Remember the contact even before a chat is started: the user
+    // explicitly added this person by scanning them.
+    try {
+      final AddedContactsStore store =
+          await ref.read(addedContactsStoreProvider.future);
+      await store.add(profile.id);
+      ref.invalidate(contactsProvider);
+    } catch (_) {
+      // Local persistence failing must not block the chat.
+    }
+    if (!mounted) return;
+    final String? conversationId = await ScannedUserSheet.show(
+      context,
+      profile: profile,
+      onStartChat: () async {
+        final String id = (await ref
+                .read(contactsRepositoryProvider)
+                .createDm(profile.id))
+            .id;
+        return id;
+      },
+    );
+    if (conversationId != null && mounted) {
+      context.push('/chat/$conversationId');
+    }
+  }
+
+  Widget _cameraError(
+    BuildContext context,
+    MobileScannerException error,
+    Widget? child,
+  ) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final bool denied =
+        error.errorCode == MobileScannerErrorCode.permissionDenied;
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surface,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(BlablaXSpace.screenPadding),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              const Icon(Icons.no_photography_outlined, size: 48),
+              const SizedBox(height: BlablaXSpace.md),
+              Text(
+                denied ? l10n.qrCameraDenied : l10n.qrCameraError,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: BlablaXSpace.xxl),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(l10n.cancel),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(l10n.scanQrCode),
+        leading: IconButton(
+          key: const Key('qrScannerCancelButton'),
+          icon: const Icon(Icons.close),
+          tooltip: l10n.cancel,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ),
+      body: Stack(
+        children: <Widget>[
+          LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) {
+              final Size layoutSize = constraints.biggest;
+              final double side = layoutSize.width * 0.7;
+              final Rect scanWindow = Rect.fromCenter(
+                center: layoutSize.center(Offset.zero),
+                width: side,
+                height: side,
+              );
+              return MobileScanner(
+                controller: _controller,
+                onDetect: _onDetect,
+                scanWindow: scanWindow,
+                errorBuilder: _cameraError,
+                overlayBuilder:
+                    (BuildContext context, BoxConstraints constraints) {
+                  return _ScanFrame(scanWindow: scanWindow);
+                },
+              );
+            },
+          ),
+          Positioned(
+            left: BlablaXSpace.screenPadding,
+            right: BlablaXSpace.screenPadding,
+            bottom: BlablaXSpace.xxxl,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (_notice != null)
+                  Container(
+                    key: const Key('qrScannerNotice'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: BlablaXSpace.md,
+                      vertical: BlablaXSpace.sm,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _isNotBlablaX
+                          ? Theme.of(context).colorScheme.errorContainer
+                          : Theme.of(context).colorScheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      _notice!,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: _isNotBlablaX
+                            ? Theme.of(context).colorScheme.onErrorContainer
+                            : Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                if (_notice != null) const SizedBox(height: BlablaXSpace.md),
+                Text(
+                  l10n.qrScanHint,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Framed scan area: a blue rounded outline over a dimmed surround,
+/// built from four plain panels around the scan window (no blend
+/// modes, so it renders the same on every device).
+class _ScanFrame extends StatelessWidget {
+  const _ScanFrame({required this.scanWindow});
+
+  final Rect scanWindow;
+
+  @override
+  Widget build(BuildContext context) {
+    const Color dim = Colors.black54;
+    return Stack(
+      children: <Widget>[
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: scanWindow.top,
+          child: const ColoredBox(color: dim),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: scanWindow.bottom,
+          bottom: 0,
+          child: const ColoredBox(color: dim),
+        ),
+        Positioned(
+          left: 0,
+          top: scanWindow.top,
+          width: scanWindow.left,
+          height: scanWindow.height,
+          child: const ColoredBox(color: dim),
+        ),
+        Positioned(
+          left: scanWindow.right,
+          top: scanWindow.top,
+          right: 0,
+          height: scanWindow.height,
+          child: const ColoredBox(color: dim),
+        ),
+        Positioned.fromRect(
+          rect: scanWindow,
+          child: Container(
+            decoration: BoxDecoration(
+              border: Border.all(color: BlablaXColors.blue, width: 2),
+              borderRadius: BorderRadius.circular(16),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

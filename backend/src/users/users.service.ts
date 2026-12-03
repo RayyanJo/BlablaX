@@ -54,5 +54,22 @@ export class UsersService {
     const r = await this.repo.resolveReport(id, status); if (!r) throw new NotFoundException('Report not found'); return r;
   }
   publicView(u: UserRecord) { const { passwordHash: _h, ...rest } = u; return rest; }
+  /**
+   * The QR-safe public profile: ONLY id, displayName, bio, avatarUrl —
+   * NEVER email, phone, role, plan or any other private field. bio /
+   * avatarUrl are omitted entirely when the record has none (the app's
+   * QR scan shows just a name + optional bio/avatar). Used by
+   * GET /users/:id/public.
+   */
+  safePublicView(u: UserRecord): { id: string; displayName: string; bio?: string; avatarUrl?: string } {
+    const out: { id: string; displayName: string; bio?: string; avatarUrl?: string } = { id: u.id, displayName: u.displayName };
+    if (u.bio !== undefined) out.bio = u.bio;
+    if (u.avatarUrl !== undefined) out.avatarUrl = u.avatarUrl;
+    return out;
+  }
+  /** Public profile for any user (QR scan / add-friend): 404 when unknown. */
+  async getPublicProfile(id: string): Promise<{ id: string; displayName: string; bio?: string; avatarUrl?: string }> {
+    const u = await this.repo.findById(id); if (!u) throw new NotFoundException('User not found'); return this.safePublicView(u);
+  }
   private async require(id: string): Promise<UserRecord> { const u = await this.repo.findById(id); if (!u) throw new NotFoundException('User not found'); return u; }
 }

@@ -864,6 +864,26 @@ Base path: `/users`. All endpoints are authenticated unless stated.
 - A user who has blocked the caller, or whom the caller has blocked, may return `404 NOT_FOUND` (to avoid leaking existence) — exact behaviour TBD (§28, Q3).
 - Unknown user: `404 NOT_FOUND`.
 
+### 9.2a Public profile (QR) — `GET /users/{user_id}/public` (implemented 2026-12-04)
+
+The QR-scan / add-friend profile: the minimum needed to show who a scanned code belongs to. Authenticated; any signed-in user may query any user.
+
+**Response — `200 OK`**
+
+```json
+{
+  "id": "019a1f2e-0000-7000-8000-000000000005",
+  "displayName": "Friend",
+  "bio": "Hi there.",
+  "avatarUrl": "https://cdn.blablax.example/avatars/019a1f2e-0000-7000-8000-000000000005.jpg"
+}
+```
+
+**Notes**
+
+- Returns ONLY `id`, `displayName`, `bio`, `avatarUrl`. `bio` / `avatarUrl` are omitted entirely when the user has none. NEVER email, phone, role or plan — unlike `GET /users/{user_id}` (§9.2), which still returns the wider (email-free) record.
+- Unknown user: `404 NOT_FOUND`.
+
 ### 9.3 Search users — `GET /users/search?q={query}`
 
 **Auth:** Authenticated. Cursor pagination (§4.4).
@@ -1065,6 +1085,27 @@ Base path: `/conversations`. A conversation is a 1:1, group, community-channel o
 - Creating a 1:1 conversation with a user who already has one with the caller returns the existing conversation. Whether the status is `200` (existing) or `201` (created) is TBD; clients must handle both.
 - If the target user has blocked the caller, or vice versa: `403 FORBIDDEN` (or `404` — TBD, §28, Q3).
 - `is_e2ee: false` for a 1:1 conversation may be rejected if the product requires E2EE for 1:1 — TBD (§28, Q4).
+
+### 10.4a Create-or-get a 1:1 DM — `POST /conversations/dm` (implemented 2026-12-04)
+
+The QR add-friend endpoint: the concrete implementation of §10.4. Idempotent — scanning the same QR twice never creates a second DM.
+
+**Auth:** Authenticated. `Idempotency-Key` recommended.
+
+**Request**
+
+```json
+{
+  "userId": "019a1f2e-0000-7000-8000-000000000005"
+}
+```
+
+**Response — `201 Created`** when a new DM is created, **`200 OK`** when the DM already exists: the conversation object (§10.1) with `type: "dm"` and exactly the two participants.
+
+**Notes**
+
+- `userId` must be a UUID (validated by the DTO); a self-DM is `400 BAD_REQUEST`; an unknown user is `404 NOT_FOUND`.
+- Only a type-`dm` conversation with exactly those two participants counts as "existing" — a group containing the same two users never satisfies the lookup, so a group never blocks DM creation.
 
 ### 10.5 Create a group conversation — `POST /conversations/group`
 

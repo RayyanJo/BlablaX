@@ -976,6 +976,150 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Last seen {time}'**
   String lastSeen(String time);
+
+  /// No description provided for @myQrCode.
+  ///
+  /// In en, this message translates to:
+  /// **'My QR code'**
+  String get myQrCode;
+
+  /// No description provided for @scanQrCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan QR code'**
+  String get scanQrCode;
+
+  /// No description provided for @shareQrCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Share QR code'**
+  String get shareQrCode;
+
+  /// No description provided for @qrShareFileName.
+  ///
+  /// In en, this message translates to:
+  /// **'blablax-qr.png'**
+  String get qrShareFileName;
+
+  /// No description provided for @qrScanHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Point your camera at a BlablaX QR code'**
+  String get qrScanHint;
+
+  /// No description provided for @qrNotBlablaX.
+  ///
+  /// In en, this message translates to:
+  /// **'This is not a BlablaX code'**
+  String get qrNotBlablaX;
+
+  /// No description provided for @qrUserNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'User not found'**
+  String get qrUserNotFound;
+
+  /// No description provided for @qrCameraDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera access is needed to scan QR codes. Allow camera access in your phone settings and try again.'**
+  String get qrCameraDenied;
+
+  /// No description provided for @qrCameraError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open the camera'**
+  String get qrCameraError;
+
+  /// No description provided for @qrScanFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read that code. Try again.'**
+  String get qrScanFailed;
+
+  /// No description provided for @startChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Start chat'**
+  String get startChat;
+
+  /// No description provided for @contacts.
+  ///
+  /// In en, this message translates to:
+  /// **'Contacts'**
+  String get contacts;
+
+  /// No description provided for @contactsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No contacts yet'**
+  String get contactsEmpty;
+
+  /// No description provided for @contactsEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Add someone by scanning their QR code or entering their BlablaX ID.'**
+  String get contactsEmptyHint;
+
+  /// No description provided for @contactsNoResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No contacts match your search'**
+  String get contactsNoResults;
+
+  /// No description provided for @searchContacts.
+  ///
+  /// In en, this message translates to:
+  /// **'Search contacts'**
+  String get searchContacts;
+
+  /// No description provided for @addContact.
+  ///
+  /// In en, this message translates to:
+  /// **'Add contact'**
+  String get addContact;
+
+  /// No description provided for @addById.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a BlablaX ID'**
+  String get addById;
+
+  /// No description provided for @addByIdHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste a BlablaX user ID or a blablax:// code'**
+  String get addByIdHint;
+
+  /// No description provided for @userIdInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid BlablaX ID'**
+  String get userIdInvalid;
+
+  /// No description provided for @shareInvite.
+  ///
+  /// In en, this message translates to:
+  /// **'Share invite'**
+  String get shareInvite;
+
+  /// No description provided for @inviteText.
+  ///
+  /// In en, this message translates to:
+  /// **'Join me on BlablaX! Add me with my code: {code}'**
+  String inviteText(String code);
+
+  /// No description provided for @contactsNote.
+  ///
+  /// In en, this message translates to:
+  /// **'BlablaX accounts use email, not phone numbers, so contacts here are people you chat with or add by QR code or ID — never matched from your phone\'s address book.'**
+  String get contactsNote;
+
+  /// No description provided for @addedToContacts.
+  ///
+  /// In en, this message translates to:
+  /// **'Added to contacts'**
+  String get addedToContacts;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

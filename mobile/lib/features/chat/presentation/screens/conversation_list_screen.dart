@@ -266,6 +266,12 @@ class _ConversationListScreenState
         title: const Text('BlablaX'),
         actions: <Widget>[
           IconButton(
+            key: const Key('openContactsButton'),
+            icon: const Icon(Icons.people_outline),
+            tooltip: l10n.contacts,
+            onPressed: () => context.push('/contacts'),
+          ),
+          IconButton(
             icon: const Icon(Icons.edit_square),
             tooltip: 'New chat',
             onPressed: _newChat,

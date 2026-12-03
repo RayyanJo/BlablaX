@@ -15,6 +15,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
+import 'package:blablax/features/qr/presentation/screens/qr_scanner_screen.dart';
+import 'package:blablax/features/qr/presentation/widgets/my_qr_card.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 
@@ -281,6 +283,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           )
                         : Text(l10n.save),
                   ),
+                  // My QR code + scan: friend-adding lives on the
+                  // Profile tab. The QR section only renders for a
+                  // signed-in user (user == null shows nothing here —
+                  // the screen already shows the loading spinner then).
+                  if (user != null) ...<Widget>[
+                    const SizedBox(height: BlablaXSpace.xxl),
+                    MyQrCard(
+                      userId: user.id,
+                      displayName: name.isEmpty ? l10n.profile : name,
+                    ),
+                    const SizedBox(height: BlablaXSpace.md),
+                    OutlinedButton.icon(
+                      key: const Key('profileScanQrButton'),
+                      onPressed: () => QrScannerScreen.open(context),
+                      icon: const Icon(Icons.qr_code_scanner),
+                      label: Text(l10n.scanQrCode),
+                    ),
+                  ],
                 ],
               ),
             ),

@@ -62,6 +62,13 @@ export interface UserRepository {
 export interface ConversationRepository {
   create(input: { createdBy: string; type: ConversationType; title?: string; participants: Participant[] }): Promise<Conversation>;
   get(id: string): Promise<Conversation | undefined>;
+  /**
+   * The 1:1 DM between two users, if one exists: type 'dm' with EXACTLY
+   * those two participants. A group (or channel) containing the same
+   * two users is never returned. Undefined when no such DM exists.
+   * Used by the idempotent create-or-get DM endpoint (QR add-friend).
+   */
+  findDmByParticipants(userIdA: string, userIdB: string): Promise<Conversation | undefined>;
   listForUser(userId: string): Promise<Conversation[]>;
   isParticipant(id: string, userId: string): Promise<boolean>;
   addParticipant(id: string, userId: string, role: Participant['role']): Promise<Conversation | undefined>;

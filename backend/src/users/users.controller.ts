@@ -22,6 +22,7 @@ export class UsersController {
     const lastSeen = online ? null : await this.presence.lastSeenAt(id);
     return { userId: id, online, lastSeenAt: lastSeen ? lastSeen.toISOString() : null };
   }
+  @Get(':id/public') async publicProfile(@Param('id') id: string) { return this.users.getPublicProfile(id); }
   @Get(':id') async get(@Param('id') id: string) { const u = await this.users.findById(id); return u ? this.users.publicView(u) : { error: 'not found' }; }
   @Post('block') block(@CurrentUser('sub') id: string, @Body() dto: BlockDto) { return this.users.block(id, dto.targetUserId, dto.reason); }
   @Post('report') report(@CurrentUser('sub') id: string, @Body() dto: BlockDto) { return this.users.report(id, dto.targetUserId, dto.reason || 'reported'); }
