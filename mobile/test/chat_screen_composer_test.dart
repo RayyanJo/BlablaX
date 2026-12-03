@@ -285,11 +285,13 @@ void main() {
       (WidgetTester tester) async {
     await _pumpChatScreen(tester, repository, socket);
 
-    // Minimal icons: emoji + "+" on one side, mic + Send on the other.
-    // No separate camera button (it was only a stub); "+" is attach.
+    // Minimal icons: emoji + "+" on one side, camera + mic + Send on
+    // the other. The camera button is back in the row (round 4, at
+    // Ibrahim's request) — it says "coming soon" instead of pretending
+    // to capture (see the camera test below); "+" is attach.
     expect(find.byIcon(Icons.emoji_emotions_outlined), findsOneWidget);
     expect(find.byIcon(Icons.add), findsOneWidget);
-    expect(find.byIcon(Icons.camera_alt_outlined), findsNothing);
+    expect(find.byIcon(Icons.camera_alt_outlined), findsOneWidget);
     expect(find.byIcon(Icons.mic_outlined), findsOneWidget);
     expect(find.byIcon(Icons.send_rounded), findsOneWidget);
 
@@ -298,6 +300,21 @@ void main() {
     final double fieldWidth =
         tester.getSize(find.byType(TextField)).width;
     expect(fieldWidth, greaterThan(500));
+  });
+
+  testWidgets('camera button is visible and honestly says coming soon',
+      (WidgetTester tester) async {
+    await _pumpChatScreen(tester, repository, socket);
+
+    await tester.tap(find.byIcon(Icons.camera_alt_outlined));
+    await _settle(tester);
+
+    // The button is back in the row but must not pretend to work:
+    // real camera / photo sending arrives with the media step.
+    expect(
+      find.text('Camera coming soon — with photo sending'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('pill radius is identical at one line and seven lines',

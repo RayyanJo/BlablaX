@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:blablax/core/storage/composer_draft_store.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/markdown_strip.dart';
@@ -38,12 +39,33 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
   final ComposerDraftStore _draftStore = const ComposerDraftStore();
   Timer? _draftSaveTimer;
 
+  /// Message being replied to (round 4, item 38 — Reply): the next
+  /// sent message quotes it, and a preview strip above the composer
+  /// shows what is being answered until it is sent or cancelled.
+  AiChatMessage? _replyTo;
+
+  /// The user's own message being edited (round 4, item 38 — Edit):
+  /// its text is prefilled in the composer, and sending resends the
+  /// edited prompt (replacing the old prompt and its reply) instead
+  /// of appending a new turn.
+  AiChatMessage? _editingMessage;
+
+  /// The chat notifier, captured in [initState]: `ref` cannot be used
+  /// in [dispose] ("Cannot use ref after the widget was disposed"),
+  /// and dispose is where the dialogue is persisted on exit.
+  late final AiChatNotifier _aiChatNotifier;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _aiChatNotifier = ref.read(aiChatProvider.notifier);
     _controller.addListener(_onInputChanged);
     unawaited(_restoreDraft());
+    // Round 4, item 36: the dialogue is no longer memory-only — the
+    // saved conversation is restored on open, so leaving the app
+    // (or restarting it) no longer deletes it.
+    unawaited(_aiChatNotifier.restoreHistory());
   }
 
   @override
@@ -118,9 +140,150 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
     unawaited(
       _draftStore.save(ComposerDraftStore.aiChatKey, _controller.text),
     );
+    // Round 4, item 36: persist the dialogue now, so a fast exit
+    // still keeps it (the provider also saves on every completed turn
+    // and debounced while streaming). Uses the notifier captured in
+    // initState — `ref` is unusable here (see [_aiChatNotifier]).
+    // Best-effort only: a save that fails (or a notifier already
+    // disposed with its container) must never crash screen teardown.
+    unawaited(() async {
+      try {
+        await _aiChatNotifier.saveHistoryNow();
+      } catch (_) {
+        // Persistence is best-effort; the dialogue stays in memory.
+      }
+    }());
     _controller.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  bool get _isArabic =>
+      Localizations.localeOf(context).languageCode == 'ar';
+
+  /// Long-press / swipe action menu (round 4, item 38 — replaces the
+  /// round-3 long-press = copy-only behaviour), same ListTile sheet
+  /// pattern as the regular chat's long-press menu. No dead items:
+  /// Edit is only offered for the user's own messages — it never
+  /// appears on an assistant reply. Forward uses the system share
+  /// sheet for now (in-app forward to another BlablaX chat needs a
+  /// conversation picker that does not exist yet — recorded follow-up).
+  /// Error bubbles have no content to act on and get no menu.
+  Future<void> _showMessageActions(AiChatMessage message) async {
+    if (message.hasError) return;
+    final bool isUser = message.role == AiMessageRole.user;
+    final String displayText = isUser
+        ? message.content
+        : stripMarkdownSymbols(message.content);
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              ListTile(
+                leading: const Icon(Icons.reply),
+                title: Text(_isArabic ? 'رد' : 'Reply'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  setState(() {
+                    _editingMessage = null;
+                    _replyTo = message;
+                  });
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.share_outlined),
+                title: Text(_isArabic ? 'إعادة توجيه' : 'Forward'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_shareText(displayText));
+                },
+              ),
+              if (isUser && !message.isStreaming)
+                ListTile(
+                  leading: const Icon(Icons.edit_outlined),
+                  title: Text(_isArabic ? 'تعديل' : 'Edit'),
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    setState(() {
+                      _replyTo = null;
+                      _editingMessage = message;
+                      _controller.text = message.content;
+                    });
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.copy_outlined),
+                title: Text(_isArabic ? 'نسخ' : 'Copy'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_copyText(context, displayText));
+                },
+              ),
+              ListTile(
+                leading: Icon(
+                  Icons.delete_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                title: Text(
+                  _isArabic ? 'حذف' : 'Delete',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  // Deleting a message that is being replied to or
+                  // edited clears that pending state too.
+                  setState(() {
+                    if (_replyTo?.id == message.id) _replyTo = null;
+                    if (_editingMessage?.id == message.id) {
+                      _editingMessage = null;
+                      _controller.clear();
+                    }
+                  });
+                  unawaited(_deleteMessage(message));
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Forwards the message text through the system share sheet (any
+  /// app / person). The sheet failing (e.g. no share target) is
+  /// reported, never silently swallowed.
+  Future<void> _shareText(String text) async {
+    try {
+      await Share.share(text);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _isArabic ? 'تعذّرت المشاركة' : 'Could not share',
+          ),
+        ),
+      );
+    }
+  }
+
+  /// Deletes one message (user or AI reply alike) and confirms. The
+  /// provider removes it from the persisted history too, so it never
+  /// comes back after a restart (round 4, item 38b).
+  Future<void> _deleteMessage(AiChatMessage message) async {
+    await ref.read(aiChatProvider.notifier).deleteMessage(message.id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(_isArabic ? 'تم الحذف' : 'Deleted'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   @override
@@ -168,6 +331,10 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
               ref.read(aiChatProvider.notifier).newChat();
               _controller.clear();
               _draftSaveTimer?.cancel();
+              setState(() {
+                _replyTo = null;
+                _editingMessage = null;
+              });
               unawaited(_draftStore.clear(ComposerDraftStore.aiChatKey));
             },
           ),
@@ -193,8 +360,11 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
                   controller: _scrollController,
                   padding: const EdgeInsets.all(16),
                   itemCount: messages.length,
-                  itemBuilder: (context, index) =>
-                      _MessageBubble(message: messages[index]),
+                  itemBuilder: (context, index) => _MessageBubble(
+                    message: messages[index],
+                    onOpenActions: () =>
+                        _showMessageActions(messages[index]),
+                  ),
                 );
               },
             ),
@@ -228,6 +398,31 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
               );
             },
           ),
+          // Reply / edit preview strip above the composer (round 4,
+          // item 38): shows what is being answered, or which prompt is
+          // being edited, until it is sent or cancelled.
+          if (_editingMessage != null || _replyTo != null)
+            _ReplyEditPreview(
+              label: _editingMessage != null
+                  ? (_isArabic ? 'تعديل' : 'Edit')
+                  : (_isArabic ? 'رد' : 'Reply'),
+              senderName: _editingMessage != null
+                  ? (_isArabic ? 'أنت' : 'You')
+                  : (_replyTo!.role == AiMessageRole.user
+                      ? (_isArabic ? 'أنت' : 'You')
+                      : (_isArabic ? 'الذكاء الاصطناعي' : 'BlablaX AI')),
+              text: _editingMessage?.content ?? _replyTo!.content,
+              onCancel: () {
+                // Cancelling an edit clears the prefilled composer
+                // text; cancelling a reply keeps whatever was typed.
+                final bool wasEditing = _editingMessage != null;
+                setState(() {
+                  _replyTo = null;
+                  _editingMessage = null;
+                  if (wasEditing) _controller.clear();
+                });
+              },
+            ),
           _InputBar(
             controller: _controller,
             enabled: effectiveModelId != null,
@@ -240,7 +435,13 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
                 return;
               }
               final text = _controller.text;
+              final AiChatMessage? editing = _editingMessage;
+              final AiChatMessage? replyTo = _replyTo;
               _controller.clear();
+              setState(() {
+                _replyTo = null;
+                _editingMessage = null;
+              });
               // Sent: the draft is gone, and the user's own message (and
               // the reply that follows) must be visible even when the
               // user had scrolled up to read older replies.
@@ -249,11 +450,23 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
               WidgetsBinding.instance.addPostFrameCallback(
                 (_) => _scrollToBottom(),
               );
-              await ref.read(aiChatProvider.notifier).sendMessage(
-                    content: text,
-                    modelId: modelId,
-                    agentId: widget.agentId,
-                  );
+              if (editing != null) {
+                // Edited prompt: the old prompt and its reply are
+                // replaced by the new exchange (see editAndResend).
+                await ref.read(aiChatProvider.notifier).editAndResend(
+                      messageId: editing.id,
+                      content: text,
+                      modelId: modelId,
+                      agentId: widget.agentId,
+                    );
+              } else {
+                await ref.read(aiChatProvider.notifier).sendMessage(
+                      content: text,
+                      modelId: modelId,
+                      agentId: widget.agentId,
+                      replyTo: replyTo,
+                    );
+              }
               // The stream reports no usage, so refresh the usage
               // footer after a reply so a successful message updates
               // the counter instead of it staying at "0 / 0".
@@ -266,13 +479,28 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
   }
 }
 
-class _MessageBubble extends StatelessWidget {
-  const _MessageBubble({required this.message});
+class _MessageBubble extends StatefulWidget {
+  const _MessageBubble({required this.message, required this.onOpenActions});
 
   final AiChatMessage message;
 
+  /// Opens the long-press action menu (Reply / Forward / Edit /
+  /// Copy / Delete) — from a long-press or a horizontal swipe.
+  final VoidCallback onOpenActions;
+
+  @override
+  State<_MessageBubble> createState() => _MessageBubbleState();
+}
+
+class _MessageBubbleState extends State<_MessageBubble> {
+  /// Accumulated horizontal drag distance for the current swipe:
+  /// a swipe past the threshold opens the action menu. Reset on
+  /// every new drag so a slow drift never opens it by accident.
+  double _dragDx = 0;
+
   @override
   Widget build(BuildContext context) {
+    final AiChatMessage message = widget.message;
     final isUser = message.role == AiMessageRole.user;
     final alignment =
         isUser ? CrossAxisAlignment.end : CrossAxisAlignment.start;
@@ -290,15 +518,25 @@ class _MessageBubble extends StatelessWidget {
                 ? message.content
                 : stripMarkdownSymbols(message.content));
 
-    // Long-press anywhere on the bubble copies its text (round 3,
-    // item 28); assistant replies also get a visible copy button, so
-    // the action is discoverable without knowing the gesture.
-    // (Forwarding to another chat is NOT in this round: it needs a
-    // conversation / contact picker that does not exist yet.)
+    // Long-press opens the action menu (round 4, item 38 — it used
+    // to copy-only); so does a left/right swipe past ~60 px, in
+    // either direction. Error bubbles have no content to act on and
+    // get neither gesture. The horizontal recogniser never fights
+    // the list's vertical scrolling: vertical drags stay with the
+    // list, horizontal ones come here.
     return GestureDetector(
-      onLongPress: message.hasError
-          ? null
-          : () => _copyText(context, displayText),
+      onLongPress: message.hasError ? null : widget.onOpenActions,
+      onHorizontalDragStart: (_) => _dragDx = 0,
+      onHorizontalDragUpdate: (DragUpdateDetails details) {
+        _dragDx += details.delta.dx;
+      },
+      onHorizontalDragEnd: (_) {
+        if (!message.hasError && _dragDx.abs() >= 60) {
+          widget.onOpenActions();
+        }
+        _dragDx = 0;
+      },
+      onHorizontalDragCancel: () => _dragDx = 0,
       child: Column(
       crossAxisAlignment: alignment,
       children: [
@@ -343,7 +581,43 @@ class _MessageBubble extends StatelessWidget {
             // plain Text, so "**bold**" / "#" / backticks would
             // otherwise show up as literal symbols. The user's own text
             // is shown exactly as typed.
-            child: _DirectionalText(displayText),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Reply quote (round 4, item 38): the message this one
+                // answers, as a short excerpt above the text.
+                if (message.replyToExcerpt != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.only(left: 8),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(
+                          color: isUser
+                              ? Colors.white.withOpacity(0.7)
+                              : BlablaXColors.teal,
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                    child: _DirectionalText(
+                      message.replyToExcerpt!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isUser
+                            ? Colors.white.withOpacity(0.85)
+                            : Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withOpacity(0.65),
+                      ),
+                      maxLines: 2,
+                    ),
+                  ),
+                _DirectionalText(displayText),
+              ],
+            ),
           ),
         ),
         if (!isUser && !message.hasError)
@@ -403,16 +677,95 @@ Future<void> _copyText(BuildContext context, String text) async {
 /// with no direction of its own). Falls back to the ambient direction
 /// when the text has no strong character.
 class _DirectionalText extends StatelessWidget {
-  const _DirectionalText(this.text);
+  const _DirectionalText(this.text, {this.style, this.maxLines});
 
   final String text;
+  final TextStyle? style;
+  final int? maxLines;
 
   @override
   Widget build(BuildContext context) {
     return Directionality(
       textDirection:
           detectTextDirection(text) ?? Directionality.of(context),
-      child: Text(text),
+      child: Text(
+        text,
+        style: style,
+        maxLines: maxLines,
+        overflow: maxLines == null ? null : TextOverflow.ellipsis,
+      ),
+    );
+  }
+}
+
+/// Quote/edit preview strip above the composer while replying to, or
+/// editing, a message (round 4, item 38 — same pattern as the regular
+/// chat's composer preview). Cancelling an edit clears the prefilled
+/// composer text; cancelling a reply keeps whatever was typed.
+class _ReplyEditPreview extends StatelessWidget {
+  const _ReplyEditPreview({
+    required this.label,
+    required this.senderName,
+    required this.text,
+    required this.onCancel,
+  });
+
+  final String label;
+  final String senderName;
+  final String text;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: BlablaXSpace.md,
+        vertical: BlablaXSpace.xs,
+      ),
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          Icon(
+            Icons.reply,
+            size: 18,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(width: BlablaXSpace.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  '$label · $senderName',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                ),
+                Text(
+                  text.replaceAll(RegExp(r'\s+'), ' ').trim(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.close, size: 18),
+            tooltip: 'Cancel',
+            visualDensity: VisualDensity.compact,
+            onPressed: onCancel,
+          ),
+        ],
+      ),
     );
   }
 }

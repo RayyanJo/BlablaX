@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:blablax/core/storage/ai_chat_history_store.dart';
 import 'package:blablax/features/ai/data/models/ai_models.dart';
 import 'package:blablax/features/ai/data/repositories/ai_repository.dart';
 import 'package:blablax/features/ai/presentation/providers/ai_provider.dart';
@@ -44,7 +45,7 @@ class _FakeAiRepository implements AiRepository {
     required String modelId,
     required List<AiChatMessage> history,
     String? agentId,
-  }) =>
+}) =>
       const Stream<String>.empty();
 
   @override
@@ -284,5 +285,62 @@ void main() {
       find.text('second fresh reply at the bottom — and it keeps growing'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a saved AI dialogue is restored after a restart',
+      (WidgetTester tester) async {
+    // Round 4, item 36: leaving the app used to delete the whole
+    // dialogue — it lived only in the provider's memory. Seed the
+    // persisted history, then open the screen twice with a fresh
+    // provider container each time (a simulated restart): the
+    // dialogue must be there both times.
+    const AiChatHistoryStore store = AiChatHistoryStore();
+    await store.save(<AiChatMessage>[
+      _message('u1', AiMessageRole.user, 'what is the capital of France?'),
+      _message('a1', AiMessageRole.assistant, 'Paris.'),
+    ]);
+
+    final _FakeAiRepository repository = _FakeAiRepository();
+    final ProviderContainer first = _containerWith(repository);
+    addTearDown(first.dispose);
+    await _pumpAiChatScreen(tester, first);
+    expect(find.text('what is the capital of France?'), findsOneWidget);
+    expect(find.text('Paris.'), findsOneWidget);
+
+    // "Restart": a brand-new container (empty in-memory state) over
+    // the same saved preferences. The old screen is unmounted first:
+    // pumping a new tree over the old one would reuse the screen's
+    // element (same widget type, same position), so its initState —
+    // where the restore runs — would never fire again.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    final ProviderContainer second = _containerWith(repository);
+    addTearDown(second.dispose);
+    await _pumpAiChatScreen(tester, second);
+    expect(find.text('what is the capital of France?'), findsOneWidget);
+    expect(find.text('Paris.'), findsOneWidget);
+  });
+
+  testWidgets('new chat clears the persisted history',
+      (WidgetTester tester) async {
+    const AiChatHistoryStore store = AiChatHistoryStore();
+    await store.save(<AiChatMessage>[
+      _message('u1', AiMessageRole.user, 'old question'),
+      _message('a1', AiMessageRole.assistant, 'old answer'),
+    ]);
+
+    final _FakeAiRepository repository = _FakeAiRepository();
+    final ProviderContainer container = _containerWith(repository);
+    addTearDown(container.dispose);
+    await _pumpAiChatScreen(tester, container);
+    expect(find.text('old question'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.add_comment_outlined));
+    await tester.pumpAndSettle();
+
+    expect(find.text('old question'), findsNothing);
+    // Without the clear, the old dialogue would be restored on the
+    // next launch.
+    expect(await store.load(), isEmpty);
   });
 }

@@ -130,6 +130,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Whether the emoji/sticker picker panel is open below the composer.
   bool _emojiPickerVisible = false;
 
+  /// Whether the picker panel is actually on screen right now. The
+  /// flag alone is not enough: a voice-note review draft hides the
+  /// panel (see build) while the flag stays true, and gating Back on
+  /// the flag alone then swallows the first Back press with nothing
+  /// visibly happening — the round-4 regression path (a picker opened
+  /// before a voice note was recorded leaves `canPop` false while no
+  /// picker is visible). Everything that decides on the picker —
+  /// Back handling, the composer's keyboard icon, the panel itself —
+  /// reads this getter, never the raw flag.
+  bool get _isEmojiPickerOpen =>
+      _emojiPickerVisible && _draftVoicePath == null;
+
   @override
   void initState() {
     super.initState();
@@ -190,8 +202,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// is unfocused, so the two never fight for the space above the
   /// composer.
   void _onComposerFocusChanged() {
-    if (_composerFocusNode.hasFocus && _emojiPickerVisible) {
-      setState(() => _emojiPickerVisible = false);
+    if (_composerFocusNode.hasFocus && _isEmojiPickerOpen) {
+      _closeEmojiPicker(focusComposer: false);
     }
   }
 
@@ -199,7 +211,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Opening it hides the keyboard; closing it re-focuses the composer
   /// so the keyboard comes back.
   void _toggleEmojiPicker() {
-    if (_emojiPickerVisible) {
+    if (_isEmojiPickerOpen) {
       _closeEmojiPicker();
     } else {
       _composerFocusNode.unfocus();
@@ -373,6 +385,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
+  /// Camera button (round 4 — restored at Ibrahim's request, 2026-12-03).
+  /// Round 3 removed it as a dead stub; he wants it visible in the row
+  /// (WhatsApp layout). It must NOT pretend to work: tapping it says
+  /// plainly that camera / photo sending arrives with the media step
+  /// (Backblaze B2, batch B). No picker is opened, no fake capture.
+  void _camera() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _isArabic
+              ? 'الكاميرا قريباً — مع إرسال الصور'
+              : 'Camera coming soon — with photo sending',
+        ),
+      ),
+    );
+  }
+
   /// Tap the mic to start recording; tap again to stop and review.
   /// Stopping never sends: the recording becomes a draft with playback,
   /// Send and Delete. Short recordings (< 1 s) are discarded.
@@ -443,6 +472,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _draftVoicePath = path;
       _draftVoiceSeconds = seconds;
       _isReviewPlaying = false;
+      // The review bar replaces the composer and hides the picker
+      // panel: clear the flag too, so Back is never gated on a panel
+      // that is no longer on screen (round-4 regression path).
+      _emojiPickerVisible = false;
     });
   }
 
@@ -877,11 +910,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final int? disappearingSeconds = conversation?.disappearingSeconds;
 
     // Back closes the emoji picker first (WhatsApp behaviour) instead
-    // of leaving the chat while it is open.
+    // of leaving the chat while it is open. `canPop` reads whether
+    // the panel is actually on screen (see [_isEmojiPickerOpen]), not
+    // the raw flag: gating on the flag alone swallowed the first Back
+    // press whenever the panel was hidden for another reason (a
+    // voice-note review draft) while the flag stayed true.
     return PopScope(
-      canPop: !_emojiPickerVisible,
+      canPop: !_isEmojiPickerOpen,
       onPopInvokedWithResult: (bool didPop, Object? result) {
-        if (!didPop && _emojiPickerVisible) {
+        if (!didPop && _isEmojiPickerOpen) {
           _closeEmojiPicker(focusComposer: false);
         }
       },
@@ -1108,15 +1145,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
               focusNode: _composerFocusNode,
               isRecording: _isRecording,
               recordSeconds: _recordSeconds,
-              isEmojiPickerVisible: _emojiPickerVisible,
+              isEmojiPickerVisible: _isEmojiPickerOpen,
               onSend: _send,
               onAttach: _attach,
+              onCamera: _camera,
               onToggleEmoji: _toggleEmojiPicker,
               onToggleRecording: _toggleRecording,
             ),
           // Emoji / sticker picker panel (WhatsApp-style), below the
           // composer. Hidden while a voice draft is being reviewed.
-          if (_emojiPickerVisible && _draftVoicePath == null)
+          if (_isEmojiPickerOpen)
             EmojiPickerPanel(
               controller: _messageController,
               onClose: _closeEmojiPicker,
@@ -1206,13 +1244,15 @@ class _ComposerPreview extends StatelessWidget {
 /// Layout (round 3, items 30–32, reference: the Muse app's own composer
 /// the user types in, with WhatsApp's button layout): a clean,
 /// fully-rounded pill with minimal icons — emoji + "+" attach on one
-/// side, mic + Send on the other — generous padding and vertically
-/// centred text, so the pill is as wide as possible for reading/writing.
+/// side, camera + mic + Send on the other — generous padding and
+/// vertically centred text, so the pill is as wide as possible for
+/// reading/writing.
 /// The emoji button opens the emoji/sticker picker panel below the
 /// composer (stickers live there as a coming-soon tab until the sticker
-/// feature lands); there is deliberately no separate camera button (it
-/// was only a "Not implemented yet" stub) — "+" is the attach entry
-/// point and camera can return inside an attach sheet.
+/// feature lands); the camera button is visible in the row at Ibrahim's
+/// request (round 4) but honestly says "coming soon" until camera /
+/// photo sending lands with the media step (batch B) — it never
+/// pretends to capture anything.
 /// The pill keeps a FIXED 28 px radius ([BlablaXRadius.composerRadius])
 /// at every height with [Clip.antiAlias] — a height-growing stadium
 /// radius made the text block's corners sit at a different distance
@@ -1226,6 +1266,7 @@ class _InputBar extends StatefulWidget {
     required this.isEmojiPickerVisible,
     required this.onSend,
     required this.onAttach,
+    required this.onCamera,
     required this.onToggleEmoji,
     required this.onToggleRecording,
   });
@@ -1243,6 +1284,10 @@ class _InputBar extends StatefulWidget {
   final bool isEmojiPickerVisible;
   final VoidCallback onSend;
   final VoidCallback onAttach;
+
+  /// Camera button: visible in the row, honestly "coming soon" until
+  /// the media step (see [_ChatScreenState._camera]).
+  final VoidCallback onCamera;
   final VoidCallback onToggleEmoji;
   final VoidCallback onToggleRecording;
 
@@ -1343,6 +1388,12 @@ class _InputBarState extends State<_InputBar> {
                   ),
                 ),
               ),
+            ),
+            const SizedBox(width: BlablaXSpace.xs),
+            _ComposerIconButton(
+              icon: Icons.camera_alt_outlined,
+              tooltip: 'Camera',
+              onPressed: widget.onCamera,
             ),
             const SizedBox(width: BlablaXSpace.xs),
             _ComposerIconButton(

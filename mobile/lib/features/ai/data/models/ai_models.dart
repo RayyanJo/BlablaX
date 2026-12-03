@@ -181,6 +181,8 @@ class AiChatMessage {
     required this.createdAt,
     this.isStreaming = false,
     this.hasError = false,
+    this.replyToId,
+    this.replyToExcerpt,
   });
 
   factory AiChatMessage.fromJson(Map<String, dynamic> json) {
@@ -199,6 +201,11 @@ class AiChatMessage {
       createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0),
       isStreaming: json['isStreaming'] as bool? ?? false,
+      // Reply quote (round 4, item 38): tolerant of older saves that
+      // have neither field — a missing quote is just "no quote".
+      replyToId: json['replyToId'] as String? ?? json['reply_to_id'] as String?,
+      replyToExcerpt:
+          json['replyToExcerpt'] as String? ?? json['reply_to_excerpt'] as String?,
     );
   }
 
@@ -211,6 +218,13 @@ class AiChatMessage {
   final bool isStreaming;
   final bool hasError;
 
+  /// The message this one replies to (round 4, item 38 — Reply quotes
+  /// the message in the follow-up). Only the id and a short excerpt
+  /// are kept, so the quote still renders if the original is later
+  /// deleted. Null for a message that is not a reply.
+  final String? replyToId;
+  final String? replyToExcerpt;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'role': role.name,
@@ -219,6 +233,8 @@ class AiChatMessage {
         'tokenUsage': tokenUsage,
         'createdAt': createdAt.toIso8601String(),
         'isStreaming': isStreaming,
+        'replyToId': replyToId,
+        'replyToExcerpt': replyToExcerpt,
       };
 
   AiChatMessage copyWith({
@@ -230,6 +246,8 @@ class AiChatMessage {
     DateTime? createdAt,
     bool? isStreaming,
     bool? hasError,
+    String? replyToId,
+    String? replyToExcerpt,
   }) =>
       AiChatMessage(
         id: id ?? this.id,
@@ -240,6 +258,8 @@ class AiChatMessage {
         createdAt: createdAt ?? this.createdAt,
         isStreaming: isStreaming ?? this.isStreaming,
         hasError: hasError ?? this.hasError,
+        replyToId: replyToId ?? this.replyToId,
+        replyToExcerpt: replyToExcerpt ?? this.replyToExcerpt,
       );
 }
 
