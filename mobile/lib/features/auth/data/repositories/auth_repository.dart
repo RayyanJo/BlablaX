@@ -57,6 +57,12 @@ abstract class AuthRepository {
   /// The backend has no `GET /auth/me`; the equivalent is `GET /users/me`
   /// (`backend/src/users/users.controller.ts`).
   Future<UserModel> getCurrentUser();
+
+  /// Updates the signed-in user's profile (`PATCH /users/me`, body:
+  /// `displayName` ≤ 100 chars, `bio` ≤ 500 chars, `avatarUrl`).
+  /// Only non-null fields are sent. Returns the updated user as the
+  /// backend stored it.
+  Future<UserModel> updateProfile({String? displayName, String? bio});
 }
 
 class AuthRepositoryImpl implements AuthRepository {
@@ -215,6 +221,24 @@ class AuthRepositoryImpl implements AuthRepository {
     try {
       final Response<Map<String, dynamic>> res =
           await _dio.get<Map<String, dynamic>>('/users/me');
+      return UserModel.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<UserModel> updateProfile({String? displayName, String? bio}) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.patch<Map<String, dynamic>>(
+        '/users/me',
+        data: <String, dynamic>{
+          if (displayName != null) 'displayName': displayName,
+          if (bio != null) 'bio': bio,
+        },
+        options: _authOptions,
+      );
       return UserModel.fromJson(res.data ?? <String, dynamic>{});
     } on DioException catch (e) {
       throw _mapError(e);

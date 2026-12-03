@@ -56,6 +56,10 @@ flutter:
   assets:
     - assets/images/
     - assets/icons/
+    # Short bundled UI sounds (typing click, send swoosh, received ding,
+    # dolphin whoosh). Generated WAVs, <1 s each — see
+    # features/settings/data/sound_service.dart.
+    - assets/sounds/
     # .env holds the backend URLs only (no secrets). CI generates it before
     # the build (see .github/workflows/android-apk.yml); locally copy
     # .env.example. main.dart continues with placeholder defaults when the

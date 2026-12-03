@@ -13,6 +13,7 @@ import 'package:blablax/shared/widgets/premium_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/models/message.dart';
 import '../providers/chat_provider.dart';
+import '../widgets/conversation_picker.dart';
 import '../widgets/dolphin_widgets.dart';
 
 /// One cached backend search result (Council proposal 1: cache recent
@@ -117,8 +118,7 @@ class _ConversationListScreenState
 
   Future<void> _runServerSearch(String normalizedQuery) async {
     final _CachedSearch? cached = _searchCache[normalizedQuery];
-    if (cached != null &&
-        DateTime.now().difference(cached.at).inSeconds < 60) {
+    if (cached != null && DateTime.now().difference(cached.at).inSeconds < 60) {
       if (!mounted) return;
       setState(() => _serverResults = cached.results);
       return;
@@ -128,8 +128,7 @@ class _ConversationListScreenState
       final List<Message> results = await ref
           .read(chatRepositoryProvider)
           .searchMessages(normalizedQuery);
-      _searchCache[normalizedQuery] =
-          _CachedSearch(results, DateTime.now());
+      _searchCache[normalizedQuery] = _CachedSearch(results, DateTime.now());
       if (!mounted) return;
       setState(() {
         _serverResults = results;
@@ -149,13 +148,18 @@ class _ConversationListScreenState
     _onQueryChanged(suggestion);
   }
 
-  void _newChat() {
-    // TODO: new-chat flow (pick a contact / start a DM) is not implemented
-    // yet — there is no contact-picker screen or user-search endpoint wired
-    // in this feature. Show that honestly instead of opening a fake chat.
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Not implemented yet')),
+  /// New chat (item 25): the pen icon used to be a dead stub ("Not
+  /// implemented yet"). It now opens the shared conversation picker —
+  /// pick a chat to open it. Starting a brand-new DM with a person who
+  /// has no conversation yet still needs a user-search endpoint (the
+  /// backend has none), so that part stays honestly out of reach.
+  Future<void> _newChat() async {
+    final Conversation? picked = await ConversationPickerSheet.show(
+      context,
+      mode: ConversationPickerMode.open,
     );
+    if (picked == null || !mounted) return;
+    context.push('/chat/${picked.id}');
   }
 
   /// Long-press actions for one conversation tile: Archive. Archiving
@@ -200,9 +204,8 @@ class _ConversationListScreenState
   }
 
   Widget _avatar(Conversation conversation) {
-    final String title = conversation.title.isEmpty
-        ? 'BlablaX'
-        : conversation.title;
+    final String title =
+        conversation.title.isEmpty ? 'BlablaX' : conversation.title;
     // Gradient ring marks unread conversations; no online dot is shown
     // because presence is not part of the Conversation model yet.
     return PremiumAvatar(
@@ -221,7 +224,13 @@ class _ConversationListScreenState
     }
     if (diff.inDays < 7) {
       const List<String> days = <String>[
-        'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun',
+        'Mon',
+        'Tue',
+        'Wed',
+        'Thu',
+        'Fri',
+        'Sat',
+        'Sun',
       ];
       return days[updatedAt.weekday - 1];
     }
@@ -284,17 +293,18 @@ class _ConversationListScreenState
               ),
             ),
           ),
-          if (_query.isNotEmpty) _SearchSuggestions(
-            suggestions: _suggestions,
-            recentSearches: _recentSearches,
-            serverResults: visibleServerResults,
-            serverSearching: _serverSearching,
-            onSuggestionTap: _applySuggestion,
-            onResultTap: (Message message) {
-              _saveRecentSearch(_query);
-              context.push('/chat/${message.conversationId}');
-            },
-          ),
+          if (_query.isNotEmpty)
+            _SearchSuggestions(
+              suggestions: _suggestions,
+              recentSearches: _recentSearches,
+              serverResults: visibleServerResults,
+              serverSearching: _serverSearching,
+              onSuggestionTap: _applySuggestion,
+              onResultTap: (Message message) {
+                _saveRecentSearch(_query);
+                context.push('/chat/${message.conversationId}');
+              },
+            ),
           Expanded(
             child: RefreshIndicator(
               onRefresh: () =>
@@ -329,9 +339,8 @@ class _ConversationListScreenState
                     const SizedBox(height: 16),
                     Center(
                       child: FilledButton(
-                        onPressed: () => ref
-                            .read(conversationsProvider.notifier)
-                            .refresh(),
+                        onPressed: () =>
+                            ref.read(conversationsProvider.notifier).refresh(),
                         child: const Text('Retry'),
                       ),
                     ),
@@ -387,7 +396,7 @@ class _ConversationListScreenState
                         return ListTile(
                           leading: CircleAvatar(
                             backgroundColor:
-                                BlablaXColors.violet.withOpacity(0.15),
+                                BlablaXColors.blue.withOpacity(0.15),
                             child: const Icon(
                               Icons.star,
                               color: BlablaXColors.starGold,
@@ -402,18 +411,17 @@ class _ConversationListScreenState
                         return ListTile(
                           leading: CircleAvatar(
                             backgroundColor:
-                                BlablaXColors.violet.withOpacity(0.15),
+                                BlablaXColors.blue.withOpacity(0.15),
                             child: const Icon(
                               Icons.archive_outlined,
-                              color: BlablaXColors.violet,
+                              color: BlablaXColors.blue,
                             ),
                           ),
                           title: Text(l10n.archived),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: <Widget>[
-                              if (archivedCount != null &&
-                                  archivedCount > 0)
+                              if (archivedCount != null && archivedCount > 0)
                                 Text(
                                   '$archivedCount',
                                   style: TextStyle(
@@ -430,8 +438,8 @@ class _ConversationListScreenState
                           onTap: () => context.push('/archived'),
                         );
                       }
-                      final Conversation conversation = filtered[
-                          _query.isEmpty ? index - 2 : index];
+                      final Conversation conversation =
+                          filtered[_query.isEmpty ? index - 2 : index];
                       final Message? last = conversation.lastMessage;
                       return ListTile(
                         leading: _avatar(conversation),
@@ -452,9 +460,9 @@ class _ConversationListScreenState
                         // A dolphin last message has no text: its
                         // preview is the localised "🐬 Dolphin" label.
                         subtitle: Directionality(
-                          textDirection: detectTextDirection(
-                                  last?.previewText(l10n)) ??
-                              Directionality.of(context),
+                          textDirection:
+                              detectTextDirection(last?.previewText(l10n)) ??
+                                  Directionality.of(context),
                           child: Text(
                             last?.previewText(l10n) ?? 'No messages yet',
                             maxLines: 1,
@@ -491,8 +499,7 @@ class _ConversationListScreenState
                             UnreadBadge(count: conversation.unreadCount),
                           ],
                         ),
-                        onTap: () =>
-                            context.push('/chat/${conversation.id}'),
+                        onTap: () => context.push('/chat/${conversation.id}'),
                         onLongPress: () =>
                             _showConversationActions(conversation),
                       );
@@ -571,33 +578,30 @@ class _SearchSuggestions extends StatelessWidget {
               padding: EdgeInsets.only(top: BlablaXSpace.sm),
               child: LinearProgressIndicator(),
             ),
-          if (serverResults != null && serverResults!.isNotEmpty)
-            ...<Widget>[
-              const SizedBox(height: BlablaXSpace.sm),
-              Text(
-                'Messages (${serverResults!.length})',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              ...serverResults!
-                  .take(5)
-                  .map(
-                    (Message m) => ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.chat_bubble_outline),
-                      title: Directionality(
-                        textDirection: detectTextDirection(m.text) ??
-                            Directionality.of(context),
-                        child: Text(
-                          m.text ?? '',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+          if (serverResults != null && serverResults!.isNotEmpty) ...<Widget>[
+            const SizedBox(height: BlablaXSpace.sm),
+            Text(
+              'Messages (${serverResults!.length})',
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            ...serverResults!.take(5).map(
+                  (Message m) => ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.chat_bubble_outline),
+                    title: Directionality(
+                      textDirection: detectTextDirection(m.text) ??
+                          Directionality.of(context),
+                      child: Text(
+                        m.text ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      onTap: () => onResultTap(m),
                     ),
+                    onTap: () => onResultTap(m),
                   ),
-            ],
+                ),
+          ],
         ],
       ),
     );

@@ -263,6 +263,7 @@ class Message {
     this.editedAt,
     this.replyTo,
     this.starredByMe = false,
+    this.forwarded = false,
   });
 
   factory Message.fromJson(Map<String, dynamic> json) {
@@ -297,11 +298,15 @@ class Message {
           : DateTime.parse(json['editedAt'] as String),
       // Null when the quoted original was deleted: the UI renders no
       // quote at all for such a message.
-      replyTo:
-          replyToJson == null ? null : QuotedMessage.fromJson(replyToJson),
+      replyTo: replyToJson == null ? null : QuotedMessage.fromJson(replyToJson),
       // `starredByMe` arrives on list/search/send/edit/markRead
       // responses; absent on older payloads means "not starred".
       starredByMe: json['starredByMe'] as bool? ?? false,
+      // The backend has no forwarded flag yet, so a forwarded message
+      // reloaded from the server reads false — the app keeps forwarded
+      // ids locally (ForwardedMessageStore) so the label survives a
+      // reload on this device.
+      forwarded: json['forwarded'] as bool? ?? false,
     );
   }
 
@@ -332,6 +337,11 @@ class Message {
   /// backend `starredByMe` field; false when the field is absent.
   final bool starredByMe;
 
+  /// True when this message arrived here by forwarding (item 58). Set
+  /// by the forwarding notifier call and kept in the local forwarded
+  /// store — the backend stores no forwarded flag.
+  final bool forwarded;
+
   /// Text for the conversation-list preview. A dolphin message has no
   /// text content, so it shows the localised "🐬 Dolphin" label instead
   /// of a blank line (or the misleading "No messages yet").
@@ -352,10 +362,12 @@ class Message {
         'status': status.name,
         if (replyToId != null) 'replyToId': replyToId,
         if (reactions.isNotEmpty)
-          'reactions': reactions.map((MessageReaction r) => r.toJson()).toList(),
+          'reactions':
+              reactions.map((MessageReaction r) => r.toJson()).toList(),
         if (editedAt != null) 'editedAt': editedAt!.toIso8601String(),
         if (replyTo != null) 'replyTo': replyTo!.toJson(),
         'starredByMe': starredByMe,
+        if (forwarded) 'forwarded': true,
       };
 
   Message copyWith({
@@ -373,6 +385,7 @@ class Message {
     DateTime? editedAt,
     QuotedMessage? replyTo,
     bool? starredByMe,
+    bool? forwarded,
   }) {
     // Note: `editedAt` and `replyTo` cannot be cleared back to null via
     // copyWith (a null argument keeps the current value). Nothing in the
@@ -393,6 +406,7 @@ class Message {
       editedAt: editedAt ?? this.editedAt,
       replyTo: replyTo ?? this.replyTo,
       starredByMe: starredByMe ?? this.starredByMe,
+      forwarded: forwarded ?? this.forwarded,
     );
   }
 }
@@ -418,11 +432,14 @@ class Conversation {
         (json['participants'] as List<dynamic>?) ??
             (json['participantIds'] as List<dynamic>?) ??
             const <dynamic>[];
-    final List<String> participantIds = rawParticipants.map<String>((dynamic p) {
-      if (p is String) return p;
-      if (p is Map<String, dynamic>) return p['userId'] as String? ?? '';
-      return '';
-    }).where((String id) => id.isNotEmpty).toList();
+    final List<String> participantIds = rawParticipants
+        .map<String>((dynamic p) {
+          if (p is String) return p;
+          if (p is Map<String, dynamic>) return p['userId'] as String? ?? '';
+          return '';
+        })
+        .where((String id) => id.isNotEmpty)
+        .toList();
     final Map<String, dynamic>? lastMessageJson =
         json['lastMessage'] as Map<String, dynamic>?;
     return Conversation(

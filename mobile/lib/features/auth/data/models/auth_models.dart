@@ -15,6 +15,7 @@ class UserModel {
     required this.displayName,
     required this.email,
     this.avatarUrl,
+    this.bio,
     required this.createdAt,
     this.isVerified = false,
   });
@@ -25,6 +26,7 @@ class UserModel {
       displayName: (json['displayName'] as String?) ?? '',
       email: (json['email'] as String?) ?? '',
       avatarUrl: json['avatarUrl'] as String?,
+      bio: json['bio'] as String?,
       createdAt: json['createdAt'] == null
           ? DateTime.now()
           : DateTime.parse(json['createdAt'] as String),
@@ -36,6 +38,10 @@ class UserModel {
   final String displayName;
   final String email;
   final String? avatarUrl;
+
+  /// Short self-description from `GET /users/me` (`backend/src/users/`
+  /// `publicView` returns it). Null when the user never set one.
+  final String? bio;
   final DateTime createdAt;
   final bool isVerified;
 
@@ -44,6 +50,7 @@ class UserModel {
         'displayName': displayName,
         'email': email,
         if (avatarUrl != null) 'avatarUrl': avatarUrl,
+        if (bio != null) 'bio': bio,
         'createdAt': createdAt.toIso8601String(),
         'isVerified': isVerified,
       };
@@ -53,6 +60,7 @@ class UserModel {
     String? displayName,
     String? email,
     String? avatarUrl,
+    String? bio,
     DateTime? createdAt,
     bool? isVerified,
   }) {
@@ -61,6 +69,7 @@ class UserModel {
       displayName: displayName ?? this.displayName,
       email: email ?? this.email,
       avatarUrl: avatarUrl ?? this.avatarUrl,
+      bio: bio ?? this.bio,
       createdAt: createdAt ?? this.createdAt,
       isVerified: isVerified ?? this.isVerified,
     );

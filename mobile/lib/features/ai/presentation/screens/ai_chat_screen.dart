@@ -8,14 +8,18 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:blablax/core/storage/ai_starred_store.dart';
 import 'package:blablax/core/storage/composer_draft_store.dart';
+import 'package:blablax/core/storage/forwarded_message_store.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/markdown_strip.dart';
 import 'package:blablax/core/utils/text_direction.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
+import 'package:blablax/features/settings/data/sound_service.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../chat/data/models/message.dart';
 import '../../../chat/presentation/providers/chat_provider.dart';
+import '../../../chat/presentation/widgets/conversation_picker.dart';
 import '../../../chat/presentation/widgets/dolphin_widgets.dart';
 
 import '../../data/models/ai_models.dart';
@@ -130,8 +134,7 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
   /// when there is none). Sets the text with the input listener
   /// detached so restoring never re-saves or scrolls spuriously.
   Future<void> _restoreDraft() async {
-    final String? draft =
-        await _draftStore.load(ComposerDraftStore.aiChatKey);
+    final String? draft = await _draftStore.load(ComposerDraftStore.aiChatKey);
     if (!mounted) return;
     _controller.removeListener(_onInputChanged);
     _controller.value = TextEditingValue(
@@ -168,23 +171,21 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
     super.dispose();
   }
 
-  bool get _isArabic =>
-      Localizations.localeOf(context).languageCode == 'ar';
+  bool get _isArabic => Localizations.localeOf(context).languageCode == 'ar';
 
   /// Long-press / swipe action menu (round 4, item 38 — replaces the
   /// round-3 long-press = copy-only behaviour), same ListTile sheet
   /// pattern as the regular chat's long-press menu. No dead items:
   /// Edit is only offered for the user's own messages — it never
-  /// appears on an assistant reply. Forward uses the system share
-  /// sheet for now (in-app forward to another BlablaX chat needs a
-  /// conversation picker that does not exist yet — recorded follow-up).
+  /// appears on an assistant reply. Forward (item 58) sends the text
+  /// into another BlablaX conversation via the shared picker — it used
+  /// to be the system share sheet.
   /// Error bubbles have no content to act on and get no menu.
   Future<void> _showMessageActions(AiChatMessage message) async {
     if (message.hasError) return;
     final bool isUser = message.role == AiMessageRole.user;
-    final String displayText = isUser
-        ? message.content
-        : stripMarkdownSymbols(message.content);
+    final String displayText =
+        isUser ? message.content : stripMarkdownSymbols(message.content);
     await showModalBottomSheet<void>(
       context: context,
       builder: (BuildContext sheetContext) {
@@ -204,11 +205,11 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.share_outlined),
+                leading: const Icon(Icons.forward_outlined),
                 title: Text(_isArabic ? 'إعادة توجيه' : 'Forward'),
                 onTap: () {
                   Navigator.of(sheetContext).pop();
-                  unawaited(_shareText(displayText));
+                  unawaited(_forwardMessage(displayText));
                 },
               ),
               if (isUser && !message.isStreaming)
@@ -283,18 +284,65 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
     );
   }
 
-  /// Forwards the message text through the system share sheet (any
-  /// app / person). The sheet failing (e.g. no share target) is
-  /// reported, never silently swallowed.
-  Future<void> _shareText(String text) async {
+  /// Forwards an AI-chat message into a regular BlablaX conversation
+  /// (item 58): picks the target with the shared conversation picker
+  /// and sends the text there as a normal message, marked forwarded.
+  /// The system share sheet used to be the only "forward" — in-app
+  /// forward replaces it.
+  Future<void> _forwardMessage(String text) async {
+    final Conversation? target = await ConversationPickerSheet.show(
+      context,
+      mode: ConversationPickerMode.forward,
+    );
+    if (target == null || !mounted) return;
+    final String currentUserId = ref.read(authProvider).user?.id ?? '';
     try {
-      await Share.share(text);
+      final Message toForward = Message(
+        id: 'ai-forward-${DateTime.now().microsecondsSinceEpoch}',
+        conversationId: target.id,
+        senderId: currentUserId,
+        type: MessageType.text,
+        text: text,
+        createdAt: DateTime.now(),
+      );
+      final bool forwarded = await ref
+          .read(messagesProvider(target.id).notifier)
+          .forwardMessage(toForward, senderId: currentUserId);
+      if (!mounted) return;
+      if (!forwarded) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _isArabic
+                  ? 'تعذّر إعادة توجيه هذه الرسالة'
+                  : 'This message can\'t be forwarded yet',
+            ),
+          ),
+        );
+        return;
+      }
+      // The confirmed copy is the newest message in the target chat:
+      // record its id so the "Forwarded" label shows there too.
+      final List<Message> targetMessages =
+          ref.read(messagesProvider(target.id)).valueOrNull ?? <Message>[];
+      if (targetMessages.isNotEmpty) {
+        final Message sent = targetMessages.last;
+        if (sent.senderId == currentUserId) {
+          unawaited(const ForwardedMessageStore().record(sent.id));
+        }
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_isArabic ? 'تمت إعادة التوجيه' : 'Forwarded'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            _isArabic ? 'تعذّرت المشاركة' : 'Could not share',
+            _isArabic ? 'تعذّرت إعادة التوجيه' : 'Could not forward',
           ),
         ),
       );
@@ -316,9 +364,8 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
   /// cleared. The bubble's star marker updates from [_starredIds].
   Future<void> _toggleAiStar(AiChatMessage message) async {
     final bool isUser = message.role == AiMessageRole.user;
-    final String displayText = isUser
-        ? message.content
-        : stripMarkdownSymbols(message.content);
+    final String displayText =
+        isUser ? message.content : stripMarkdownSymbols(message.content);
     final bool starred = await _starStore.toggle(
       AiStarredMessage(
         id: message.id,
@@ -333,7 +380,8 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
       if (starred) {
         _starredIds = <String>{..._starredIds, message.id};
       } else {
-        _starredIds = _starredIds.where((String id) => id != message.id).toSet();
+        _starredIds =
+            _starredIds.where((String id) => id != message.id).toSet();
       }
     });
     // The Starred hub listens to this (item 46): it reloads live
@@ -388,8 +436,8 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
     });
 
     final models = modelsAsync.valueOrNull ?? const <AiModel>[];
-    final effectiveModelId = selectedModelId ??
-        (models.isNotEmpty ? models.first.id : null);
+    final effectiveModelId =
+        selectedModelId ?? (models.isNotEmpty ? models.first.id : null);
 
     return Scaffold(
       appBar: AppBar(
@@ -421,7 +469,8 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
             child: modelsAsync.when(
               loading: () => const Center(child: DolphinSwim(size: 72)),
               error: (error, _) => _ErrorState(
-                message: 'Could not load models. Check your connection and try again.',
+                message:
+                    'Could not load models. Check your connection and try again.',
                 onRetry: () => ref.refresh(modelsProvider),
               ),
               data: (_) {
@@ -437,8 +486,7 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
                   itemBuilder: (context, index) => _MessageBubble(
                     message: messages[index],
                     isStarred: _starredIds.contains(messages[index].id),
-                    onOpenActions: () =>
-                        _showMessageActions(messages[index]),
+                    onOpenActions: () => _showMessageActions(messages[index]),
                   ),
                 );
               },
@@ -510,6 +558,9 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
                 return;
               }
               final text = _controller.text;
+              // Send swoosh (polish round, item 54): plays on send,
+              // whether this is a new prompt or an edited resend.
+              unawaited(ref.read(soundServiceProvider).playSend());
               final AiChatMessage? editing = _editingMessage;
               final AiChatMessage? replyTo = _replyTo;
               _controller.clear();
@@ -621,152 +672,155 @@ class _MessageBubbleState extends State<_MessageBubble> {
       },
       onHorizontalDragCancel: () => _dragDx = 0,
       child: Column(
-      crossAxisAlignment: alignment,
-      children: [
-        // The dolphin is the AI assistant's avatar (branding
-        // stretch): a small disc with the logo next to the AI badge,
-        // above every assistant reply.
-        if (!isUser)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: isDark
-                        ? BlablaXColors.surfaceElevatedDark
-                        : const Color(0xFFEDEAFA),
-                    border: Border.all(
-                      color: BlablaXColors.violet.withOpacity(0.45),
+        crossAxisAlignment: alignment,
+        children: [
+          // The dolphin is the AI assistant's avatar (branding
+          // stretch): a small disc with the logo next to the AI badge,
+          // above every assistant reply.
+          if (!isUser)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: isDark
+                          ? BlablaXColors.surfaceElevatedDark
+                          : BlablaXColors.surfaceSubtleLight,
+                      border: Border.all(
+                        color: BlablaXColors.blue.withOpacity(0.45),
+                      ),
+                    ),
+                    // Blue logo on the small disc (blue rebrand
+                    // 2026-12-03 21:58): the same blue dolphin on
+                    // light and dark — vivid royal blue stays
+                    // visible on the pale-blue disc and on dark navy.
+                    child: const Padding(
+                      padding: EdgeInsets.all(4),
+                      child: DolphinLogo(size: 20),
                     ),
                   ),
-                  child: const Padding(
-                    padding: EdgeInsets.all(4),
-                    child: DolphinLogo(size: 20),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                const AiBadge(),
-              ],
+                  const SizedBox(width: 6),
+                  const AiBadge(),
+                ],
+              ),
             ),
-          ),
-        Container(
-          margin: const EdgeInsets.symmetric(vertical: 4),
-          padding: const EdgeInsets.symmetric(
-            vertical: 10,
-            horizontal: 14,
-          ),
-          decoration: BoxDecoration(
-            gradient: isUser ? BlablaXColors.brandGradient : null,
-            color: isUser
-                ? null
-                : (isDark
-                    ? BlablaXColors.aiBubbleDark
-                    : BlablaXColors.aiBubbleLight),
-            borderRadius: BlablaXRadius.bubbleRadius(isMine: isUser),
-            boxShadow: BlablaXShadows.card(isDark: isDark),
-            border: isUser
-                ? null
-                : Border.all(
-                    color: BlablaXColors.teal.withOpacity(0.35),
-                  ),
-          ),
-          child: DefaultTextStyle(
-            style: TextStyle(
+          Container(
+            margin: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.symmetric(
+              vertical: 10,
+              horizontal: 14,
+            ),
+            decoration: BoxDecoration(
+              gradient: isUser ? BlablaXColors.brandGradient : null,
               color: isUser
-                  ? Colors.white
-                  : Theme.of(context).colorScheme.onSurface,
+                  ? null
+                  : (isDark
+                      ? BlablaXColors.aiBubbleDark
+                      : BlablaXColors.aiBubbleLight),
+              borderRadius: BlablaXRadius.bubbleRadius(isMine: isUser),
+              boxShadow: BlablaXShadows.card(isDark: isDark),
+              border: isUser
+                  ? null
+                  : Border.all(
+                      color: BlablaXColors.teal.withOpacity(0.35),
+                    ),
             ),
-            // Per-message direction (same rule as the chat bubbles):
-            // without it an English question in this Arabic-locale app
-            // inherits RTL, and its trailing "?" lands at the far left
-            // end of the line instead of next to the last word.
-            // Assistant replies are also shown without their Markdown
-            // markers (see stripMarkdownSymbols) — the screen renders
-            // plain Text, so "**bold**" / "#" / backticks would
-            // otherwise show up as literal symbols. The user's own text
-            // is shown exactly as typed.
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Reply quote (round 4, item 38): the message this one
-                // answers, as a short excerpt above the text.
-                if (message.replyToExcerpt != null)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 6),
-                    padding: const EdgeInsets.only(left: 8),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        left: BorderSide(
-                          color: isUser
-                              ? Colors.white.withOpacity(0.7)
-                              : BlablaXColors.teal,
-                          width: 2,
+            child: DefaultTextStyle(
+              style: TextStyle(
+                color: isUser
+                    ? Colors.white
+                    : Theme.of(context).colorScheme.onSurface,
+              ),
+              // Per-message direction (same rule as the chat bubbles):
+              // without it an English question in this Arabic-locale app
+              // inherits RTL, and its trailing "?" lands at the far left
+              // end of the line instead of next to the last word.
+              // Assistant replies are also shown without their Markdown
+              // markers (see stripMarkdownSymbols) — the screen renders
+              // plain Text, so "**bold**" / "#" / backticks would
+              // otherwise show up as literal symbols. The user's own text
+              // is shown exactly as typed.
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Reply quote (round 4, item 38): the message this one
+                  // answers, as a short excerpt above the text.
+                  if (message.replyToExcerpt != null)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.only(left: 8),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          left: BorderSide(
+                            color: isUser
+                                ? Colors.white.withOpacity(0.7)
+                                : BlablaXColors.teal,
+                            width: 2,
+                          ),
                         ),
                       ),
-                    ),
-                    child: _DirectionalText(
-                      message.replyToExcerpt!,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isUser
-                            ? Colors.white.withOpacity(0.85)
-                            : Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withOpacity(0.65),
+                      child: _DirectionalText(
+                        message.replyToExcerpt!,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isUser
+                              ? Colors.white.withOpacity(0.85)
+                              : Theme.of(context)
+                                  .colorScheme
+                                  .onSurface
+                                  .withOpacity(0.65),
+                        ),
+                        maxLines: 2,
                       ),
-                      maxLines: 2,
                     ),
-                  ),
-                _DirectionalText(displayText),
+                  _DirectionalText(displayText),
+                ],
+              ),
+            ),
+          ),
+          if (!isUser && !message.hasError)
+            IconButton(
+              icon: const Icon(Icons.copy_outlined, size: 18),
+              tooltip: Localizations.localeOf(context).languageCode == 'ar'
+                  ? 'نسخ'
+                  : 'Copy',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              onPressed: () => _copyText(context, displayText),
+            ),
+          // Starred marker: a small gold star under the bubble, aligned
+          // to the bubble's side (end for own messages, start for AI).
+          if (widget.isStarred && !message.hasError)
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Icon(
+                Icons.star,
+                size: 14,
+                color: BlablaXColors.starGold,
+              ),
+            ),
+          // While streaming, the dolphin swims instead of a plain
+          // spinner (branding stretch); the blinking cursor stays.
+          if (message.isStreaming)
+            const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DolphinSwim(size: 28),
+                SizedBox(width: 6),
+                // Blinking-cursor stand-in: a small pulsing dot via progress
+                // indicator above; content grows as chunks arrive.
+                Text('▍', style: TextStyle(fontSize: 12)),
               ],
             ),
-          ),
-        ),
-        if (!isUser && !message.hasError)
-          IconButton(
-            icon: const Icon(Icons.copy_outlined, size: 18),
-            tooltip: Localizations.localeOf(context).languageCode == 'ar'
-                ? 'نسخ'
-                : 'Copy',
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints:
-                const BoxConstraints.tightFor(width: 32, height: 32),
-            onPressed: () => _copyText(context, displayText),
-          ),
-        // Starred marker: a small gold star under the bubble, aligned
-        // to the bubble's side (end for own messages, start for AI).
-        if (widget.isStarred && !message.hasError)
-          const Padding(
-            padding: EdgeInsets.only(top: 2),
-            child: Icon(
-              Icons.star,
-              size: 14,
-              color: BlablaXColors.starGold,
-            ),
-          ),
-        // While streaming, the dolphin swims instead of a plain
-        // spinner (branding stretch); the blinking cursor stays.
-        if (message.isStreaming)
-          const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DolphinSwim(size: 28),
-              SizedBox(width: 6),
-              // Blinking-cursor stand-in: a small pulsing dot via progress
-              // indicator above; content grows as chunks arrive.
-              Text('▍', style: TextStyle(fontSize: 12)),
-            ],
-          ),
-      ],
-    ),
+        ],
+      ),
     );
   }
 }
@@ -804,8 +858,7 @@ class _DirectionalText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Directionality(
-      textDirection:
-          detectTextDirection(text) ?? Directionality.of(context),
+      textDirection: detectTextDirection(text) ?? Directionality.of(context),
       child: Text(
         text,
         style: style,
@@ -888,7 +941,7 @@ class _ReplyEditPreview extends StatelessWidget {
   }
 }
 
-class _InputBar extends StatelessWidget {
+class _InputBar extends ConsumerWidget {
   const _InputBar({
     required this.controller,
     required this.enabled,
@@ -900,7 +953,7 @@ class _InputBar extends StatelessWidget {
   final VoidCallback onSend;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     return SafeArea(
       child: Padding(
@@ -933,7 +986,17 @@ class _InputBar extends StatelessWidget {
                 child: TextField(
                   controller: controller,
                   enabled: enabled,
+                  // Explicit theme text colour (bug 51), like the
+                  // regular chat's composer.
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
                   textAlignVertical: TextAlignVertical.center,
+                  // Key-click (polish round, item 54): throttled inside
+                  // the service, so fast typing does not stack clicks.
+                  onChanged: (_) => unawaited(
+                    ref.read(soundServiceProvider).playKeyClick(),
+                  ),
                   decoration: const InputDecoration(
                     hintText: 'Message BlablaX AI…',
                     border: InputBorder.none,

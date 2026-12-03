@@ -12,9 +12,9 @@ import 'package:blablax/core/theme/design_tokens.dart';
 /// [Directionality] so it mirrors correctly in Arabic RTL (matching
 /// [BlablaXRadius.bubbleRadius], which flattens the same corner).
 ///
-/// The reference: incoming dark gray with a left tail, outgoing
-/// violet-indigo gradient with a right tail, both on the dark
-/// violet-black chat background.
+/// The reference: incoming dark slate-blue with a left tail, outgoing
+/// blue gradient with a right tail, both on the dark
+/// blue-black chat background.
 class TailedBubble extends StatelessWidget {
   const TailedBubble({
     required this.isMine,

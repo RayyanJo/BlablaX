@@ -8,6 +8,10 @@ import 'package:blablax/features/ai/data/models/ai_models.dart';
 import 'package:blablax/features/ai/data/repositories/ai_repository.dart';
 import 'package:blablax/features/ai/presentation/providers/ai_provider.dart';
 import 'package:blablax/features/ai/presentation/screens/ai_chat_screen.dart';
+import 'package:blablax/features/chat/data/models/message.dart';
+import 'package:blablax/features/chat/data/models/starred_message.dart';
+import 'package:blablax/features/chat/data/repositories/chat_repository.dart';
+import 'package:blablax/features/chat/presentation/providers/chat_provider.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 
 class _FakeAiRepository implements AiRepository {
@@ -61,15 +65,179 @@ AiChatMessage _message(String id, AiMessageRole role, String content) {
   );
 }
 
-ProviderContainer _containerWith(_FakeAiRepository repository) {
+ProviderContainer _containerWith(
+  _FakeAiRepository repository, {
+  _FakeChatRepository? chatRepository,
+}) {
   return ProviderContainer(
     overrides: <Override>[
       aiRepositoryProvider.overrideWithValue(repository),
       aiChatProvider.overrideWith(
         (Ref ref) => AiChatNotifier(repository),
       ),
+      if (chatRepository != null)
+        chatRepositoryProvider.overrideWithValue(chatRepository),
+      if (chatRepository != null)
+        conversationsProvider.overrideWith(_FakeConversationsNotifier.new),
     ],
   );
+}
+
+/// Minimal chat repository: only sending matters here (the AI forward
+/// path is a normal send into the picked conversation).
+class _FakeChatRepository implements ChatRepository {
+  final List<MessageType> sentTypes = <MessageType>[];
+  final List<String> sentTexts = <String>[];
+  final List<String> sentConversationIds = <String>[];
+
+  @override
+  Future<List<Conversation>> getConversations() async => const <Conversation>[];
+
+  @override
+  Future<Conversation> getConversation(String conversationId) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Conversation> createConversation({
+    required List<String> participantIds,
+    String? title,
+    bool isGroup = false,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Conversation> addParticipant({
+    required String conversationId,
+    required String userId,
+    String role = 'member',
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<List<Message>> getMessages(
+    String conversationId, {
+    String? before,
+    int limit = 50,
+  }) async =>
+      const <Message>[];
+
+  @override
+  Future<Message> sendMessage({
+    required String conversationId,
+    required MessageType type,
+    String? text,
+    String? mediaId,
+    String? replyToId,
+  }) async {
+    sentTypes.add(type);
+    sentConversationIds.add(conversationId);
+    if (text != null) sentTexts.add(text);
+    return Message(
+      id: 'm-sent-${sentTypes.length}',
+      conversationId: conversationId,
+      senderId: 'u1',
+      type: type,
+      text: text,
+      mediaUrl: mediaId,
+      createdAt: DateTime(2026, 12, 3, 10, 0),
+    );
+  }
+
+  @override
+  Future<List<Message>> searchMessages(String query, {int limit = 20}) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> markRead({
+    required String conversationId,
+    required String messageId,
+  }) async {}
+
+  @override
+  Future<List<MessageReaction>> toggleReaction({
+    required String conversationId,
+    required String messageId,
+    required String emoji,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Message> editMessage({
+    required String conversationId,
+    required String messageId,
+    required String text,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> deleteMessage({
+    required String conversationId,
+    required String messageId,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Conversation> setDisappearing({
+    required String conversationId,
+    int? seconds,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<bool> toggleStar({
+    required String conversationId,
+    required String messageId,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<StarredPage> listStarred({
+    int limit = 50,
+    int offset = 0,
+    String? query,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Conversation> setArchived({
+    required String conversationId,
+    required bool archived,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<List<Conversation>> listArchived() async => const <Conversation>[];
+
+  @override
+  Future<UserPresence> getPresence(String userId) => throw UnimplementedError();
+
+  @override
+  Future<String> uploadMedia({
+    required String filename,
+    required String contentType,
+    required List<int> bytes,
+  }) =>
+      throw UnimplementedError();
+}
+
+class _FakeConversationsNotifier extends ConversationsNotifier {
+  @override
+  Future<List<Conversation>> build() async => <Conversation>[
+        Conversation(
+          id: 'c1',
+          title: 'Sara',
+          isGroup: false,
+          updatedAt: DateTime(2026, 12, 3, 10, 0),
+          participantIds: const <String>['u1', 'u2'],
+        ),
+        Conversation(
+          id: 'c2',
+          title: 'Work group',
+          isGroup: true,
+          updatedAt: DateTime(2026, 12, 3, 10, 0),
+          participantIds: const <String>['u1', 'u2'],
+        ),
+      ];
 }
 
 Future<void> _pumpAiChatScreen(
@@ -118,30 +286,6 @@ void _mockClipboard(WidgetTester tester, void Function(String? text) onSet) {
   addTearDown(
     () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
-      null,
-    ),
-  );
-}
-
-/// Mocks the share_plus platform channel and records the shared text.
-/// Returns '' (dismissed) so Share.share completes without a sheet.
-void _mockShareSheet(
-  WidgetTester tester,
-  void Function(String? text) onShare,
-) {
-  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-    const MethodChannel('dev.fluttercommunity.plus/share'),
-    (MethodCall methodCall) async {
-      if (methodCall.method == 'share') {
-        onShare((methodCall.arguments as Map)['text'] as String?);
-        return '';
-      }
-      return null;
-    },
-  );
-  addTearDown(
-    () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel('dev.fluttercommunity.plus/share'),
       null,
     ),
   );
@@ -268,13 +412,15 @@ void main() {
     expect(sent.replyToId, 'a1');
   });
 
-  testWidgets('Forward shares the reply text via the system share sheet',
-      (WidgetTester tester) async {
-    String? sharedText;
-    _mockShareSheet(tester, (String? text) => sharedText = text);
-
+  testWidgets(
+      'Forward forwards the reply text in-app via the picker '
+      '(item 58)', (WidgetTester tester) async {
     final _FakeAiRepository repository = _FakeAiRepository();
-    final ProviderContainer container = _containerWith(repository);
+    final _FakeChatRepository chatRepository = _FakeChatRepository();
+    final ProviderContainer container = _containerWith(
+      repository,
+      chatRepository: chatRepository,
+    );
     addTearDown(container.dispose);
     container.read(aiChatProvider.notifier).state = <AiChatMessage>[
       _message('a1', AiMessageRole.assistant, '**Hello** there'),
@@ -285,8 +431,18 @@ void main() {
     await tester.tap(find.text('إعادة توجيه'));
     await tester.pumpAndSettle();
 
-    // Shared as shown (no markdown markers), not the raw text.
-    expect(sharedText, 'Hello there');
+    // In-app forward (item 58): the conversation picker opens
+    // instead of the old system share sheet. Pick a conversation.
+    expect(find.text('إعادة توجيه إلى…'), findsOneWidget);
+    expect(find.text('Sara'), findsOneWidget);
+    await tester.tap(find.text('Sara'));
+    await tester.pumpAndSettle();
+
+    // Forwarded as shown (no markdown markers), not the raw text,
+    // into the picked conversation.
+    expect(chatRepository.sentTypes, <MessageType>[MessageType.text]);
+    expect(chatRepository.sentTexts, <String>['Hello there']);
+    expect(chatRepository.sentConversationIds, <String>['c1']);
   });
 
   testWidgets('Edit prefills the prompt and resends the edited version',

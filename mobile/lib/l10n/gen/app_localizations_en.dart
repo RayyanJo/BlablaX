@@ -7,6 +7,62 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get about => 'About';
+
+  @override
+  String aboutVersion(String version) {
+    return 'Version $version';
+  }
+
+  @override
+  String get account => 'Account';
+
+  @override
+  String get bio => 'Bio';
+
+  @override
+  String get bioHint => 'Tell others a little about yourself';
+
+  @override
+  String get bioTooLong => 'Bio must be 500 characters or fewer';
+
+  @override
+  String get blockedUsersNotAvailable => 'Blocked users are not available yet';
+
+  @override
+  String get changePhoto => 'Change photo';
+
+  @override
+  String get displayName => 'Display name';
+
+  @override
+  String get displayNameEmpty => 'Please enter a display name';
+
+  @override
+  String get displayNameTooLong => 'Display name must be 100 characters or fewer';
+
+  @override
+  String get editProfile => 'Edit profile';
+
+  @override
+  String get messageNotifications => 'Message notifications';
+
+  @override
+  String get profileDetailsUnavailable => 'Sign-in details are not available yet.';
+
+  @override
+  String get profilePhotoComingSoon => 'Profile photo coming soon — with photo sending';
+
+  @override
+  String get profileSaveFailed => 'Could not save your profile. Please try again.';
+
+  @override
+  String get profileSaved => 'Profile saved';
+
+  @override
+  String get pushNotifications => 'Push notifications';
+
+  @override
   String get addMembers => 'Add members';
 
   @override
@@ -151,10 +207,37 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settings => 'Settings';
 
   @override
+  String get sounds => 'Sounds';
+
+  @override
+  String get soundsEnabled => 'App sounds';
+
+  @override
+  String get soundsHint => 'Short, quiet sounds for typing, sending and receiving.';
+
+  @override
   String get streaming => 'Streaming…';
 
   @override
+  String get system => 'System';
+
+  @override
   String get systemTheme => 'System theme';
+
+  @override
+  String get transcriptionAsSpoken => 'As spoken (dialect)';
+
+  @override
+  String get transcriptionAsSpokenHint => 'Transcript shows the words as said.';
+
+  @override
+  String get transcriptionLanguage => 'Transcription language';
+
+  @override
+  String get transcriptionToMsa => 'Convert to Modern Standard Arabic';
+
+  @override
+  String get transcriptionToMsaHint => 'Converted text is labelled, and the original dialect text is kept with it.';
 
   @override
   String get twoFactorHint => 'Enter the 6-digit code from your authenticator app.';
@@ -176,6 +259,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get videoCall => 'Video call';
+
+  @override
+  String get voiceAndAi => 'Voice & AI';
 
   @override
   String get voiceCall => 'Voice call';

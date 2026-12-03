@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,6 +17,7 @@ import 'package:blablax/features/chat/data/repositories/chat_repository.dart';
 import 'package:blablax/features/chat/presentation/providers/chat_provider.dart';
 import 'package:blablax/features/chat/presentation/providers/realtime_chat.dart';
 import 'package:blablax/features/chat/presentation/screens/chat_screen.dart';
+import 'package:blablax/features/chat/presentation/widgets/dolphin_widgets.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 
 /// Records socket emits instead of talking to a server.
@@ -57,8 +57,7 @@ class _FakeChatRepository implements ChatRepository {
   List<Message> messages = <Message>[];
 
   @override
-  Future<List<Conversation>> getConversations() async =>
-      const <Conversation>[];
+  Future<List<Conversation>> getConversations() async => const <Conversation>[];
 
   @override
   Future<List<Message>> getMessages(
@@ -176,8 +175,7 @@ class _FakeChatRepository implements ChatRepository {
   Future<List<Conversation>> listArchived() => throw UnimplementedError();
 
   @override
-  Future<UserPresence> getPresence(String userId) =>
-      throw UnimplementedError();
+  Future<UserPresence> getPresence(String userId) => throw UnimplementedError();
 
   @override
   Future<String> uploadMedia({
@@ -228,6 +226,10 @@ class _FakeAuthRepository implements AuthRepository {
 
   @override
   Future<UserModel> getCurrentUser() => throw UnimplementedError();
+
+  @override
+  Future<UserModel> updateProfile({String? displayName, String? bio}) =>
+      throw UnimplementedError();
 }
 
 Message _message(String id, String text, {String senderId = 'u2'}) {
@@ -240,7 +242,6 @@ Message _message(String id, String text, {String senderId = 'u2'}) {
     createdAt: DateTime(2026, 12, 3, 10, 0),
   );
 }
-
 
 /// Bounded pumps instead of pumpAndSettle: the typing indicator's
 /// animation repeats forever (even with nobody typing), so
@@ -255,8 +256,9 @@ Future<void> _settle(WidgetTester tester) async {
 Future<void> _pumpChatScreen(
   WidgetTester tester,
   _FakeChatRepository repository,
-  _FakeSocketService socket,
-) async {
+  _FakeSocketService socket, {
+  Locale locale = const Locale('en'),
+}) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -269,11 +271,11 @@ Future<void> _pumpChatScreen(
           ),
         ),
       ],
-      child: const MaterialApp(
+      child: MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        locale: Locale('en'),
-        home: ChatScreen(conversationId: 'c1'),
+        locale: locale,
+        home: const ChatScreen(conversationId: 'c1'),
       ),
     ),
   );
@@ -307,41 +309,65 @@ void main() {
     socket.disposeFake();
   });
 
-  testWidgets('composer follows the Muse + WhatsApp reference layout',
+  testWidgets(
+      'composer matches the white mockup: one pill, + left, '
+      'paperclip / mic / dolphin-or-send right inside it',
       (WidgetTester tester) async {
-    await _pumpChatScreen(tester, repository, socket);
+    // Pumped in Arabic: the mockup's order (+ left, actions right)
+    // must hold even under an RTL ambient — the pill's Row lays out
+    // left-to-right explicitly.
+    await _pumpChatScreen(
+      tester,
+      repository,
+      socket,
+      locale: const Locale('ar'),
+    );
 
-    // Minimal icons: emoji + "+" on one side, camera + mic on the
-    // other. With an empty composer the action button is the dolphin
-    // quick-reaction (item 42), not Send — Send appears once text is
-    // typed (see the dolphin test in branding_design_test.dart).
-    expect(find.byIcon(Icons.emoji_emotions_outlined), findsOneWidget);
+    // One single pill holds everything: no icon buttons outside it,
+    // no emoji button, no camera button in the bar (both left the bar
+    // with the mockup rebuild — see the composer doc in chat_screen).
+    expect(_pillFinder(), findsOneWidget);
+    expect(find.byIcon(Icons.emoji_emotions_outlined), findsNothing);
+    expect(find.byIcon(Icons.camera_alt_outlined), findsNothing);
     expect(find.byIcon(Icons.add), findsOneWidget);
-    expect(find.byIcon(Icons.camera_alt_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.attach_file_outlined), findsOneWidget);
     expect(find.byIcon(Icons.mic_outlined), findsOneWidget);
-    expect(find.byTooltip('Send a dolphin'), findsOneWidget);
+    // By type, not tooltip: the tooltip is localised ("أرسل دولفيناً"
+    // under this Arabic pump) while the button is the same widget.
+    expect(find.byType(DolphinButton), findsOneWidget);
     expect(find.byIcon(Icons.send_rounded), findsNothing);
 
-    // The text field takes most of the row: at the 800 px test
-    // viewport the pill is wide because the icons live outside it.
-    final double fieldWidth =
-        tester.getSize(find.byType(TextField)).width;
+    // Visual order, left to right: "+" first, then the text field,
+    // then paperclip, mic, dolphin.
+    final double plusX = tester.getTopLeft(find.byIcon(Icons.add)).dx;
+    final double fieldX = tester.getTopLeft(find.byType(TextField)).dx;
+    final double clipX =
+        tester.getTopLeft(find.byIcon(Icons.attach_file_outlined)).dx;
+    final double micX = tester.getTopLeft(find.byIcon(Icons.mic_outlined)).dx;
+    final double dolphinX = tester.getTopLeft(find.byType(DolphinButton)).dx;
+    expect(plusX, lessThan(fieldX));
+    expect(fieldX, lessThan(clipX));
+    expect(clipX, lessThan(micX));
+    expect(micX, lessThan(dolphinX));
+
+    // The text field takes most of the row inside the single pill.
+    final double fieldWidth = tester.getSize(find.byType(TextField)).width;
     expect(fieldWidth, greaterThan(500));
   });
 
-  testWidgets('camera button is visible and honestly says coming soon',
+  testWidgets('typing swaps the dolphin for Send at the far right end',
       (WidgetTester tester) async {
     await _pumpChatScreen(tester, repository, socket);
 
-    await tester.tap(find.byIcon(Icons.camera_alt_outlined));
-    await _settle(tester);
+    await tester.enterText(find.byType(TextField), 'hi');
+    await tester.pump();
 
-    // The button is back in the row but must not pretend to work:
-    // real camera / photo sending arrives with the media step.
-    expect(
-      find.text('Camera coming soon — with photo sending'),
-      findsOneWidget,
-    );
+    expect(find.byType(DolphinButton), findsNothing);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+    // Send sits at the far right end, after the mic.
+    final double micX = tester.getTopLeft(find.byIcon(Icons.mic_outlined)).dx;
+    final double sendX = tester.getTopLeft(find.byIcon(Icons.send_rounded)).dx;
+    expect(micX, lessThan(sendX));
   });
 
   testWidgets('pill radius is identical at one line and seven lines',
@@ -350,15 +376,14 @@ void main() {
 
     expect(_pillFinder(), findsOneWidget);
     final BorderRadiusGeometry? oneLineRadius =
-        (_pillFinder().evaluate().single.widget as Container)
-            .decoration is BoxDecoration
-        ? ((_pillFinder().evaluate().single.widget as Container).decoration
-                as BoxDecoration)
-            .borderRadius
-        : null;
+        (_pillFinder().evaluate().single.widget as Container).decoration
+                is BoxDecoration
+            ? ((_pillFinder().evaluate().single.widget as Container).decoration
+                    as BoxDecoration)
+                .borderRadius
+            : null;
     expect(oneLineRadius, BlablaXRadius.composerRadius);
-    final double oneLineHeight =
-        tester.getSize(_pillFinder()).height;
+    final double oneLineHeight = tester.getSize(_pillFinder()).height;
 
     // Grow the composer to its 7-line maximum.
     await tester.enterText(
@@ -376,8 +401,7 @@ void main() {
     await tester.pump();
 
     expect(_pillFinder(), findsOneWidget);
-    final double sevenLineHeight =
-        tester.getSize(_pillFinder()).height;
+    final double sevenLineHeight = tester.getSize(_pillFinder()).height;
     expect(sevenLineHeight, greaterThan(oneLineHeight));
     final BorderRadiusGeometry? sevenLineRadius =
         ((_pillFinder().evaluate().single.widget as Container).decoration
@@ -387,38 +411,6 @@ void main() {
     // the pill as the text grows.
     expect(sevenLineRadius, oneLineRadius);
     expect(sevenLineRadius, BlablaXRadius.composerRadius);
-  });
-
-  testWidgets('emoji button opens the picker and inserts at the cursor',
-      (WidgetTester tester) async {
-    await _pumpChatScreen(tester, repository, socket);
-
-    await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
-    await _settle(tester);
-
-    expect(find.byType(EmojiPicker), findsOneWidget);
-    // The picker opens on the smileys grid, not the empty recents tab.
-    expect(find.text('😀'), findsWidgets);
-
-    await tester.tap(find.text('😀').first);
-    await tester.pump();
-
-    final EditableText field =
-        tester.widget<EditableText>(find.byType(EditableText));
-    expect(field.controller.text, contains('😀'));
-  });
-
-  testWidgets('stickers tab is a coming-soon state, not a dead button',
-      (WidgetTester tester) async {
-    await _pumpChatScreen(tester, repository, socket);
-
-    await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
-    await _settle(tester);
-    await tester.tap(find.text('Stickers'));
-    await _settle(tester);
-
-    expect(find.text('Stickers coming soon'), findsOneWidget);
-    expect(find.text('Not implemented yet'), findsNothing);
   });
 
   testWidgets('long-press offers Copy and copies the message text',
@@ -432,8 +424,7 @@ void main() {
       (MethodCall methodCall) async {
         switch (methodCall.method) {
           case 'Clipboard.setData':
-            clipboardText =
-                (methodCall.arguments as Map)['text'] as String?;
+            clipboardText = (methodCall.arguments as Map)['text'] as String?;
             return null;
           case 'Clipboard.getData':
             return <String, dynamic>{'text': clipboardText};
@@ -460,8 +451,7 @@ void main() {
     await _settle(tester);
 
     expect(find.text('Copied'), findsOneWidget);
-    final ClipboardData? clipboard =
-        await Clipboard.getData('text/plain');
+    final ClipboardData? clipboard = await Clipboard.getData('text/plain');
     expect(clipboard?.text, 'hello copy me');
   });
 
@@ -474,14 +464,12 @@ void main() {
     await _pumpChatScreen(tester, repository, socket);
 
     // The newest message starts visible (reversed list pins to it).
-    expect(find.text('old message number 29 with some text'),
-        findsOneWidget);
+    expect(find.text('old message number 29 with some text'), findsOneWidget);
 
     // Scroll up to read history: the newest message leaves the screen.
     await tester.fling(find.byType(ListView), const Offset(0, 500), 1000);
     await _settle(tester);
-    expect(find.text('old message number 29 with some text'),
-        findsNothing);
+    expect(find.text('old message number 29 with some text'), findsNothing);
 
     // Send a message: the list must come back to the newest one.
     await tester.enterText(find.byType(TextField), 'typed hello');

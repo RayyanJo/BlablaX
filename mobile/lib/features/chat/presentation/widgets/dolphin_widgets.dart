@@ -3,14 +3,22 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 
-/// The bundled BlablaX dolphin logo (transparent PNG derived from the
-/// approved `blablax-logo-dolphin.webp` — the webp itself is bundled too
-/// under the same folder). The PNG has a transparent background so the
-/// dolphin floats on any surface, dark or light.
-const String kDolphinLogoAsset = 'assets/images/blablax-logo-dolphin.png';
+import '../../data/models/message.dart';
+
+/// The bundled BlablaX dolphin logo: the BLUE-gradient recolour of
+/// the exact approved swoosh (branding 2026-12-03 21:58, confirmed
+/// 22:00 — blue on white everywhere, logo background white, app icon
+/// white too). Source: `branding/blablax-logo-dolphin-blue.webp`,
+/// keyed from white to a transparent PNG by
+/// `mobile/tools/generate_launcher_icon.py` (soft key, so the swoosh
+/// composites cleanly on light AND dark surfaces). One logo for every
+/// surface, light and dark — there is no white-gradient variant any
+/// more (it was superseded by the blue rebrand; its file is deleted).
+const String kDolphinLogoAsset =
+    'assets/images/blablax-logo-dolphin-blue.png';
 
 /// The dolphin logo, with a graceful fallback if the asset ever fails
-/// to load (a violet circle with a chat mark — never a blank hole).
+/// to load (a blue circle with a chat mark — never a blank hole).
 class DolphinLogo extends StatelessWidget {
   const DolphinLogo({required this.size, super.key});
 
@@ -44,38 +52,118 @@ class DolphinLogo extends StatelessWidget {
   }
 }
 
-/// A dolphin message: the logo leaping once when it appears (a short
-/// rise + settle, ~700 ms) and then resting still. One-shot on purpose:
-/// a looping animation inside a message list would keep every frame
-/// busy and would never let widget tests settle.
-class LeapingDolphin extends StatefulWidget {
-  const LeapingDolphin({this.size = 120, super.key});
+/// The dolphin message's permanent record: the logo, still. The
+/// swimming itself lives in [SwimmingDolphinOverlay] (an overlay over
+/// the chat screen, played once when the message is sent or arrives);
+/// the bubble must not animate on its own — a looping animation inside
+/// a message list would keep every frame busy and would never let
+/// widget tests settle.
+class StillDolphin extends StatelessWidget {
+  const StillDolphin({this.size = 120, super.key});
 
   final double size;
 
   @override
-  State<LeapingDolphin> createState() => _LeapingDolphinState();
+  Widget build(BuildContext context) => DolphinLogo(size: size);
 }
 
-class _LeapingDolphinState extends State<LeapingDolphin>
+/// Decides whether a newly arrived list of messages should play the
+/// full-screen swim (item 53). Pure logic, so widget tests can cover
+/// the trigger without pumping a whole chat screen:
+///
+/// * the FIRST list a chat loads only seeds the seen ids — opening a
+///   chat full of old dolphins must not swim;
+/// * only the NEWEST message can trigger, and only once it is
+///   server-confirmed (not `sending`, not `failed`): the optimistic
+///   insert and the server confirmation carry different ids for the
+///   same message, so triggering on the optimistic one would swim
+///   twice for one send. Pagination only prepends older messages, so
+///   it can never make the newest message a new dolphin.
+class DolphinSwimTrigger {
+  final Set<String> _seenDolphinIds = <String>{};
+
+  bool shouldSwim({
+    required List<Message>? previous,
+    required List<Message> current,
+  }) {
+    bool trigger = false;
+    if (current.isNotEmpty) {
+      final Message last = current.last;
+      trigger = previous != null &&
+          last.type == MessageType.dolphin &&
+          last.status != MessageStatus.sending &&
+          last.status != MessageStatus.failed &&
+          !_seenDolphinIds.contains(last.id);
+    }
+    _seenDolphinIds.addAll(
+      current
+          .where((Message m) => m.type == MessageType.dolphin)
+          .map((Message m) => m.id),
+    );
+    return trigger;
+  }
+}
+
+/// A REAL swimming dolphin (item 53 — Ibrahim rejected the old
+/// in-place rise+settle: "either cancel the idea or give me something
+/// actually alive"). Our own swoosh logo, drawn LARGE, swims ACROSS
+/// the whole chat screen from right to left (Arabic reading direction)
+/// along a gentle sine-wave path, its nose following the slope of the
+/// path, with a small bubble trail behind it. About 1.8 s, once, then
+/// it calls [onDone] (the caller removes the overlay) and stops —
+/// never looping, so widget tests can still settle.
+///
+/// The logo as drawn faces right (snout at the right); swimming
+/// right-to-left it is flipped horizontally so the snout leads.
+class SwimmingDolphinOverlay extends StatefulWidget {
+  const SwimmingDolphinOverlay({
+    required this.onDone,
+    this.size = 170,
+    super.key,
+  });
+
+  /// Called exactly once, when the swim finishes. The caller removes
+  /// this overlay then; the overlay never removes itself.
+  final VoidCallback onDone;
+
+  /// Logo size in logical pixels (clamped to 45% of the screen width
+  /// on narrow phones).
+  final double size;
+
+  static const Duration swimDuration = Duration(milliseconds: 1800);
+
+  /// Sine-wave path: [p] is 0 (off-screen right) to 1 (off-screen
+  /// left). The wave makes 1.5 undulations across the screen.
+  static Offset pathPoint(
+    double p,
+    double width,
+    double height,
+    double size,
+  ) {
+    final double x = width + size - p * (width + 2 * size);
+    final double midY = height * 0.42;
+    final double amplitude = math.min(56, height * 0.12);
+    final double y = midY + math.sin(p * 2 * math.pi * 1.5) * amplitude;
+    return Offset(x, y);
+  }
+
+  @override
+  State<SwimmingDolphinOverlay> createState() => _SwimmingDolphinOverlayState();
+}
+
+class _SwimmingDolphinOverlayState extends State<SwimmingDolphinOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  late final Animation<double> _rise;
-  late final Animation<double> _tilt;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
-      duration: const Duration(milliseconds: 700),
+      duration: SwimmingDolphinOverlay.swimDuration,
       vsync: this,
-    );
-    _rise = Tween<double>(begin: 16, end: 0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeOutBack),
-    );
-    _tilt = Tween<double>(begin: -0.12, end: 0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
-    );
+    )..addStatusListener((AnimationStatus status) {
+        if (status == AnimationStatus.completed) widget.onDone();
+      });
     _controller.forward();
   }
 
@@ -87,23 +175,133 @@ class _LeapingDolphinState extends State<LeapingDolphin>
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (BuildContext context, Widget? child) {
-        return Transform.translate(
-          offset: Offset(0, _rise.value),
-          child: Transform.rotate(angle: _tilt.value, child: child),
-        );
-      },
-      child: DolphinLogo(size: widget.size),
+    // Taps pass through: the swim is decoration over the chat, never
+    // a blocker (a dolphin arriving mid-scroll must not eat taps).
+    return IgnorePointer(
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final double width = constraints.maxWidth;
+          final double height = constraints.maxHeight;
+          final double size = math.min(widget.size, width * 0.45);
+          return AnimatedBuilder(
+            animation: _controller,
+            builder: (BuildContext context, Widget? child) {
+              final double p = _controller.value;
+              final Offset pos =
+                  SwimmingDolphinOverlay.pathPoint(p, width, height, size);
+              // Nose follows the path's slope: the derivative of the
+              // sine wave over the horizontal speed. The logo is
+              // flipped (it faces right, it swims left), so the tilt
+              // is measured against the leftward heading.
+              final double amplitude = math.min(56, height * 0.12);
+              final double dyDp = amplitude *
+                  2 *
+                  math.pi *
+                  1.5 *
+                  math.cos(p * 2 * math.pi * 1.5);
+              final double tilt = math.atan2(-dyDp, width + 2 * size);
+              // Fade in at the right edge, fade out at the left edge.
+              final double fade =
+                  p < 0.08 ? p / 0.08 : (p > 0.92 ? (1 - p) / 0.08 : 1);
+              return Stack(
+                children: <Widget>[
+                  // Bubble trail: a few small circles behind the
+                  // dolphin (to its right — it swims left), each
+                  // sitting on the path a little earlier, shrinking
+                  // and fading with distance.
+                  for (int i = 0; i < 5; i++)
+                    Builder(
+                      builder: (BuildContext context) {
+                        final double pt = p - 0.035 * (i + 1);
+                        if (pt < 0) return const SizedBox.shrink();                        final Offset trailPos =
+                            SwimmingDolphinOverlay.pathPoint(
+                          pt,
+                          width,
+                          height,
+                          size,
+                        );
+                        final double radius = 8 - i * 1.4;
+                        return Positioned(
+                          left: trailPos.dx + size * 0.62 + i * 12 - radius,
+                          top: trailPos.dy - size * 0.05 - radius,
+                          child: Opacity(
+                            opacity: (0.55 - i * 0.1) * fade,
+                            child: Container(
+                              width: radius * 2,
+                              height: radius * 2,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.white.withOpacity(0.65),
+                                border: Border.all(
+                                  color: BlablaXColors.teal.withOpacity(0.7),
+                                  width: 1,
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  Positioned(
+                    left: pos.dx - size * 0.75,
+                    top: pos.dy - size * 0.75,
+                    child: Opacity(
+                      opacity: fade,
+                      child: SizedBox(
+                        width: size * 1.5,
+                        height: size * 1.5,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: <Widget>[
+                            // Soft blue water-glow behind the dolphin:
+                            // it keeps the logo readable on ANY chat
+                            // background — clean light or dark blue-black
+                            // (blue rebrand 2026-12-03 21:58).
+                            Container(
+                              width: size * 1.5,
+                              height: size * 1.5,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: RadialGradient(
+                                  colors: <Color>[
+                                    BlablaXColors.blue.withOpacity(0.28),
+                                    BlablaXColors.blue.withOpacity(0.0),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            Transform.rotate(
+                              angle: tilt,
+                              child: Transform.flip(
+                                flipX: true,
+                                // Blue rebrand: the swim crosses the
+                                // clean light chat background in light
+                                // mode and dark blue-black in dark mode
+                                // — the same BLUE logo on both (vivid
+                                // royal blue stays visible on dark navy).
+                                child: DolphinLogo(size: size),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }
 
 /// The composer's dolphin quick-reaction button (item 42, Messenger
 /// Like-button style): shown when the text field is empty, replacing
-/// Send. A dark violet disc with the dolphin inside — the logo's own
-/// violet strokes stay legible on it in both themes.
+/// Send. A pale blue disc with the blue dolphin inside — the logo's
+/// own blue strokes stay legible on it in both themes (blue rebrand
+/// 2026-12-03 21:58: the same blue logo on light and dark).
 class DolphinButton extends StatelessWidget {
   const DolphinButton({
     required this.onPressed,
@@ -124,10 +322,11 @@ class DolphinButton extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color:
-            isDark ? BlablaXColors.surfaceElevatedDark : const Color(0xFFEDEAFA),
+        color: isDark
+            ? BlablaXColors.surfaceElevatedDark
+            : BlablaXColors.surfaceSubtleLight,
         border: Border.all(
-          color: BlablaXColors.violet.withOpacity(0.45),
+          color: BlablaXColors.blue.withOpacity(0.45),
           width: 1.5,
         ),
         boxShadow: BlablaXShadows.floating(isDark: isDark),
@@ -150,9 +349,15 @@ class DolphinButton extends StatelessWidget {
   }
 }
 
-/// The composer's send button (item 44 reference): the gradient bubble
-/// mark — a violet-indigo gradient bubble shape (rounded, tail corner)
-/// with a white send arrow. Sits inside the pill at its end.
+/// The composer's send button (item 44 reference, restyled in the
+/// polish round — item 52: the old bubble-mark shape, three rounded
+/// corners and one sharp "tail" corner, read as inconsistent next to
+/// the pill composer and the circular dolphin button). It is now a
+/// CIRCLE, the same corner language as the dolphin quick-reaction
+/// button beside it and the gradient action buttons elsewhere: same
+/// 44 px size, same blue gradient, same floating shadow,
+/// white send arrow. The composer pill stays a 28 px-radius pill;
+/// every button in its row is a circle.
 class BubbleMarkButton extends StatelessWidget {
   const BubbleMarkButton({
     required this.onPressed,
@@ -172,24 +377,14 @@ class BubbleMarkButton extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
+        shape: BoxShape.circle,
         gradient: BlablaXColors.chatOutgoingGradient,
-        borderRadius: BorderRadius.only(
-          topLeft: Radius.circular(size * 0.36),
-          topRight: Radius.circular(size * 0.36),
-          bottomLeft: Radius.circular(size * 0.36),
-          bottomRight: Radius.circular(size * 0.09),
-        ),
         boxShadow: BlablaXShadows.floating(isDark: isDark),
       ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.only(
-            topLeft: Radius.circular(size * 0.36),
-            topRight: Radius.circular(size * 0.36),
-            bottomLeft: Radius.circular(size * 0.36),
-            bottomRight: Radius.circular(size * 0.09),
-          ),
+          customBorder: const CircleBorder(),
           onTap: onPressed,
           child: Tooltip(
             message: tooltip,
@@ -244,7 +439,8 @@ class _DolphinSwimState extends State<DolphinSwim>
       builder: (BuildContext context, Widget? child) {
         final double t = _controller.value * 2 * math.pi;
         return Transform.translate(
-          offset: Offset(math.sin(t) * widget.size * 0.18, -math.sin(t).abs() * 4),
+          offset:
+              Offset(math.sin(t) * widget.size * 0.18, -math.sin(t).abs() * 4),
           child: Transform.rotate(
             angle: math.cos(t) * 0.08,
             child: child,

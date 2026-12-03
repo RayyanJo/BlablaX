@@ -42,7 +42,7 @@ class PremiumAvatar extends StatelessWidget {
               style: TextStyle(
                 fontSize: radius * 0.7,
                 fontWeight: FontWeight.w700,
-                color: BlablaXColors.violet,
+                color: BlablaXColors.blue,
               ),
             )
           : null,
@@ -259,7 +259,7 @@ class SectionHeader extends StatelessWidget {
       child: Text(
         title,
         style: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: BlablaXColors.violet,
+              color: BlablaXColors.blue,
               letterSpacing: 0.4,
             ),
       ),

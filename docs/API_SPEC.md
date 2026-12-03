@@ -903,7 +903,7 @@ Base path: `/users`. All endpoints are authenticated unless stated.
 
 - All fields optional; only supplied fields change. `username` change, if supported, is a separate decision — **TBD** (§28, Q3). Do not assume `PATCH /users/me` can change `username` or `email`.
 - `avatar_url` must be a URL previously obtained through the media upload flow (§12); arbitrary external URLs may be rejected (`400 VALIDATION_ERROR`).
-- Validation: `display_name` 1–64 characters; `bio` 0–512 characters (see §26.3).
+- Validation (implemented 2026-12-03, `UpdateProfileDto`): `display_name` at most 100 characters; `bio` at most 500 characters; no minimum length on either. Note: this differs from the general table in §26.3 (1–64 / 0–512), which is not what the code enforces — §26.3 still needs reconciling.
 
 **Response — `200 OK`**: the updated own-profile object (same shape as §9.1).
 

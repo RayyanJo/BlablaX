@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 
 import 'design_tokens.dart';
 
-/// BlablaX premium theme (v0.2) — deep violet/teal gradient identity on
-/// porcelain light and violet-black dark surfaces.
+/// BlablaX premium theme (v0.3 — BLUE rebrand 2026-12-03) — vivid
+/// royal blue (Muse-logo blue #2B7FFF) on a clean light base and dark
+/// blue-black surfaces. Supersedes the violet/lavender theme (v0.2).
 ///
-/// Deliberately NOT WhatsApp green or Telegram blue. All values come from
-/// [BlablaXColors] / [BlablaXRadius] / [BlablaXSpace] tokens (see
+/// All values come from [BlablaXColors] / [BlablaXRadius] / [BlablaXSpace] tokens (see
 /// design_tokens.dart); widgets must not hard-code colours, radii, or
 /// spacing.
 class AppTheme {
@@ -21,22 +21,27 @@ class AppTheme {
           fontWeight: weight,
           height: height,
           color: textColor,
+          // Polish round (item 59): the font was too big and the
+          // words too spread out. One step smaller across the scale,
+          // tighter leading, and slightly tighter word spacing.
+          // (No letterSpacing: it breaks Arabic letter-joining.)
+          wordSpacing: -0.5,
         );
     return TextTheme(
-      displayLarge: style(32, FontWeight.w700, 1.25),
-      displayMedium: style(28, FontWeight.w700, 1.3),
-      headlineLarge: style(24, FontWeight.w700, 1.33),
-      headlineMedium: style(20, FontWeight.w700, 1.4),
-      headlineSmall: style(18, FontWeight.w600, 1.44),
-      titleLarge: style(20, FontWeight.w600, 1.4),
-      titleMedium: style(17, FontWeight.w600, 1.45),
-      titleSmall: style(15, FontWeight.w600, 1.5),
-      bodyLarge: style(17, FontWeight.w400, 1.55),
-      bodyMedium: style(16, FontWeight.w400, 1.55),
-      bodySmall: style(15, FontWeight.w400, 1.5),
-      labelLarge: style(15, FontWeight.w600, 1.35),
-      labelMedium: style(14, FontWeight.w600, 1.4),
-      labelSmall: style(13, FontWeight.w600, 1.4),
+      displayLarge: style(30, FontWeight.w700, 1.2),
+      displayMedium: style(26, FontWeight.w700, 1.25),
+      headlineLarge: style(22, FontWeight.w700, 1.3),
+      headlineMedium: style(19, FontWeight.w700, 1.35),
+      headlineSmall: style(17, FontWeight.w600, 1.4),
+      titleLarge: style(19, FontWeight.w600, 1.35),
+      titleMedium: style(16, FontWeight.w600, 1.4),
+      titleSmall: style(14, FontWeight.w600, 1.45),
+      bodyLarge: style(16, FontWeight.w400, 1.5),
+      bodyMedium: style(15, FontWeight.w400, 1.5),
+      bodySmall: style(14, FontWeight.w400, 1.45),
+      labelLarge: style(14, FontWeight.w600, 1.3),
+      labelMedium: style(13, FontWeight.w600, 1.35),
+      labelSmall: style(12, FontWeight.w600, 1.35),
     ).apply(bodyColor: textColor, displayColor: textColor);
   }
 
@@ -51,9 +56,8 @@ class AppTheme {
     final Color subtle = isDark
         ? BlablaXColors.surfaceSubtleDark
         : BlablaXColors.surfaceSubtleLight;
-    final Color textPrimary = isDark
-        ? BlablaXColors.textPrimaryDark
-        : BlablaXColors.textPrimaryLight;
+    final Color textPrimary =
+        isDark ? BlablaXColors.textPrimaryDark : BlablaXColors.textPrimaryLight;
     final Color textSecondary = isDark
         ? BlablaXColors.textSecondaryDark
         : BlablaXColors.textSecondaryLight;
@@ -62,7 +66,7 @@ class AppTheme {
     final Color border =
         isDark ? BlablaXColors.borderDark : BlablaXColors.borderLight;
     final Color primary =
-        isDark ? BlablaXColors.primaryLight : BlablaXColors.violet;
+        isDark ? BlablaXColors.primaryLight : BlablaXColors.blue;
 
     final ColorScheme colorScheme = ColorScheme(
       brightness: isDark ? Brightness.dark : Brightness.light,
@@ -74,9 +78,8 @@ class AppTheme {
       onPrimaryContainer: textPrimary,
       secondary: BlablaXColors.teal,
       onSecondary: Colors.white,
-      secondaryContainer: isDark
-          ? BlablaXColors.aiBubbleDark
-          : BlablaXColors.aiBubbleLight,
+      secondaryContainer:
+          isDark ? BlablaXColors.aiBubbleDark : BlablaXColors.aiBubbleLight,
       onSecondaryContainer: textPrimary,
       tertiary: BlablaXColors.pink,
       error: BlablaXColors.error,
@@ -87,7 +90,7 @@ class AppTheme {
       onSurfaceVariant: textSecondary,
       outline: border,
       outlineVariant: border,
-      shadow: isDark ? Colors.black : const Color(0xFF17122E),
+      shadow: isDark ? Colors.black : const Color(0xFF0F1B2D),
       scrim: Colors.black54,
       inverseSurface: isDark ? surfaceElevated : BlablaXColors.backgroundDark,
       onInverseSurface: isDark ? textPrimary : BlablaXColors.textPrimaryDark,
@@ -111,7 +114,7 @@ class AppTheme {
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
-          fontSize: 20,
+          fontSize: 19,
           fontWeight: FontWeight.w700,
           color: textPrimary,
         ),
@@ -126,7 +129,7 @@ class AppTheme {
         ),
         margin: const EdgeInsets.symmetric(
           horizontal: BlablaXSpace.lg,
-          vertical: BlablaXSpace.sm,
+          vertical: 4,
         ),
       ),
       dialogTheme: DialogTheme(
@@ -172,7 +175,10 @@ class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: BlablaXColors.violet,
+          // Blue rebrand: filled surfaces carrying WHITE text use
+          // blueDeep (#2563EB, 5.17 vs white — WCAG AA), not the
+          // primary #2B7FFF (3.76 — AA only for large text / icons).
+          backgroundColor: BlablaXColors.blueDeep,
           foregroundColor: Colors.white,
           shape: RoundedRectangleBorder(
             borderRadius: BlablaXRadius.pillRadius,
@@ -189,7 +195,7 @@ class AppTheme {
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: BlablaXColors.violet,
+          backgroundColor: BlablaXColors.blueDeep,
           foregroundColor: Colors.white,
           elevation: 0,
           shape: RoundedRectangleBorder(
@@ -205,7 +211,7 @@ class AppTheme {
         style: TextButton.styleFrom(foregroundColor: primary),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
-        backgroundColor: BlablaXColors.violet,
+        backgroundColor: BlablaXColors.blueDeep,
         foregroundColor: Colors.white,
         elevation: 6,
         shape: RoundedRectangleBorder(
@@ -237,13 +243,12 @@ class AppTheme {
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith<Color?>(
-          (Set<WidgetState> states) => states.contains(WidgetState.selected)
-              ? Colors.white
-              : null,
+          (Set<WidgetState> states) =>
+              states.contains(WidgetState.selected) ? Colors.white : null,
         ),
         trackColor: WidgetStateProperty.resolveWith<Color?>(
           (Set<WidgetState> states) => states.contains(WidgetState.selected)
-              ? BlablaXColors.violet
+              ? BlablaXColors.blue
               : subtle,
         ),
       ),
@@ -257,16 +262,18 @@ class AppTheme {
         labelStyle: TextStyle(fontSize: 13, color: textPrimary),
       ),
       listTileTheme: ListTileThemeData(
+        // Polish round (item 59): tighter option spacing — list rows
+        // sit closer together instead of floating 8 px apart.
         contentPadding: const EdgeInsets.symmetric(
           horizontal: BlablaXSpace.screenPadding,
-          vertical: BlablaXSpace.sm,
+          vertical: 4,
         ),
         titleTextStyle: TextStyle(
-          fontSize: 16,
+          fontSize: 15,
           fontWeight: FontWeight.w600,
           color: textPrimary,
         ),
-        subtitleTextStyle: TextStyle(fontSize: 14, color: textSecondary),
+        subtitleTextStyle: TextStyle(fontSize: 13, color: textSecondary),
         iconColor: textSecondary,
       ),
       snackBarTheme: SnackBarThemeData(

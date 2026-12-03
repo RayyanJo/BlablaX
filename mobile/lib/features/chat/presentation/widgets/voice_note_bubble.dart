@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
@@ -131,8 +132,27 @@ class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
       }
       await _player.play();
     } catch (e) {
+      // First-press failure (item 57, re-opens fix 48 — which only
+      // covered REPLAY after a finished note): before this fix a
+      // failed load left the parent thinking playback was running —
+      // pause icon, no sound, no progress — and the only way out was
+      // tapping "pause" on silence. A failed play now (a) clears the
+      // loaded flag so a retry reloads instead of replaying a broken
+      // source, (b) tells the parent playback stopped so the play
+      // icon comes back and the user CAN retry, and (c) says WHY:
+      // recordings live in the app cache dir, which Android may clear
+      // — a missing local file is the common case for an old note and
+      // gets its own message instead of the generic one.
+      _sourceLoaded = false;
       if (mounted) {
-        setState(() => _playbackError = 'Could not play this voice note.');
+        final bool missingFile =
+            !source.startsWith('http') && !File(source).existsSync();
+        setState(() {
+          _playbackError = missingFile
+              ? 'Audio file not found on this device — it may have been cleared.'
+              : 'Could not play this voice note.';
+        });
+        if (widget.isPlaying) widget.onPlay();
       }
     }
   }
@@ -241,7 +261,15 @@ class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
                   Chip(
                     label: Text(
                       widget.transcriptLocaleLabel!,
-                      style: const TextStyle(fontSize: 11),
+                      // Explicit theme colour (bug 51): the label
+                      // inherits the bubble's DefaultTextStyle, which
+                      // is WHITE for the sender's own voice note — but
+                      // the chip itself is a pale surface in light
+                      // mode, so white-on-pale was invisible.
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
                     ),
                     visualDensity: VisualDensity.compact,
                   ),

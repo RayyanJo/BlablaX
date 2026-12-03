@@ -7,6 +7,7 @@ import 'app.dart';
 import 'core/notifications/push_notification_service.dart';
 import 'core/router/app_router.dart';
 import 'features/ai/data/transcription_service.dart';
+import 'features/settings/data/sound_service.dart';
 import 'features/settings/presentation/screens/settings_screen.dart';
 import 'features/settings/presentation/transcription_settings.dart';
 
@@ -55,12 +56,20 @@ Future<void> main() async {
   } catch (_) {
     // Defaults stand: transcription prefs are not critical to startup.
   }
+  // Restore the saved sounds choice (default ON) the same way.
+  bool savedSoundsEnabled = true;
+  try {
+    savedSoundsEnabled = await loadSavedSoundEnabled();
+  } catch (_) {
+    // Default ON stands: sounds are not critical to startup.
+  }
   runApp(
     ProviderScope(
       overrides: <Override>[
         localeProvider.overrideWith((ref) => savedLocale),
         transcribeLocaleProvider.overrideWith((ref) => savedTranscribeLocale),
         transcribeStyleProvider.overrideWith((ref) => savedTranscribeStyle),
+        soundEnabledProvider.overrideWith((ref) => savedSoundsEnabled),
       ],
       child: const BlablaXApp(),
     ),

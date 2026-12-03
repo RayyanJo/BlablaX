@@ -7,6 +7,62 @@ class AppLocalizationsAr extends AppLocalizations {
   AppLocalizationsAr([String locale = 'ar']) : super(locale);
 
   @override
+  String get about => 'حول التطبيق';
+
+  @override
+  String aboutVersion(String version) {
+    return 'الإصدار $version';
+  }
+
+  @override
+  String get account => 'الحساب';
+
+  @override
+  String get bio => 'نبذة';
+
+  @override
+  String get bioHint => 'اكتب نبذة قصيرة عن نفسك';
+
+  @override
+  String get bioTooLong => 'يجب أن تكون النبذة 500 حرف كحد أقصى';
+
+  @override
+  String get blockedUsersNotAvailable => 'المستخدمون المحظورون غير متاحين بعد';
+
+  @override
+  String get changePhoto => 'تغيير الصورة';
+
+  @override
+  String get displayName => 'الاسم الظاهر';
+
+  @override
+  String get displayNameEmpty => 'يرجى إدخال الاسم الظاهر';
+
+  @override
+  String get displayNameTooLong => 'يجب أن يكون الاسم 100 حرف كحد أقصى';
+
+  @override
+  String get editProfile => 'تعديل الملف الشخصي';
+
+  @override
+  String get messageNotifications => 'إشعارات الرسائل';
+
+  @override
+  String get profileDetailsUnavailable => 'بيانات تسجيل الدخول غير متاحة بعد.';
+
+  @override
+  String get profilePhotoComingSoon => 'الصورة الشخصية قريباً — مع إرسال الصور';
+
+  @override
+  String get profileSaveFailed => 'تعذّر حفظ الملف الشخصي. حاول مجدداً.';
+
+  @override
+  String get profileSaved => 'تم حفظ الملف الشخصي';
+
+  @override
+  String get pushNotifications => 'الإشعارات الفورية';
+
+  @override
   String get addMembers => 'إضافة أعضاء';
 
   @override
@@ -151,10 +207,37 @@ class AppLocalizationsAr extends AppLocalizations {
   String get settings => 'الإعدادات';
 
   @override
+  String get sounds => 'الأصوات';
+
+  @override
+  String get soundsEnabled => 'أصوات التطبيق';
+
+  @override
+  String get soundsHint => 'أصوات قصيرة وهادئة للكتابة والإرسال والاستلام.';
+
+  @override
   String get streaming => 'جارٍ البث…';
 
   @override
+  String get system => 'النظام';
+
+  @override
   String get systemTheme => 'مظهر النظام';
+
+  @override
+  String get transcriptionAsSpoken => 'كما قيل (باللهجة)';
+
+  @override
+  String get transcriptionAsSpokenHint => 'يظهر النص كما قيل.';
+
+  @override
+  String get transcriptionLanguage => 'لغة التفريغ الصوتي';
+
+  @override
+  String get transcriptionToMsa => 'التحويل إلى العربية الفصحى';
+
+  @override
+  String get transcriptionToMsaHint => 'يُعلَّم النص المحوّل، ويُحتفظ بالنص الأصلي باللهجة معه.';
 
   @override
   String get twoFactorHint => 'أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة.';
@@ -176,6 +259,9 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get videoCall => 'مكالمة فيديو';
+
+  @override
+  String get voiceAndAi => 'الصوت والذكاء الاصطناعي';
 
   @override
   String get voiceCall => 'مكالمة صوتية';

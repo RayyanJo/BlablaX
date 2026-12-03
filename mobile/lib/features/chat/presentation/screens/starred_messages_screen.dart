@@ -350,25 +350,33 @@ class _StarredMessagesScreenState
                                     ? l10n.aiChatLabel
                                     : (row.conversationTitle ??
                                         (isArabic ? 'محادثة' : 'Chat'));
+                                // Compact density + theme text tokens
+                                // (item 59): rows sit closer together
+                                // and read smaller than the old defaults.
                                 return ListTile(
+                                  dense: true,
+                                  visualDensity: VisualDensity.compact,
                                   leading: CircleAvatar(
-                                    backgroundColor: BlablaXColors.violet
+                                    backgroundColor: BlablaXColors.blue
                                         .withOpacity(0.15),
                                     child: Icon(
                                       row.isAi
                                           ? Icons.auto_awesome_outlined
                                           : Icons.star,
                                       color: row.isAi
-                                          ? BlablaXColors.violet
+                                          ? BlablaXColors.blue
                                           : BlablaXColors.starGold,
                                     ),
                                   ),
                                   title: Text(
                                     title,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                        ),
                                   ),
                                   subtitle: Column(
                                     crossAxisAlignment:
@@ -381,11 +389,13 @@ class _StarredMessagesScreenState
                                           row.senderName!,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                            color: BlablaXColors.violet,
-                                          ),
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w600,
+                                                color: BlablaXColors.blue,
+                                              ),
                                         ),
                                       Directionality(
                                         textDirection:
@@ -399,6 +409,9 @@ class _StarredMessagesScreenState
                                               : row.content,
                                           maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall,
                                         ),
                                       ),
                                     ],
@@ -408,12 +421,14 @@ class _StarredMessagesScreenState
                                     children: <Widget>[
                                       Text(
                                         formatTimeOfDay(row.createdAt),
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant,
-                                        ),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
                                       ),
                                       IconButton(
                                         icon: const Icon(

@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/notifications/push_notification_service.dart';
 import 'package:blablax/core/storage/composer_draft_store.dart';
+import 'package:blablax/core/storage/forwarded_message_store.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/text_direction.dart';
 import 'package:blablax/core/utils/time_format.dart';
@@ -21,6 +22,7 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../data/models/message.dart';
 import '../providers/chat_provider.dart';
 import '../providers/realtime_chat.dart';
+import '../widgets/conversation_picker.dart';
 import '../widgets/dolphin_widgets.dart';
 import '../widgets/emoji_picker_panel.dart';
 import '../widgets/message_bubble.dart';
@@ -44,7 +46,8 @@ const List<String> kReactionEmojis = <String>[
 const List<int?> kDisappearingOptions = <int?>[null, 86400, 604800, 7776000];
 
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({required this.conversationId, this.targetMessageId, super.key});
+  const ChatScreen(
+      {required this.conversationId, this.targetMessageId, super.key});
 
   final String conversationId;
 
@@ -114,6 +117,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// scrolled to.
   bool _jumpedToTarget = false;
 
+  /// Full-screen swim overlay (item 53): shown once when a dolphin
+  /// message is newly sent or arrives while this chat is open.
+  /// [_swimTrigger] decides (see [DolphinSwimTrigger]); [_swimKey]
+  /// re-keys the overlay so a second swim replays from the start.
+  final DolphinSwimTrigger _swimTrigger = DolphinSwimTrigger();
+  bool _swimVisible = false;
+  int _swimKey = 0;
+
+  void _onSwimDone() {
+    if (mounted) setState(() => _swimVisible = false);
+  }
+
+  /// Ids of messages this device forwarded (item 58): the backend
+  /// stores no forwarded flag, so the "Forwarded" label on a reloaded
+  /// message comes from this local set (ForwardedMessageStore).
+  final ForwardedMessageStore _forwardedStore = const ForwardedMessageStore();
+  final Set<String> _forwardedIds = <String>{};
+
+  Future<void> _loadForwardedIds() async {
+    final Set<String> ids = await _forwardedStore.load();
+    if (!mounted) return;
+    setState(() => _forwardedIds.addAll(ids));
+  }
+
   /// Keys per message id, so tapping a quote can scroll to the original.
   final Map<String, GlobalKey> _messageKeys = <String, GlobalKey>{};
 
@@ -158,8 +185,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// picker is visible). Everything that decides on the picker —
   /// Back handling, the composer's keyboard icon, the panel itself —
   /// reads this getter, never the raw flag.
-  bool get _isEmojiPickerOpen =>
-      _emojiPickerVisible && _draftVoicePath == null;
+  bool get _isEmojiPickerOpen => _emojiPickerVisible && _draftVoicePath == null;
 
   @override
   void initState() {
@@ -179,12 +205,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // presence, message:new/edited/deleted/reaction). Idempotent.
     unawaited(
       _realtimeChat.openConversation(
-            _conversationId,
-            currentUserId: currentUserId,
-          ),
+        _conversationId,
+        currentUserId: currentUserId,
+      ),
     );
     // Restore any unsent draft typed before leaving this chat.
     unawaited(_restoreDraft());
+    // Forwarded-message ids for the "Forwarded" label (item 58).
+    unawaited(_loadForwardedIds());
   }
 
   @override
@@ -200,9 +228,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     PushNotificationService.setOpenConversation(_conversationId);
     unawaited(
       _realtimeChat.openConversation(
-            _conversationId,
-            currentUserId: _realtimeUserId,
-          ),
+        _conversationId,
+        currentUserId: _realtimeUserId,
+      ),
     );
     // Drafts are per conversation: keep the old chat's unsent text
     // under its own key and show the new chat's draft (or an empty
@@ -224,18 +252,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   void _onComposerFocusChanged() {
     if (_composerFocusNode.hasFocus && _isEmojiPickerOpen) {
       _closeEmojiPicker(focusComposer: false);
-    }
-  }
-
-  /// Toggles the emoji/sticker picker (the composer's emoji button).
-  /// Opening it hides the keyboard; closing it re-focuses the composer
-  /// so the keyboard comes back.
-  void _toggleEmojiPicker() {
-    if (_isEmojiPickerOpen) {
-      _closeEmojiPicker();
-    } else {
-      _composerFocusNode.unfocus();
-      setState(() => _emojiPickerVisible = true);
     }
   }
 
@@ -350,8 +366,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   String get _conversationId => widget.conversationId;
 
-  bool get _isArabic =>
-      Localizations.localeOf(context).languageCode == 'ar';
+  bool get _isArabic => Localizations.localeOf(context).languageCode == 'ar';
 
   /// Reports composer typing to the socket (debounced inside the
   /// realtime service: `typing: true` on first keystroke, `false` after
@@ -379,8 +394,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   Future<void> _send() async {
     final String text = _messageController.text;
     if (text.trim().isEmpty) return;
-    final String currentUserId =
-        ref.read(authProvider).user?.id ?? '';
+    final String currentUserId = ref.read(authProvider).user?.id ?? '';
     final Message? editing = _editingMessage;
     final Message? replyTo = _replyTo;
     _realtimeChat.sendTyping(_conversationId, false);
@@ -423,8 +437,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// definition here (the button only shows while it is), so there is
   /// no draft to clear.
   Future<void> _sendDolphin() async {
-    final String currentUserId =
-        ref.read(authProvider).user?.id ?? '';
+    final String currentUserId = ref.read(authProvider).user?.id ?? '';
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
     try {
       await ref
@@ -443,23 +456,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // with the S3 presigned flow) is not implemented yet.
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Not implemented yet')),
-    );
-  }
-
-  /// Camera button (round 4 — restored at Ibrahim's request, 2026-12-03).
-  /// Round 3 removed it as a dead stub; he wants it visible in the row
-  /// (WhatsApp layout). It must NOT pretend to work: tapping it says
-  /// plainly that camera / photo sending arrives with the media step
-  /// (Backblaze B2, batch B). No picker is opened, no fake capture.
-  void _camera() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          _isArabic
-              ? 'الكاميرا قريباً — مع إرسال الصور'
-              : 'Camera coming soon — with photo sending',
-        ),
-      ),
     );
   }
 
@@ -554,11 +550,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _isReviewPlaying = false;
     });
     try {
-      final String currentUserId =
-          ref.read(authProvider).user?.id ?? '';
-      await ref
-          .read(messagesProvider(_conversationId).notifier)
-          .sendVoice(
+      final String currentUserId = ref.read(authProvider).user?.id ?? '';
+      await ref.read(messagesProvider(_conversationId).notifier).sendVoice(
             filePath: path,
             durationSeconds: seconds,
             senderId: currentUserId,
@@ -617,8 +610,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   // ---- Phase 1 batch A: reactions / reply / edit / delete ----
 
   Future<void> _toggleReaction(Message message, String emoji) async {
-    final String currentUserId =
-        ref.read(authProvider).user?.id ?? '';
+    final String currentUserId = ref.read(authProvider).user?.id ?? '';
     try {
       await ref.read(messagesProvider(_conversationId).notifier).toggleReaction(
             messageId: message.id,
@@ -649,9 +641,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// Copies a message's text to the clipboard and confirms. (Forwarding
-  /// to another chat is NOT in this round: it needs a conversation /
-  /// contact picker that does not exist yet — recorded as a follow-up.)
+  /// Copies a message's text to the clipboard and confirms.
   Future<void> _copyMessageText(String text) async {
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
@@ -661,6 +651,61 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         duration: const Duration(seconds: 2),
       ),
     );
+  }
+
+  /// Forwards [message] into another conversation (item 58): picks the
+  /// target with the shared conversation picker, then sends a copy
+  /// there via [ChatNotifier.forwardMessage] (text / dolphin / a voice
+  /// note whose file is still on this device). The forwarded id is
+  /// recorded locally so the "Forwarded" label survives a reload on
+  /// this device.
+  Future<void> _forwardMessage(Message message) async {
+    final Conversation? target = await ConversationPickerSheet.show(
+      context,
+      mode: ConversationPickerMode.forward,
+    );
+    if (target == null || !mounted) return;
+    final String currentUserId = ref.read(authProvider).user?.id ?? '';
+    try {
+      final bool forwarded = await ref
+          .read(messagesProvider(target.id).notifier)
+          .forwardMessage(message, senderId: currentUserId);
+      if (!mounted) return;
+      if (!forwarded) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _isArabic
+                  ? 'تعذّر إعادة توجيه هذه الرسالة'
+                  : 'This message can\'t be forwarded yet',
+            ),
+          ),
+        );
+        return;
+      }
+      // The confirmed copy is the newest message in the target chat:
+      // record its id so the "Forwarded" label shows there too.
+      final List<Message> targetMessages =
+          ref.read(messagesProvider(target.id)).valueOrNull ?? <Message>[];
+      if (targetMessages.isNotEmpty) {
+        final Message sent = targetMessages.last;
+        if (sent.senderId == currentUserId) {
+          _forwardedIds.add(sent.id);
+          unawaited(_forwardedStore.record(sent.id));
+        }
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_isArabic ? 'تمت إعادة التوجيه' : 'Forwarded'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } on AppException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    }
   }
 
   /// Long-press actions sheet: emoji picker on top, then Reply for any
@@ -710,6 +755,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   });
                 },
               ),
+              ListTile(
+                leading: const Icon(Icons.forward_outlined),
+                title: Text(_isArabic ? 'إعادة توجيه' : 'Forward'),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_forwardMessage(message));
+                },
+              ),
               if ((message.text ?? '').isNotEmpty)
                 ListTile(
                   leading: const Icon(Icons.copy_outlined),
@@ -721,12 +774,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                 ),
               ListTile(
                 leading: Icon(
-                  message.starredByMe
-                      ? Icons.star
-                      : Icons.star_border_outlined,
-                  color: message.starredByMe
-                      ? BlablaXColors.starGold
-                      : null,
+                  message.starredByMe ? Icons.star : Icons.star_border_outlined,
+                  color: message.starredByMe ? BlablaXColors.starGold : null,
                 ),
                 title: Text(
                   message.starredByMe ? l10n.unstar : l10n.star,
@@ -816,8 +865,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// Scrolls/jumps to the quoted original message in the list.
   void _jumpToMessage(String messageId) {
-    final BuildContext? targetContext =
-        _messageKeys[messageId]?.currentContext;
+    final BuildContext? targetContext = _messageKeys[messageId]?.currentContext;
     if (targetContext == null) return;
     Scrollable.ensureVisible(
       targetContext,
@@ -932,6 +980,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             (_) => _scrollToBottomIfNear(),
           );
         }
+        // A dolphin was just sent or just arrived while this chat is
+        // open: play the full-screen swim once (item 53). The initial
+        // load and pagination never trigger — see [DolphinSwimTrigger].
+        if (_swimTrigger.shouldSwim(
+          previous: previous?.valueOrNull,
+          current: next.valueOrNull ?? <Message>[],
+        )) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              setState(() {
+                _swimVisible = true;
+                _swimKey++;
+              });
+            }
+          });
+        }
       },
     );
     final AsyncValue<List<Conversation>> conversationsAsync =
@@ -942,9 +1006,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final Conversation? conversation = conversationsAsync.valueOrNull
         ?.where((Conversation c) => c.id == _conversationId)
         .firstOrNull;
-    final String title = conversation?.title.isEmpty ?? true
-        ? 'Chat'
-        : conversation!.title;
+    final String title =
+        conversation?.title.isEmpty ?? true ? 'Chat' : conversation!.title;
 
     // The signed-in user may only become known after the realtime service
     // was opened (session restore); re-open so own typing events are
@@ -953,21 +1016,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _realtimeUserId = currentUserId;
       unawaited(
         _realtimeChat.openConversation(
-              _conversationId,
-              currentUserId: currentUserId,
-            ),
+          _conversationId,
+          currentUserId: currentUserId,
+        ),
       );
     }
 
     // The other participant in a DM, for presence + typing display names.
-    final String? otherUserId =
-        (conversation != null && !conversation.isGroup)
-            ? conversation.participantIds
-                .where((String id) => id != currentUserId)
-                .firstOrNull
-            : null;
-    if (otherUserId != null &&
-        !_presenceFetchedFor.contains(otherUserId)) {
+    final String? otherUserId = (conversation != null && !conversation.isGroup)
+        ? conversation.participantIds
+            .where((String id) => id != currentUserId)
+            .firstOrNull
+        : null;
+    if (otherUserId != null && !_presenceFetchedFor.contains(otherUserId)) {
       _presenceFetchedFor.add(otherUserId);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _realtimeChat.fetchPresenceIfNeeded(otherUserId);
@@ -979,15 +1040,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     // exists (see typingNamesProvider).
     final Set<String> typingIds =
         ref.watch(typingUsersProvider(_conversationId));
-    final List<String> typingNames = typingIds
-        .map((String id) => id == otherUserId ? title : id)
-        .toList();
+    final List<String> typingNames =
+        typingIds.map((String id) => id == otherUserId ? title : id).toList();
 
     // Presence is only shown as certain while the socket is connected.
     final bool socketConnected = ref.watch(socketConnectedProvider);
-    final UserPresence? presence = otherUserId == null
-        ? null
-        : ref.watch(presenceProvider(otherUserId));
+    final UserPresence? presence =
+        otherUserId == null ? null : ref.watch(presenceProvider(otherUserId));
     final String? subtitle;
     if (typingNames.isNotEmpty) {
       subtitle = _isArabic ? 'يكتب الآن…' : 'typing…';
@@ -1020,309 +1079,328 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         }
       },
       child: Scaffold(
-      // Item 44 reference: the chat sits on a dark violet-black
-      // background in dark mode (slightly lighter than the app
-      // scaffold); light mode keeps the porcelain background.
-      backgroundColor:
-          isDark ? BlablaXColors.chatBackgroundDark : null,
-      body: Column(
-        children: <Widget>[
-          _ChatHeader(
-            title: title,
-            subtitle: subtitle,
-            avatarUrl: conversation?.avatarUrl,
-            searching: _searching,
-            searchController: _searchController,
-            onToggleSearch: () {
-              setState(() {
-                _searching = !_searching;
-                if (!_searching) {
-                  _searchQuery = '';
-                  _searchController.clear();
-                }
-              });
-            },
-            onSearchChanged: (String query) {
-              setState(() => _searchQuery = query);
-            },
-            onDisappearing: conversation == null
-                ? null
-                : () => _showDisappearingDialog(conversation),
-            onVoiceCall: () => context.push('/call/$_conversationId'),
-            onVideoCall: () =>
-                context.push('/call/$_conversationId?video=true'),
-          ),
-          OfflineBanner(isOffline: _isOffline),
-          if (disappearingSeconds != null)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(
-                horizontal: BlablaXSpace.md,
-                vertical: BlablaXSpace.xs,
-              ),
-              color: Theme.of(context)
-                  .colorScheme
-                  .surfaceContainerHighest
-                  .withOpacity(0.6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  const Icon(Icons.timer_outlined, size: 16),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      _disappearingActiveLabel(disappearingSeconds, l10n),
-                      style: Theme.of(context).textTheme.bodySmall,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          Expanded(
-            child: messagesAsync.when(
-              loading: () => Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    const DolphinSwim(size: 72),
-                    const SizedBox(height: BlablaXSpace.lg),
-                    Text(l10n.loading),
-                  ],
-                ),
-              ),
-              error: (Object error, StackTrace stackTrace) => Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text('Could not load messages.\n${error.toString()}'),
-                    const SizedBox(height: 16),
-                    FilledButton(
-                      onPressed: () => ref
-                          .read(messagesProvider(_conversationId).notifier)
-                          .refresh(),
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              ),
-              data: (List<Message> messages) {
-                if (messages.isEmpty) {
-                  return DolphinEmptyState(
-                    title: l10n.emptyMessages,
-                    subtitle: l10n.emptyMessagesHint,
-                  );
-                }
-                // In-chat search: filter the loaded messages by text
-                // (case-insensitive). A dolphin has no text, so it
-                // never matches — the same rule as the backend search.
-                final String query = _searchQuery.trim().toLowerCase();
-                final List<Message> visible = query.isEmpty
-                    ? messages
-                    : messages
-                        .where(
-                          (Message m) =>
-                              (m.text ?? '').toLowerCase().contains(query),
-                        )
-                        .toList();
-                if (visible.isEmpty) {
-                  return Center(
-                    child: Text(l10n.searchNoMatches),
-                  );
-                }
-                // Starred-hub deep link: once the target message is
-                // rendered, scroll it into view (once only — see
-                // [_jumpedToTarget]). Checked here, not in a listener,
-                // so it also fires when the messages were already
-                // cached before this screen built.
-                final String? targetMessageId = widget.targetMessageId;
-                if (targetMessageId != null &&
-                    !_jumpedToTarget &&
-                    messages.any((Message m) => m.id == targetMessageId)) {
-                  _jumpedToTarget = true;
-                  WidgetsBinding.instance.addPostFrameCallback(
-                    (_) => _jumpToMessage(targetMessageId),
-                  );
-                } else if (targetMessageId != null && !_jumpedToTarget) {
-                  // Starred-hub deep link to an older message: the
-                  // initial page only holds the latest 50, so keep
-                  // loading older pages until the target is in the
-                  // list — or history runs out, and the chat stays
-                  // at the newest message. Guarded by
-                  // isLoadingOlder so one page loads at a time.
-                  final notifier = ref.read(
-                    messagesProvider(_conversationId).notifier,
-                  );
-                  if (notifier.hasMoreOlder && !notifier.isLoadingOlder) {
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted) {
-                        unawaited(notifier.loadOlderMessages());
+        // Item 44 reference: the chat sits on a dark blue-black
+        // background in dark mode (slightly lighter than the app
+        // scaffold); light mode keeps the clean light background.
+        backgroundColor: isDark ? BlablaXColors.chatBackgroundDark : null,
+        body: Stack(
+          children: <Widget>[
+            Column(
+              children: <Widget>[
+                _ChatHeader(
+                  title: title,
+                  subtitle: subtitle,
+                  avatarUrl: conversation?.avatarUrl,
+                  searching: _searching,
+                  searchController: _searchController,
+                  onToggleSearch: () {
+                    setState(() {
+                      _searching = !_searching;
+                      if (!_searching) {
+                        _searchQuery = '';
+                        _searchController.clear();
                       }
                     });
-                  } else if (!notifier.hasMoreOlder) {
-                    _jumpedToTarget = true;
-                  }
-                }
-                // Newest at the bottom: the list is reversed so the input
-                // bar stays anchored and new messages appear above it.
-                // While searching, the filtered list is shown instead.
-                final List<Message> reversed =
-                    visible.reversed.toList();
-                // An older page loading shows a small spinner at the
-                // far (oldest) end of the reversed list.
-                final bool loadingOlder = ref
-                    .read(messagesProvider(_conversationId).notifier)
-                    .isLoadingOlder;
-                return ListView.builder(
-                  controller: _scrollController,
-                  reverse: true,
-                  itemCount: reversed.length + (loadingOlder ? 1 : 0),
-                  itemBuilder: (BuildContext context, int index) {
-                    if (index == reversed.length) {
-                      return const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 12),
-                        child: Center(
-                          child: SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                  },
+                  onSearchChanged: (String query) {
+                    setState(() => _searchQuery = query);
+                  },
+                  onDisappearing: conversation == null
+                      ? null
+                      : () => _showDisappearingDialog(conversation),
+                  onVoiceCall: () => context.push('/call/$_conversationId'),
+                  onVideoCall: () =>
+                      context.push('/call/$_conversationId?video=true'),
+                ),
+                OfflineBanner(isOffline: _isOffline),
+                if (disappearingSeconds != null)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: BlablaXSpace.md,
+                      vertical: BlablaXSpace.xs,
+                    ),
+                    color: Theme.of(context)
+                        .colorScheme
+                        .surfaceContainerHighest
+                        .withOpacity(0.6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const Icon(Icons.timer_outlined, size: 16),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            _disappearingActiveLabel(disappearingSeconds, l10n),
+                            style: Theme.of(context).textTheme.bodySmall,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                      );
-                    }
-                    final Message message = reversed[index];
-                    final bool isMine = message.senderId.isNotEmpty &&
-                        message.senderId == currentUserId;
-                    final String? replySenderName =
-                        message.replyTo == null
-                            ? null
-                            : message.replyTo!.senderId == currentUserId
-                                ? (_isArabic ? 'أنت' : 'You')
-                                : message.replyTo!.senderId == otherUserId
-                                    ? title
-                                    : message.replyTo!.senderId;
-                    return MessageBubble(
-                      key: _messageKeys.putIfAbsent(
-                        message.id,
-                        () => GlobalKey(),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: messagesAsync.when(
+                    loading: () => Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          const DolphinSwim(size: 72),
+                          const SizedBox(height: BlablaXSpace.lg),
+                          Text(l10n.loading),
+                        ],
                       ),
-                      message: message,
-                      isMine: isMine,
-                      onLongPress: () => _showMessageActions(message, isMine),
-                      onToggleReaction: (String emoji) =>
-                          _toggleReaction(message, emoji),
-                      onQuoteTap: _jumpToMessage,
-                      replySenderName: replySenderName,
-                      onRetry: message.status == MessageStatus.failed
-                          ? () {
-                              // TODO: retry re-sends as a new message until
-                              // the backend adds an idempotency key (see
-                              // ChatNotifier.retryMessage).
-                              ref
-                                  .read(messagesProvider(_conversationId)
-                                      .notifier)
-                                  .retryMessage(message);
+                    ),
+                    error: (Object error, StackTrace stackTrace) => Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text('Could not load messages.\n${error.toString()}'),
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: () => ref
+                                .read(
+                                    messagesProvider(_conversationId).notifier)
+                                .refresh(),
+                            child: const Text('Retry'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    data: (List<Message> messages) {
+                      if (messages.isEmpty) {
+                        return DolphinEmptyState(
+                          title: l10n.emptyMessages,
+                          subtitle: l10n.emptyMessagesHint,
+                        );
+                      }
+                      // In-chat search: filter the loaded messages by text
+                      // (case-insensitive). A dolphin has no text, so it
+                      // never matches — the same rule as the backend search.
+                      final String query = _searchQuery.trim().toLowerCase();
+                      final List<Message> visible = query.isEmpty
+                          ? messages
+                          : messages
+                              .where(
+                                (Message m) => (m.text ?? '')
+                                    .toLowerCase()
+                                    .contains(query),
+                              )
+                              .toList();
+                      if (visible.isEmpty) {
+                        return Center(
+                          child: Text(l10n.searchNoMatches),
+                        );
+                      }
+                      // Starred-hub deep link: once the target message is
+                      // rendered, scroll it into view (once only — see
+                      // [_jumpedToTarget]). Checked here, not in a listener,
+                      // so it also fires when the messages were already
+                      // cached before this screen built.
+                      final String? targetMessageId = widget.targetMessageId;
+                      if (targetMessageId != null &&
+                          !_jumpedToTarget &&
+                          messages
+                              .any((Message m) => m.id == targetMessageId)) {
+                        _jumpedToTarget = true;
+                        WidgetsBinding.instance.addPostFrameCallback(
+                          (_) => _jumpToMessage(targetMessageId),
+                        );
+                      } else if (targetMessageId != null && !_jumpedToTarget) {
+                        // Starred-hub deep link to an older message: the
+                        // initial page only holds the latest 50, so keep
+                        // loading older pages until the target is in the
+                        // list — or history runs out, and the chat stays
+                        // at the newest message. Guarded by
+                        // isLoadingOlder so one page loads at a time.
+                        final notifier = ref.read(
+                          messagesProvider(_conversationId).notifier,
+                        );
+                        if (notifier.hasMoreOlder && !notifier.isLoadingOlder) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) {
+                              unawaited(notifier.loadOlderMessages());
                             }
-                          : null,
-                      isVoiceNotePlaying:
-                          _playingVoiceMessageId == message.id,
-                      onPlayVoiceNote: message.type == MessageType.voice
-                          ? () {
-                              // Real playback lives in VoiceNoteBubble
-                              // (just_audio); this only tracks which bubble
-                              // is playing so one note plays at a time.
-                              setState(() {
-                                _playingVoiceMessageId =
-                                    _playingVoiceMessageId == message.id
-                                        ? null
-                                        : message.id;
-                              });
-                            }
-                          : null,
-                      transcript: _transcripts[message.id],
-                      transcriptLocaleLabel:
-                          _transcripts[message.id] == null
-                              ? null
-                              : findTranscriptionLocale(
-                                  _transcripts[message.id]!.requestedLocale,
-                                ).label,
-                      isTranscribing:
-                          _transcribingIds.contains(message.id),
-                      onTranscribe: message.type == MessageType.voice &&
-                              message.mediaUrl != null
-                          ? () => _transcribe(message)
-                          : null,
-                    );
-                  },
-                );
-              },
+                          });
+                        } else if (!notifier.hasMoreOlder) {
+                          _jumpedToTarget = true;
+                        }
+                      }
+                      // Newest at the bottom: the list is reversed so the input
+                      // bar stays anchored and new messages appear above it.
+                      // While searching, the filtered list is shown instead.
+                      final List<Message> reversed = visible.reversed.toList();
+                      // An older page loading shows a small spinner at the
+                      // far (oldest) end of the reversed list.
+                      final bool loadingOlder = ref
+                          .read(messagesProvider(_conversationId).notifier)
+                          .isLoadingOlder;
+                      return ListView.builder(
+                        controller: _scrollController,
+                        reverse: true,
+                        itemCount: reversed.length + (loadingOlder ? 1 : 0),
+                        itemBuilder: (BuildContext context, int index) {
+                          if (index == reversed.length) {
+                            return const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 12),
+                              child: Center(
+                                child: SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                ),
+                              ),
+                            );
+                          }
+                          final Message rawMessage = reversed[index];
+                          // The "Forwarded" label (item 58): the backend
+                          // stores no flag, so a reloaded message gets it
+                          // from the local forwarded-ids set.
+                          final Message message = rawMessage.forwarded ||
+                                  _forwardedIds.contains(rawMessage.id)
+                              ? rawMessage.copyWith(forwarded: true)
+                              : rawMessage;
+                          final bool isMine = message.senderId.isNotEmpty &&
+                              message.senderId == currentUserId;
+                          final String? replySenderName =
+                              message.replyTo == null
+                                  ? null
+                                  : message.replyTo!.senderId == currentUserId
+                                      ? (_isArabic ? 'أنت' : 'You')
+                                      : message.replyTo!.senderId == otherUserId
+                                          ? title
+                                          : message.replyTo!.senderId;
+                          return MessageBubble(
+                            key: _messageKeys.putIfAbsent(
+                              message.id,
+                              () => GlobalKey(),
+                            ),
+                            message: message,
+                            isMine: isMine,
+                            onLongPress: () =>
+                                _showMessageActions(message, isMine),
+                            onToggleReaction: (String emoji) =>
+                                _toggleReaction(message, emoji),
+                            onQuoteTap: _jumpToMessage,
+                            replySenderName: replySenderName,
+                            onRetry: message.status == MessageStatus.failed
+                                ? () {
+                                    // TODO: retry re-sends as a new message until
+                                    // the backend adds an idempotency key (see
+                                    // ChatNotifier.retryMessage).
+                                    ref
+                                        .read(messagesProvider(_conversationId)
+                                            .notifier)
+                                        .retryMessage(message);
+                                  }
+                                : null,
+                            isVoiceNotePlaying:
+                                _playingVoiceMessageId == message.id,
+                            onPlayVoiceNote: message.type == MessageType.voice
+                                ? () {
+                                    // Real playback lives in VoiceNoteBubble
+                                    // (just_audio); this only tracks which bubble
+                                    // is playing so one note plays at a time.
+                                    setState(() {
+                                      _playingVoiceMessageId =
+                                          _playingVoiceMessageId == message.id
+                                              ? null
+                                              : message.id;
+                                    });
+                                  }
+                                : null,
+                            transcript: _transcripts[message.id],
+                            transcriptLocaleLabel: _transcripts[message.id] ==
+                                    null
+                                ? null
+                                : findTranscriptionLocale(
+                                    _transcripts[message.id]!.requestedLocale,
+                                  ).label,
+                            isTranscribing:
+                                _transcribingIds.contains(message.id),
+                            onTranscribe: message.type == MessageType.voice &&
+                                    message.mediaUrl != null
+                                ? () => _transcribe(message)
+                                : null,
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+                TypingIndicator(usernames: typingNames),
+                if (_editingMessage != null || _replyTo != null)
+                  _ComposerPreview(
+                    label: _editingMessage != null ? l10n.edit : l10n.reply,
+                    senderName: _editingMessage != null
+                        ? (_isArabic ? 'أنت' : 'You')
+                        : (_replyTo!.senderId == currentUserId
+                            ? (_isArabic ? 'أنت' : 'You')
+                            : _replyTo!.senderId == otherUserId
+                                ? title
+                                : _replyTo!.senderId),
+                    text: _editingMessage?.text ?? _replyTo?.text ?? '',
+                    onCancel: () {
+                      // Cancelling an edit clears the prefilled composer text;
+                      // cancelling a reply keeps whatever was typed.
+                      final bool wasEditing = _editingMessage != null;
+                      setState(() {
+                        _replyTo = null;
+                        _editingMessage = null;
+                        if (wasEditing) _messageController.clear();
+                      });
+                    },
+                  ),
+                // A finished recording replaces the composer with a review
+                // bar (listen / Send / Delete) until it is sent or discarded.
+                if (_draftVoicePath != null)
+                  VoiceReviewBar(
+                    audioPath: _draftVoicePath!,
+                    durationSeconds: _draftVoiceSeconds,
+                    isPlaying: _isReviewPlaying,
+                    onPlay: () =>
+                        setState(() => _isReviewPlaying = !_isReviewPlaying),
+                    onSend: _sendDraftVoice,
+                    onDelete: _discardDraftVoice,
+                  )
+                else
+                  _InputBar(
+                    controller: _messageController,
+                    focusNode: _composerFocusNode,
+                    isRecording: _isRecording,
+                    recordSeconds: _recordSeconds,
+                    onSend: _send,
+                    // While editing a message the button must stay Send
+                    // (confirming the edit); otherwise an empty composer
+                    // shows the dolphin quick-reaction instead.
+                    onSendDolphin:
+                        _editingMessage == null ? _sendDolphin : null,
+                    onAttach: _attach,
+                    onToggleRecording: _toggleRecording,
+                  ),
+                // Emoji / sticker picker panel (WhatsApp-style), below the
+                // composer. Hidden while a voice draft is being reviewed.
+                if (_isEmojiPickerOpen)
+                  EmojiPickerPanel(
+                    controller: _messageController,
+                    onClose: _closeEmojiPicker,
+                  ),
+              ],
             ),
-          ),
-          TypingIndicator(usernames: typingNames),
-          if (_editingMessage != null || _replyTo != null)
-            _ComposerPreview(
-              label: _editingMessage != null
-                  ? l10n.edit
-                  : l10n.reply,
-              senderName: _editingMessage != null
-                  ? (_isArabic ? 'أنت' : 'You')
-                  : (_replyTo!.senderId == currentUserId
-                      ? (_isArabic ? 'أنت' : 'You')
-                      : _replyTo!.senderId == otherUserId
-                          ? title
-                          : _replyTo!.senderId),
-              text: _editingMessage?.text ?? _replyTo?.text ?? '',
-              onCancel: () {
-                // Cancelling an edit clears the prefilled composer text;
-                // cancelling a reply keeps whatever was typed.
-                final bool wasEditing = _editingMessage != null;
-                setState(() {
-                  _replyTo = null;
-                  _editingMessage = null;
-                  if (wasEditing) _messageController.clear();
-                });
-              },
-            ),
-          // A finished recording replaces the composer with a review
-          // bar (listen / Send / Delete) until it is sent or discarded.
-          if (_draftVoicePath != null)
-            VoiceReviewBar(
-              audioPath: _draftVoicePath!,
-              durationSeconds: _draftVoiceSeconds,
-              isPlaying: _isReviewPlaying,
-              onPlay: () =>
-                  setState(() => _isReviewPlaying = !_isReviewPlaying),
-              onSend: _sendDraftVoice,
-              onDelete: _discardDraftVoice,
-            )
-          else
-            _InputBar(
-              controller: _messageController,
-              focusNode: _composerFocusNode,
-              isRecording: _isRecording,
-              recordSeconds: _recordSeconds,
-              isEmojiPickerVisible: _isEmojiPickerOpen,
-              onSend: _send,
-              // While editing a message the button must stay Send
-              // (confirming the edit); otherwise an empty composer
-              // shows the dolphin quick-reaction instead.
-              onSendDolphin:
-                  _editingMessage == null ? _sendDolphin : null,
-              onAttach: _attach,
-              onCamera: _camera,
-              onToggleEmoji: _toggleEmojiPicker,
-              onToggleRecording: _toggleRecording,
-            ),
-          // Emoji / sticker picker panel (WhatsApp-style), below the
-          // composer. Hidden while a voice draft is being reviewed.
-          if (_isEmojiPickerOpen)
-            EmojiPickerPanel(
-              controller: _messageController,
-              onClose: _closeEmojiPicker,
-            ),
-        ],
+            // Full-screen swimming dolphin (item 53): over the whole
+            // chat, pointer-transparent, one-shot — the overlay removes
+            // itself via [_onSwimDone] when the swim finishes.
+            if (_swimVisible)
+              Positioned.fill(
+                child: SwimmingDolphinOverlay(
+                  key: ValueKey<int>(_swimKey),
+                  onDone: _onSwimDone,
+                ),
+              ),
+          ],
+        ),
       ),
-    ),
     );
   }
 }
@@ -1403,6 +1481,11 @@ class _ChatHeader extends StatelessWidget {
                       controller: searchController,
                       autofocus: true,
                       onChanged: onSearchChanged,
+                      // Explicit theme text colour (bug 51), like the
+                      // composer field below.
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
                       decoration: InputDecoration(
                         hintText: l10n.searchInChat,
                         border: InputBorder.none,
@@ -1457,8 +1540,7 @@ class _ChatHeader extends StatelessWidget {
                     onVideoCall();
                 }
               },
-              itemBuilder: (BuildContext context) =>
-                  <PopupMenuEntry<String>>[
+              itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
                 PopupMenuItem<String>(
                   value: 'disappearing',
                   enabled: onDisappearing != null,
@@ -1547,8 +1629,8 @@ class _ComposerPreview extends StatelessWidget {
                 // character), so an English reply in an Arabic-locale app
                 // reads left-to-right.
                 Directionality(
-                  textDirection: detectTextDirection(text) ??
-                      Directionality.of(context),
+                  textDirection:
+                      detectTextDirection(text) ?? Directionality.of(context),
                   child: Text(
                     text,
                     maxLines: 1,
@@ -1574,19 +1656,25 @@ class _ComposerPreview extends StatelessWidget {
 /// Arabic/Hebrew => RTL), so English typing starts from the left even in
 /// an Arabic-locale app. While empty it follows the ambient direction.
 ///
-/// Layout (round 3, items 30–32, reference: the Muse app's own composer
-/// the user types in, with WhatsApp's button layout; item 44 reference
-/// image: a clean pill with a gradient bubble mark at its end): a
-/// fully-rounded pill with minimal icons — emoji + "+" attach on one
-/// side, camera + mic on the other — and the action button INSIDE the
-/// pill at its end: the gradient bubble mark (Send) while there is text,
-/// the dolphin quick-reaction (item 42) while the field is empty.
-/// The emoji button opens the emoji/sticker picker panel below the
-/// composer (stickers live there as a coming-soon tab until the sticker
-/// feature lands); the camera button is visible in the row at Ibrahim's
-/// request (round 4) but honestly says "coming soon" until camera /
-/// photo sending lands with the media step (batch B) — it never
-/// pretends to capture anything.
+/// Layout (2026-12-03, Ibrahim: "make the writing bar exactly like the
+/// one here" — the white template mockup, in the BLUE theme's
+/// colours): ONE single pill, full width with small margins. LEFT end
+/// of the pill: a blue "+" (the attach entry point). CENTER: the text
+/// field (placeholder `l10n.typeMessage` — "اكتب رسالة..." in Arabic).
+/// RIGHT end, INSIDE the same pill: a blue paperclip (attach, same
+/// honest action as "+"), a blue mic (record / stop), and the shared
+/// dolphin/send slot at the far right — the dolphin quick-reaction
+/// (item 42) while the field is empty, the gradient send arrow while
+/// there is text. The inner [Row] lays out left-to-right explicitly so
+/// the mockup's order holds in every locale (an Arabic RTL ambient
+/// would otherwise mirror + to the right); the text field keeps its
+/// own per-content direction.
+///
+/// The mockup has NO emoji button and NO camera button in the bar, so
+/// both left the bar (flagged for Ibrahim's confirmation): the emoji
+/// picker panel code stays wired below for a one-line restoration, and
+/// the camera returns via attach when photo sending lands with the
+/// media step (batch B).
 /// The pill keeps a FIXED 28 px radius ([BlablaXRadius.composerRadius])
 /// at every height with [Clip.antiAlias] — a height-growing stadium
 /// radius made the text block's corners sit at a different distance
@@ -1597,12 +1685,9 @@ class _InputBar extends StatefulWidget {
     required this.focusNode,
     required this.isRecording,
     required this.recordSeconds,
-    required this.isEmojiPickerVisible,
     required this.onSend,
     required this.onSendDolphin,
     required this.onAttach,
-    required this.onCamera,
-    required this.onToggleEmoji,
     required this.onToggleRecording,
   });
 
@@ -1614,21 +1699,16 @@ class _InputBar extends StatefulWidget {
   final bool isRecording;
   final int recordSeconds;
 
-  /// Whether the emoji/sticker picker panel is open: the emoji button
-  /// shows a keyboard icon instead, to close the panel.
-  final bool isEmojiPickerVisible;
   final VoidCallback onSend;
 
   /// Dolphin quick-reaction (item 42): shown instead of Send while
   /// the field is empty. Null while editing a message (the button
   /// must stay Send to confirm the edit).
   final VoidCallback? onSendDolphin;
-  final VoidCallback onAttach;
 
-  /// Camera button: visible in the row, honestly "coming soon" until
-  /// the media step (see [_ChatScreenState._camera]).
-  final VoidCallback onCamera;
-  final VoidCallback onToggleEmoji;
+  /// Attach action, shared by the "+" and the paperclip (both invoke
+  /// the same honest attach action — no dead buttons).
+  final VoidCallback onAttach;
   final VoidCallback onToggleRecording;
 
   @override
@@ -1673,124 +1753,121 @@ class _InputBarState extends State<_InputBar> {
           BlablaXSpace.xs,
           BlablaXSpace.sm,
         ),
-        child: Row(
-          children: <Widget>[
-            _ComposerIconButton(
-              icon: widget.isEmojiPickerVisible
-                  ? Icons.keyboard_outlined
-                  : Icons.emoji_emotions_outlined,
-              tooltip: widget.isEmojiPickerVisible
-                  ? 'Show keyboard'
-                  : 'Emoji',
-              onPressed: widget.onToggleEmoji,
+        // ONE pill (white mockup, blue colours): white pill on the
+        // clean light-blue-white background, full width with small margins.
+        child: Container(
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            color: (isDark
+                    ? BlablaXColors.surfaceElevatedDark
+                    : BlablaXColors.surfaceLight)
+                .withOpacity(0.9),
+            borderRadius: BlablaXRadius.composerRadius,
+            border: Border.all(
+              color: Theme.of(context).colorScheme.outlineVariant,
             ),
-            const SizedBox(width: BlablaXSpace.xs),
-            _ComposerIconButton(
-              icon: Icons.add,
-              tooltip: 'Attach file',
-              onPressed: widget.onAttach,
-            ),
-            const SizedBox(width: BlablaXSpace.xs),
-            Expanded(
-              child: Container(
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: (isDark
-                          ? BlablaXColors.surfaceElevatedDark
-                          : BlablaXColors.surfaceLight)
-                      .withOpacity(0.9),
-                  borderRadius: BlablaXRadius.composerRadius,
-                  border: Border.all(
-                    color: Theme.of(context).colorScheme.outlineVariant,
+            boxShadow: BlablaXShadows.card(isDark: isDark),
+          ),
+          // Explicit left-to-right order: "+" at the left end,
+          // paperclip / mic / dolphin-or-send at the right end, in
+          // every locale. (The text field keeps its own direction —
+          // see its textDirection below — this only fixes the button
+          // order, which an RTL ambient would otherwise mirror.)
+          child: Row(
+            textDirection: TextDirection.ltr,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: <Widget>[
+              _ComposerIconButton(
+                icon: Icons.add,
+                tooltip: 'Attach file',
+                onPressed: widget.onAttach,
+              ),
+              Expanded(
+                child: TextField(
+                  controller: widget.controller,
+                  focusNode: widget.focusNode,
+                  // Explicit theme text colour (bug 51): the
+                  // typed text must never inherit a colour from
+                  // an ancestor — dark on the light pill, light
+                  // on the dark pill, in both themes.
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurface,
                   ),
-                  boxShadow: BlablaXShadows.card(isDark: isDark),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: <Widget>[
-                    Expanded(
-                      child: TextField(
-                        controller: widget.controller,
-                        focusNode: widget.focusNode,
-                        textDirection:
-                            detectTextDirection(widget.controller.text) ??
-                                Directionality.of(context),
-                        // Roomier composer (item 47): two lines tall by
-                        // default instead of one, growing to 10 lines
-                        // before scrolling internally; Enter inserts a
-                        // newline and sending stays on the send button.
-                        minLines: 2,
-                        maxLines: 10,
-                        keyboardType: TextInputType.multiline,
-                        textInputAction: TextInputAction.newline,
-                        textAlignVertical: TextAlignVertical.center,
-                        decoration: InputDecoration(
-                          hintText: widget.isRecording
-                              ? _recordLabel
-                              : l10n.typeMessage,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: BlablaXSpace.lg,
-                            vertical: BlablaXSpace.md,
-                          ),
-                        ),
-                      ),
+                  textDirection: detectTextDirection(widget.controller.text) ??
+                      Directionality.of(context),
+                  // Roomier composer (item 47): two lines tall by
+                  // default instead of one, growing to 10 lines
+                  // before scrolling internally; Enter inserts a
+                  // newline and sending stays on the send button.
+                  minLines: 2,
+                  maxLines: 10,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction: TextInputAction.newline,
+                  textAlignVertical: TextAlignVertical.center,
+                  decoration: InputDecoration(
+                    hintText:
+                        widget.isRecording ? _recordLabel : l10n.typeMessage,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: BlablaXSpace.sm,
+                      vertical: BlablaXSpace.md,
                     ),
-                    // The action button lives INSIDE the pill at its
-                    // end (item 44 reference): the gradient bubble
-                    // mark while there is text, the dolphin while the
-                    // field is empty.
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        right: BlablaXSpace.sm,
-                        bottom: BlablaXSpace.xs,
-                        top: BlablaXSpace.xs,
-                      ),
-                      child: showDolphin
-                          ? DolphinButton(
-                              size: 44,
-                              tooltip: l10n.dolphinSend,
-                              onPressed: widget.onSendDolphin!,
-                            )
-                          : BubbleMarkButton(
-                              size: 44,
-                              tooltip: l10n.send,
-                              onPressed: widget.onSend,
-                            ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: BlablaXSpace.xs),
-            _ComposerIconButton(
-              icon: Icons.camera_alt_outlined,
-              tooltip: 'Camera',
-              onPressed: widget.onCamera,
-            ),
-            const SizedBox(width: BlablaXSpace.xs),
-            _ComposerIconButton(
-              icon: widget.isRecording ? Icons.stop : Icons.mic_outlined,
-              tooltip:
-                  widget.isRecording ? 'Stop recording' : 'Record voice note',
-              color: widget.isRecording
-                  ? Theme.of(context).colorScheme.error
-                  : null,
-              onPressed: widget.onToggleRecording,
-            ),
-          ],
+              // Paperclip: the same attach action as "+" (mockup
+              // shows both; neither is dead).
+              _ComposerIconButton(
+                icon: Icons.attach_file_outlined,
+                tooltip: 'Attach file',
+                onPressed: widget.onAttach,
+              ),
+              _ComposerIconButton(
+                icon: widget.isRecording ? Icons.stop : Icons.mic_outlined,
+                tooltip:
+                    widget.isRecording ? 'Stop recording' : 'Record voice note',
+                color: widget.isRecording
+                    ? Theme.of(context).colorScheme.error
+                    : null,
+                onPressed: widget.onToggleRecording,
+              ),
+              // The action button lives INSIDE the pill at its far
+              // right end: the dolphin quick-reaction while the
+              // field is empty, the gradient send arrow while
+              // there is text.
+              Padding(
+                padding: const EdgeInsets.only(
+                  right: BlablaXSpace.sm,
+                  bottom: BlablaXSpace.xs,
+                  top: BlablaXSpace.xs,
+                ),
+                child: showDolphin
+                    ? DolphinButton(
+                        size: 44,
+                        tooltip: l10n.dolphinSend,
+                        onPressed: widget.onSendDolphin!,
+                      )
+                    : BubbleMarkButton(
+                        size: 44,
+                        tooltip: l10n.send,
+                        onPressed: widget.onSend,
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// One of the composer's utility buttons (attach / camera / mic): a
-/// compact 40 px tap target sitting outside the text pill, at the screen
-/// edge. The default 48 px [IconButton] would eat the width the move
-/// out of the pill was meant to free.
+/// One of the composer's in-pill icon buttons ("+", paperclip, mic):
+/// a compact 40 px tap target, a BARE blue icon with no disc behind
+/// it — the white mockup's icons sit directly on the pill. The
+/// default 48 px [IconButton] would eat the width the pill is meant
+/// to give the text field. Recording keeps the error-red mic.
 class _ComposerIconButton extends StatelessWidget {
   const _ComposerIconButton({
     required this.icon,
@@ -1807,7 +1884,7 @@ class _ComposerIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      icon: Icon(icon, color: color),
+      icon: Icon(icon, color: color ?? BlablaXColors.blue),
       tooltip: tooltip,
       onPressed: onPressed,
       padding: const EdgeInsets.all(BlablaXSpace.sm),

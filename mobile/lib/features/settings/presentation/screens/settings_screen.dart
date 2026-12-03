@@ -1,10 +1,21 @@
 // BlablaX — settings screen.
+//
+// Reorganised (polish round, item 56) into grouped sections in a fixed
+// logical order — (1) Account / Profile, (2) Appearance, (3) Chats,
+// (4) Notifications, (5) Voice & AI, (6) Sounds, (7) About — with one
+// header style, one card style and compact list density throughout, so
+// the options sit closer together (typography pass, item 59). Every
+// pre-existing setting still works; this is reorganisation only, no
+// feature was removed. The Sounds toggle lives in its own section now
+// (it used to be a local-only switch inside Notifications) and is
+// persisted via [soundEnabledProvider] / [persistSoundEnabled].
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
+import 'package:blablax/features/settings/data/sound_service.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,7 +27,13 @@ import '../transcription_settings.dart';
 // NOTE: app.dart watches themeModeProvider and localeProvider from here
 // and passes them to MaterialApp, so theme and language changes apply
 // instantly without a restart.
-final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.system);
+//
+// Default is light (BLUE rebrand, decided 2026-12-03 21:58,
+// confirmed 22:00): the primary BlablaX look is the blue light
+// theme; dark stays available via the Appearance setting. There is
+// no persisted theme yet — the choice is session-only — so this
+// default is what every fresh launch shows.
+final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
 
 /// App language override, watched by [BlablaXApp] in app.dart.
 /// `null` means "follow the system language". Exported (not private) so
@@ -53,7 +70,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   // TODO(backend): sync notification preferences with the backend.
   bool _pushNotifications = true;
   bool _messageNotifications = true;
-  bool _soundEnabled = true;
 
   @override
   Widget build(BuildContext context) {
@@ -64,14 +80,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final String transcribeLocale = ref.watch(transcribeLocaleProvider);
     final TranscriptOutputStyle transcribeStyle =
         ref.watch(transcribeStyleProvider);
+    final bool soundsEnabled = ref.watch(soundEnabledProvider);
     // Signed-in user for the profile card (same AuthNotifier state the
     // login screens use).
     final user = ref.watch(authProvider).user;
     final String profileName = user != null && user.displayName.isNotEmpty
         ? user.displayName
-        : 'Profile';
-    final String profileDetail =
-        user != null && user.email.isNotEmpty ? user.email : 'Sign-in details are not available yet.';
+        : l10n.profile;
+    final String profileDetail = user != null && user.email.isNotEmpty
+        ? user.email
+        : l10n.profileDetailsUnavailable;
 
     void setLocale(String value) {
       final Locale? next = value == 'system'
@@ -86,90 +104,83 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
+      appBar: AppBar(title: Text(l10n.settings)),
       body: ListView(
         padding: const EdgeInsets.only(bottom: BlablaXSpace.xxxl),
         children: [
-          // Premium profile header — gradient avatar on a glass card.
+          // ---- (1) Account / Profile ----
+          SectionHeader(title: l10n.account),
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              BlablaXSpace.screenPadding,
-              BlablaXSpace.lg,
-              BlablaXSpace.screenPadding,
-              0,
+            padding: const EdgeInsets.symmetric(
+              horizontal: BlablaXSpace.screenPadding,
             ),
             child: GlassCard(
+              onTap: () => context.push('/profile'),
               child: Row(
                 children: <Widget>[
-                  Container(
-                    padding: const EdgeInsets.all(3),
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: BlablaXColors.brandGradient,
-                    ),
-                    child: const CircleAvatar(
-                      radius: 30,
-                      backgroundColor: Colors.white,
-                      child: Icon(
-                        Icons.person,
-                        size: 32,
-                        color: BlablaXColors.violet,
-                      ),
-                    ),
+                  PremiumAvatar(
+                    label: profileName,
+                    imageUrl: user?.avatarUrl,
+                    radius: 28,
+                    showRing: true,
                   ),
-                  const SizedBox(width: BlablaXSpace.lg),
+                  const SizedBox(width: BlablaXSpace.md),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
                         Text(
                           profileName,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
                         ),
-                        const SizedBox(height: 4),
-                        Text(profileDetail),
+                        const SizedBox(height: 2),
+                        Text(
+                          profileDetail,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
                       ],
                     ),
                   ),
+                  const Icon(Icons.chevron_right),
                 ],
               ),
             ),
           ),
-
-          // Starred messages + archived chats.
-          SectionHeader(title: l10n.chats),
           _SettingsCard(
             children: <Widget>[
               ListTile(
+                dense: true,
+                visualDensity: VisualDensity.compact,
                 leading: const Icon(
-                  Icons.star,
-                  color: BlablaXColors.starGold,
+                  Icons.block_outlined,
+                  color: BlablaXColors.blue,
                 ),
-                title: Text(l10n.starredMessages),
+                title: Text(l10n.privacy),
+                subtitle: Text(l10n.blockedUsersNotAvailable),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/starred'),
-              ),
-              ListTile(
-                leading: const Icon(
-                  Icons.archive_outlined,
-                  color: BlablaXColors.violet,
-                ),
-                title: Text(l10n.archived),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.push('/archived'),
+                onTap: () {
+                  // TODO: blocked-users screen (backend).
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(l10n.blockedUsersNotAvailable),
+                    ),
+                  );
+                },
               ),
             ],
           ),
 
-          // Appearance.
-          const SectionHeader(title: 'Appearance'),
+          // ---- (2) Appearance: theme + language ----
+          SectionHeader(title: l10n.appearance),
           _SettingsCard(
             children: <Widget>[
               RadioListTile<ThemeMode>(
-                title: const Text('Light'),
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                title: Text(l10n.lightMode),
                 value: ThemeMode.light,
                 groupValue: themeMode,
                 onChanged: (value) {
@@ -179,7 +190,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 },
               ),
               RadioListTile<ThemeMode>(
-                title: const Text('Dark'),
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                title: Text(l10n.darkMode),
                 value: ThemeMode.dark,
                 groupValue: themeMode,
                 onChanged: (value) {
@@ -189,7 +202,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 },
               ),
               RadioListTile<ThemeMode>(
-                title: const Text('System'),
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                title: Text(l10n.systemTheme),
                 value: ThemeMode.system,
                 groupValue: themeMode,
                 onChanged: (value) {
@@ -200,13 +215,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ],
           ),
-
-          // Language — one tap, applies instantly, saved for next launch.
-          const SectionHeader(title: 'Language'),
           _SettingsCard(
             children: <Widget>[
               RadioListTile<String>(
-                title: const Text('System'),
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                title: Text(l10n.system),
                 value: 'system',
                 groupValue: localeValue,
                 onChanged: (value) {
@@ -214,6 +228,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 },
               ),
               RadioListTile<String>(
+                dense: true,
+                visualDensity: VisualDensity.compact,
                 title: const Text('English'),
                 value: 'en',
                 groupValue: localeValue,
@@ -222,6 +238,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 },
               ),
               RadioListTile<String>(
+                dense: true,
+                visualDensity: VisualDensity.compact,
                 title: const Text('العربية'),
                 value: 'ar',
                 groupValue: localeValue,
@@ -232,13 +250,63 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
 
-          // Voice transcription (Council proposal 3): which dialect /
-          // language Whisper should expect, and whether transcripts are
-          // shown as spoken or converted to Modern Standard Arabic.
+          // ---- (3) Chats: starred messages + archived chats ----
+          SectionHeader(title: l10n.chats),
+          _SettingsCard(
+            children: <Widget>[
+              ListTile(
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                leading: const Icon(
+                  Icons.star,
+                  color: BlablaXColors.starGold,
+                ),
+                title: Text(l10n.starredMessages),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/starred'),
+              ),
+              ListTile(
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                leading: const Icon(
+                  Icons.archive_outlined,
+                  color: BlablaXColors.blue,
+                ),
+                title: Text(l10n.archived),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/archived'),
+              ),
+            ],
+          ),
+
+          // ---- (4) Notifications (local state only) ----
+          SectionHeader(title: l10n.notifications),
+          _SettingsCard(
+            children: <Widget>[
+              SwitchListTile(
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                title: Text(l10n.pushNotifications),
+                value: _pushNotifications,
+                onChanged: (value) =>
+                    setState(() => _pushNotifications = value),
+              ),
+              SwitchListTile(
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                title: Text(l10n.messageNotifications),
+                value: _messageNotifications,
+                onChanged: (value) =>
+                    setState(() => _messageNotifications = value),
+              ),
+            ],
+          ),
+
+          // ---- (5) Voice & AI: transcription language + output style ----
           // The dialect tag is a hint, not a model switch — Whisper has
           // one Arabic model; Maghrebi dialects are hardest (see the
           // accuracy note under the picker).
-          const SectionHeader(title: 'Voice transcription'),
+          SectionHeader(title: l10n.voiceAndAi),
           _SettingsCard(
             children: <Widget>[
               // Language picker. It used to be a ListTile with the
@@ -254,7 +322,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      'Transcription language',
+                      l10n.transcriptionLanguage,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     DropdownButton<String>(
@@ -270,7 +338,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           .toList(),
                       onChanged: (String? value) {
                         if (value == null) return;
-                        ref.read(transcribeLocaleProvider.notifier).state = value;
+                        ref.read(transcribeLocaleProvider.notifier).state =
+                            value;
                         persistTranscribeLocale(value);
                       },
                     ),
@@ -282,8 +351,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ),
               RadioListTile<TranscriptOutputStyle>(
-                title: const Text('As spoken (dialect)'),
-                subtitle: const Text('Transcript shows the words as said.'),
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                title: Text(l10n.transcriptionAsSpoken),
+                subtitle: Text(l10n.transcriptionAsSpokenHint),
                 value: TranscriptOutputStyle.verbatim,
                 groupValue: transcribeStyle,
                 onChanged: (TranscriptOutputStyle? value) {
@@ -293,10 +364,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 },
               ),
               RadioListTile<TranscriptOutputStyle>(
-                title: const Text('Convert to Modern Standard Arabic'),
-                subtitle: const Text(
-                  'Converted text is labelled, and the original dialect text is kept with it.',
-                ),
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                title: Text(l10n.transcriptionToMsa),
+                subtitle: Text(l10n.transcriptionToMsaHint),
                 value: TranscriptOutputStyle.msa,
                 groupValue: transcribeStyle,
                 onChanged: (TranscriptOutputStyle? value) {
@@ -308,45 +379,46 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
 
-          // Notifications (local state only).
-          const SectionHeader(title: 'Notifications'),
+          // ---- (6) Sounds: app sounds on/off (default ON, persisted) ----
+          SectionHeader(title: l10n.sounds),
           _SettingsCard(
             children: <Widget>[
               SwitchListTile(
-                title: const Text('Push notifications'),
-                value: _pushNotifications,
-                onChanged: (value) =>
-                    setState(() => _pushNotifications = value),
-              ),
-              SwitchListTile(
-                title: const Text('Message notifications'),
-                value: _messageNotifications,
-                onChanged: (value) =>
-                    setState(() => _messageNotifications = value),
-              ),
-              SwitchListTile(
-                title: const Text('Sounds'),
-                value: _soundEnabled,
-                onChanged: (value) => setState(() => _soundEnabled = value),
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                title: Text(l10n.soundsEnabled),
+                subtitle: Text(l10n.soundsHint),
+                value: soundsEnabled,
+                onChanged: (bool value) {
+                  ref.read(soundEnabledProvider.notifier).state = value;
+                  persistSoundEnabled(value);
+                },
               ),
             ],
           ),
 
-          // Privacy.
-          const SectionHeader(title: 'Privacy'),
+          // ---- (7) About ----
+          SectionHeader(title: l10n.about),
           _SettingsCard(
             children: <Widget>[
               ListTile(
-                title: const Text('Blocked users'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  // TODO: blocked-users screen (backend).
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Blocked users: Not implemented yet'),
-                    ),
-                  );
-                },
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                leading: const Icon(
+                  Icons.info_outlined,
+                  color: BlablaXColors.blue,
+                ),
+                title: Text(l10n.appName),
+                // Version matches pubspec.yaml `version:`; keep in sync
+                // when the app version is bumped.
+                subtitle: Text(l10n.aboutVersion('0.1.0+1')),
+                trailing: Text(
+                  l10n.splashSlogan,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: BlablaXColors.blue,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
               ),
             ],
           ),
@@ -359,12 +431,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             child: GlassCard(
               child: ListTile(
+                dense: true,
+                visualDensity: VisualDensity.compact,
                 leading: Icon(
                   Icons.logout,
                   color: Theme.of(context).colorScheme.error,
                 ),
                 title: Text(
-                  'Log out',
+                  l10n.logout,
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.error,
                   ),
@@ -400,8 +474,11 @@ class _SettingsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: BlablaXSpace.screenPadding,
+      padding: const EdgeInsets.fromLTRB(
+        BlablaXSpace.screenPadding,
+        0,
+        BlablaXSpace.screenPadding,
+        BlablaXSpace.sm,
       ),
       child: GlassCard(
         padding: EdgeInsets.zero,

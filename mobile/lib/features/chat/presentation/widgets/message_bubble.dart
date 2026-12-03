@@ -79,13 +79,17 @@ class MessageBubble extends StatelessWidget {
 
   String _timeLabel(DateTime createdAt) => formatTimeOfDay(createdAt);
 
-  Widget _statusIcon(BuildContext context) {
+  Widget _statusIcon(BuildContext context, {bool onBareBackground = false}) {
     if (!isMine) return const SizedBox.shrink();
     // Read receipts are teal on plain surfaces; on the gradient own
-    // bubble they are white so they stay legible.
+    // bubble they are white so they stay legible. On the BARE chat
+    // background (dolphin messages, no bubble) white is invisible in
+    // light mode — there the ticks use the theme's secondary text
+    // colour, which reads on the clean light base and on dark blue-black alike.
+    final bool useWhite = isMine && !onBareBackground;
     final Color color = message.status == MessageStatus.read
-        ? (isMine ? Colors.white : BlablaXColors.readReceipt)
-        : (isMine
+        ? (useWhite ? Colors.white : BlablaXColors.readReceipt)
+        : (useWhite
             ? Colors.white.withOpacity(0.75)
             : Theme.of(context).colorScheme.onSurfaceVariant);
     switch (message.status) {
@@ -119,16 +123,14 @@ class MessageBubble extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 6),
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
-          color: (isMine
-                  ? Colors.white
-                  : Theme.of(context).colorScheme.onSurface)
-              .withOpacity(0.12),
+          color:
+              (isMine ? Colors.white : Theme.of(context).colorScheme.onSurface)
+                  .withOpacity(0.12),
           borderRadius: BorderRadius.circular(BlablaXRadius.sm),
           border: BorderDirectional(
             start: BorderSide(
-              color: isMine
-                  ? Colors.white.withOpacity(0.7)
-                  : BlablaXColors.teal,
+              color:
+                  isMine ? Colors.white.withOpacity(0.7) : BlablaXColors.teal,
               width: 3,
             ),
           ),
@@ -143,17 +145,15 @@ class MessageBubble extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     fontWeight: FontWeight.w700,
-                    color: isMine
-                        ? Colors.white
-                        : BlablaXColors.teal,
+                    color: isMine ? Colors.white : BlablaXColors.teal,
                   ),
             ),
             if (content.isNotEmpty)
               // Per-message direction: an English quote in an Arabic-locale
               // app reads left-to-right, an Arabic one right-to-left.
               Directionality(
-                textDirection: detectTextDirection(content) ??
-                    Directionality.of(context),
+                textDirection:
+                    detectTextDirection(content) ?? Directionality.of(context),
                 child: Text(
                   content,
                   maxLines: 1,
@@ -161,9 +161,7 @@ class MessageBubble extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: isMine
                             ? Colors.white.withOpacity(0.85)
-                            : Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                 ),
               ),
@@ -175,8 +173,12 @@ class MessageBubble extends StatelessWidget {
 
   /// Reaction chips under the bubble (emoji + count). A chip the user
   /// reacted with is highlighted; tapping any chip toggles that emoji.
-  Widget _reactions(BuildContext context) {
+  /// [onBareBackground] (dolphin messages, no bubble chrome): the
+  /// count is theme text, not white — white is invisible on the light
+  /// chat background.
+  Widget _reactions(BuildContext context, {bool onBareBackground = false}) {
     if (message.reactions.isEmpty) return const SizedBox.shrink();
+    final bool useWhite = isMine && !onBareBackground;
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Wrap(
@@ -194,7 +196,7 @@ class MessageBubble extends StatelessWidget {
               decoration: BoxDecoration(
                 color: mine
                     ? BlablaXColors.teal.withOpacity(0.35)
-                    : (isMine
+                    : (useWhite
                             ? Colors.black
                             : Theme.of(context).colorScheme.onSurface)
                         .withOpacity(0.12),
@@ -210,16 +212,13 @@ class MessageBubble extends StatelessWidget {
                   const SizedBox(width: 3),
                   Text(
                     '${reaction.count}',
-                    style:
-                        Theme.of(context).textTheme.bodySmall?.copyWith(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: isMine
-                                  ? Colors.white
-                                  : Theme.of(context)
-                                      .colorScheme
-                                      .onSurface,
-                            ),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: useWhite
+                              ? Colors.white
+                              : Theme.of(context).colorScheme.onSurface,
+                        ),
                   ),
                 ],
               ),
@@ -307,9 +306,9 @@ class MessageBubble extends StatelessWidget {
         );
       case MessageType.dolphin:
         // Rendered by the dedicated branch in [build] (no bubble
-        // chrome around the leaping dolphin); this keeps the switch
+        // chrome around the still dolphin); this keeps the switch
         // exhaustive for any other caller.
-        return const LeapingDolphin();
+        return const StillDolphin();
       case MessageType.text:
         return _DirectionalText(message.text ?? '');
     }
@@ -317,8 +316,12 @@ class MessageBubble extends StatelessWidget {
 
   /// The time + ticks (+ starred / edited markers) in their subtle
   /// pill at the bubble's bottom-end corner. Shared by the tailed
-  /// bubbles and the dolphin branch below.
-  Widget _statusCorner(BuildContext context) {
+  /// bubbles and the dolphin branch below. [onBareBackground] (dolphin
+  /// messages, no bubble chrome): every colour is a theme colour, not
+  /// white — white text on the bare light chat background is invisible
+  /// in light mode (bug 51).
+  Widget _statusCorner(BuildContext context, {bool onBareBackground = false}) {
+    final bool useWhite = isMine && !onBareBackground;
     return Align(
       alignment: AlignmentDirectional.bottomEnd,
       child: Container(
@@ -327,7 +330,7 @@ class MessageBubble extends StatelessWidget {
           vertical: 2,
         ),
         decoration: BoxDecoration(
-          color: (isMine
+          color: (useWhite
                   ? Colors.black
                   : Theme.of(context).colorScheme.onSurface)
               .withOpacity(0.12),
@@ -355,15 +358,10 @@ class MessageBubble extends StatelessWidget {
                 padding: const EdgeInsets.only(right: 4),
                 child: Text(
                   AppLocalizations.of(context).edited,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(
-                        color: isMine
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: useWhite
                             ? Colors.white.withOpacity(0.85)
-                            : Theme.of(context)
-                                .colorScheme
-                                .onSurface,
+                            : Theme.of(context).colorScheme.onSurface,
                         fontSize: 11,
                         fontStyle: FontStyle.italic,
                       ),
@@ -371,21 +369,49 @@ class MessageBubble extends StatelessWidget {
               ),
             Text(
               _timeLabel(message.createdAt),
-              style:
-                  Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: isMine
-                            ? Colors.white.withOpacity(0.95)
-                            : Theme.of(context)
-                                .colorScheme
-                                .onSurface,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                      ),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: useWhite
+                        ? Colors.white.withOpacity(0.95)
+                        : Theme.of(context).colorScheme.onSurface,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
             ),
             const SizedBox(width: 4),
-            _statusIcon(context),
+            _statusIcon(context, onBareBackground: onBareBackground),
           ],
         ),
+      ),
+    );
+  }
+
+  /// Small "Forwarded" label above a forwarded message (item 58).
+  /// [onBareBackground] (dolphin messages, no bubble chrome): theme
+  /// colours, not white — same light-mode rule as the status corner.
+  Widget _forwardedLabel(BuildContext context,
+      {bool onBareBackground = false}) {
+    if (!message.forwarded) return const SizedBox.shrink();
+    final bool isArabic = Localizations.localeOf(context).languageCode == 'ar';
+    final bool useWhite = isMine && !onBareBackground;
+    final Color color = useWhite
+        ? Colors.white.withOpacity(0.85)
+        : Theme.of(context).colorScheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(Icons.forward, size: 12, color: color),
+          const SizedBox(width: 2),
+          Text(
+            isArabic ? 'أُعيد توجيهها' : 'Forwarded',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: 11,
+                  fontStyle: FontStyle.italic,
+                  color: color,
+                ),
+          ),
+        ],
       ),
     );
   }
@@ -399,6 +425,7 @@ class MessageBubble extends StatelessWidget {
           isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
+        _forwardedLabel(context),
         if (message.replyTo != null) _quote(context),
         _content(context),
         _reactions(context),
@@ -431,9 +458,12 @@ class MessageBubble extends StatelessWidget {
         isMine ? Alignment.centerRight : Alignment.centerLeft;
 
     // Dolphin messages (item 42): no bubble chrome — the dolphin
-    // leaps on the bare chat background, like a sticker, with its
+    // sits on the bare chat background, like a sticker, with its
     // reactions and status corner underneath. Long-press still opens
     // the same action menu (reply / star / delete) as any message.
+    // The status corner + reactions use theme colours here (bug 51):
+    // white text has no bubble behind it, so in light mode it would
+    // be white-on-light and invisible.
     if (message.type == MessageType.dolphin) {
       return Align(
         alignment: alignment,
@@ -445,17 +475,16 @@ class MessageBubble extends StatelessWidget {
               horizontal: BlablaXSpace.md,
             ),
             child: Column(
-              crossAxisAlignment: isMine
-                  ? CrossAxisAlignment.end
-                  : CrossAxisAlignment.start,
+              crossAxisAlignment:
+                  isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                const LeapingDolphin(),
-                _reactions(context),
+                _forwardedLabel(context, onBareBackground: true),
+                const StillDolphin(),
+                _reactions(context, onBareBackground: true),
                 const SizedBox(height: 4),
-                _statusCorner(context),
-                if (message.status == MessageStatus.failed &&
-                    onRetry != null)
+                _statusCorner(context, onBareBackground: true),
+                if (message.status == MessageStatus.failed && onRetry != null)
                   TextButton.icon(
                     onPressed: onRetry,
                     icon: const Icon(Icons.refresh, size: 16),
@@ -469,7 +498,7 @@ class MessageBubble extends StatelessWidget {
     }
 
     // Fixed bubble fill by message type (Council proposal 2): text own
-    // bubbles use the violet-indigo chat gradient, voice notes use the
+    // bubbles use the blue chat gradient, voice notes use the
     // fixed teal gradient, incoming bubbles use a fixed surface.
     // Colours never change with time of day or message age.
     final ({LinearGradient? gradient, Color? color}) fill =
@@ -532,8 +561,7 @@ class _DirectionalText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Directionality(
-      textDirection:
-          detectTextDirection(text) ?? Directionality.of(context),
+      textDirection: detectTextDirection(text) ?? Directionality.of(context),
       child: Text(text),
     );
   }

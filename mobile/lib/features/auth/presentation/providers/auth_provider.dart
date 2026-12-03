@@ -272,6 +272,24 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  /// Re-reads the signed-in user from `GET /users/me` and replaces the
+  /// auth state with the server-confirmed user. Used by the Profile
+  /// screen after a save, so the shown name/bio is what the server
+  /// stored — never just a local echo.
+  Future<void> refreshProfile() async {
+    final UserModel user = await _repository.getCurrentUser();
+    state = AuthState.authenticated(user);
+  }
+
+  /// Saves a profile edit (`PATCH /users/me`) and then re-reads the user
+  /// from the server, so the state (and every screen reading it) shows
+  /// the confirmed values. Throws the repository's [AppException] on
+  /// failure; the caller shows the honest error.
+  Future<void> updateProfile({String? displayName, String? bio}) async {
+    await _repository.updateProfile(displayName: displayName, bio: bio);
+    await refreshProfile();
+  }
+
   Future<void> logout() async {
     final String? refreshToken = await _storage.readRefreshToken();
     state = AuthState.loading(user: state.user);

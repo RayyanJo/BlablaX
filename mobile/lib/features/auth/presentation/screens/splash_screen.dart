@@ -9,8 +9,11 @@ import 'package:blablax/l10n/gen/app_localizations.dart';
 import '../providers/auth_provider.dart';
 
 /// Animated entry (item 24) shown BEFORE login on every cold start:
-/// dark violet-black background, the dolphin logo fading in, the
-/// slogan appearing beneath it, then a smooth transition into the app
+/// WHITE background (decided 2026-12-03, item 60 — the dark
+/// background made the logo unclear), the BLUE-gradient dolphin logo
+/// (rebrand 2026-12-03 21:58, confirmed 22:00: logo background white)
+/// fading in, the slogan appearing beneath it in dark text (readable on
+/// white in both themes), then a smooth transition into the app
 /// (chats when signed in, login when signed out).
 ///
 /// Timing: the animation runs ~1.2 s; the screen never leaves before
@@ -120,7 +123,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     });
     final AppLocalizations l10n = AppLocalizations.of(context);
     return Scaffold(
-      backgroundColor: BlablaXColors.backgroundDark,
+      // White in both themes, matching the native launch background
+      // (@color/splash_background) so there is no dark flash between
+      // the OS splash and this screen.
+      backgroundColor: Colors.white,
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -155,7 +161,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                 key: const Key('splash-slogan'),
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      color: BlablaXColors.textPrimaryDark,
+                      // Dark text on the white splash: readable in both
+                      // themes (the slogan is NOT theme-dependent here).
+                      color: BlablaXColors.textPrimaryLight,
                       fontWeight: FontWeight.w600,
                       letterSpacing: 0.5,
                     ),

@@ -1,34 +1,52 @@
 import 'package:flutter/material.dart';
 
-/// BlablaX premium design tokens (v0.2).
+/// BlablaX premium design tokens (v0.3 — BLUE rebrand 2026-12-03).
 ///
-/// Identity: deep violet/indigo + teal gradient on near-black / porcelain
-/// surfaces. Deliberately NOT WhatsApp green or Telegram blue.
+/// Identity: vivid royal blue (the blue of the MUSE logo) on a clean
+/// light/white base, dark blue-black in dark mode. Rebrand decided by
+/// Ibrahim 2026-12-03 21:58, confirmed 22:00 ("خلفية اللوغو ابيض
+/// وايقونة التطبيق كمان" — logo background white, app icon white too).
+/// SUPERSEDES the violet/indigo + lavender system (v0.2) and the
+/// white-gradient logo: no violet remains in the UI.
 /// Every screen reads these tokens — no hard-coded hex in widgets.
+///
+/// The blue system:
+/// * [blue] #2B7FFF — primary, the Muse-logo blue. Brand accent,
+///   icons, links, selection, toggles. White on it scores 3.76, so
+///   it carries NO white body text (only icons / large text, which
+///   clear the 3:1 non-text bar).
+/// * [blueDeep] #2563EB, [blueDark] #1D63E8, [blueDeepest] #1E40AF —
+///   filled surfaces that carry white text: white on each clears
+///   WCAG AA 4.5 (5.17 / 5.25 / 8.72). The outgoing chat gradient
+///   runs [blueDeep] -> [blueDark] -> [blueDeepest] for exactly
+///   this reason — every stop is AA-safe under white text.
+/// * [blueLight] #60A5FA — light blue for dark-mode primary and
+///   light accents on dark surfaces.
 class BlablaXColors {
-  // Brand — violet/indigo core, teal AI/live accent.
-  static const Color violet = Color(0xFF6D5DF6);
-  static const Color violetDeep = Color(0xFF4F3DF0);
-  static const Color indigo = Color(0xFF5B4DFF);
-  static const Color indigoDeep = Color(0xFF3D2FD6);
+  // Brand — vivid royal blue core, teal AI/live accent.
+  static const Color blue = Color(0xFF2B7FFF);
+  static const Color blueDeep = Color(0xFF2563EB);
+  static const Color blueDark = Color(0xFF1D63E8);
+  static const Color blueDeepest = Color(0xFF1E40AF);
+  static const Color blueLight = Color(0xFF60A5FA);
   static const Color teal = Color(0xFF14C8B8);
   static const Color tealDeep = Color(0xFF0AA79A);
   static const Color pink = Color(0xFFF26DB5);
 
   // Back-compat aliases used by the original theme.
-  static const Color primary = indigo;
-  static const Color primaryDark = indigoDeep;
-  static const Color primaryLight = Color(0xFF8B80FF);
-  static const Color secondary = violet;
-  static const Color accent = Color(0xFFB388FF);
+  static const Color primary = blue;
+  static const Color primaryDark = blueDark;
+  static const Color primaryLight = blueLight;
+  static const Color secondary = blue;
+  static const Color accent = blueLight;
 
-  /// Signature brand gradient — violet -> indigo -> teal, 135 degrees.
+  /// Signature brand gradient — royal blue, bright to deep.
   /// Used for: FAB, send button, own bubbles, avatars, brand moments.
   /// Never for body text or full-screen backgrounds.
   static const LinearGradient brandGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: <Color>[violet, indigo, teal],
+    colors: <Color>[blue, blueDeep, blueDark],
     stops: <double>[0.0, 0.55, 1.0],
   );
 
@@ -36,7 +54,7 @@ class BlablaXColors {
   static const LinearGradient ringGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: <Color>[pink, violet, teal],
+    colors: <Color>[pink, blue, teal],
   );
 
   /// Warm gradient for destructive / end-call actions.
@@ -46,52 +64,59 @@ class BlablaXColors {
     colors: <Color>[Color(0xFFFF6B6B), Color(0xFFE5484D)],
   );
 
-  // Light theme — porcelain, not flat white.
-  static const Color backgroundLight = Color(0xFFF6F5FB);
+  // Light theme — clean white base with a whisper of blue, not flat
+  // white and not lavender.
+  static const Color backgroundLight = Color(0xFFF8FAFF);
   static const Color surfaceLight = Color(0xFFFFFFFF);
   static const Color surfaceElevatedLight = Color(0xFFFFFFFF);
-  static const Color surfaceSubtleLight = Color(0xFFEEEAF9);
-  static const Color textPrimaryLight = Color(0xFF17122E);
-  static const Color textSecondaryLight = Color(0xFF4B4566);
-  static const Color textMutedLight = Color(0xFF8A84A6);
-  static const Color borderLight = Color(0xFFE6E2F2);
+  static const Color surfaceSubtleLight = Color(0xFFEAF1FF);
+  static const Color textPrimaryLight = Color(0xFF0F1B2D);
+  static const Color textSecondaryLight = Color(0xFF33415C);
+  static const Color textMutedLight = Color(0xFF64748B);
+  static const Color borderLight = Color(0xFFDCE6F5);
   static const Color onPrimary = Color(0xFFFFFFFF);
   static const Color error = Color(0xFFE5484D);
   static const Color success = Color(0xFF12B76A);
 
-  // Dark theme — deep violet-black, not pure black.
-  static const Color backgroundDark = Color(0xFF0E0B1E);
-  static const Color surfaceDark = Color(0xFF1A1533);
-  static const Color surfaceElevatedDark = Color(0xFF241E44);
-  static const Color surfaceSubtleDark = Color(0xFF2A2350);
-  static const Color textPrimaryDark = Color(0xFFF4F2FF);
-  static const Color textSecondaryDark = Color(0xFFC6C0E6);
-  static const Color textMutedDark = Color(0xFF8B84B0);
-  static const Color borderDark = Color(0xFF2E2752);
+  // Dark theme — dark blue-black, not pure black, not violet-black.
+  static const Color backgroundDark = Color(0xFF0A1628);
+  static const Color surfaceDark = Color(0xFF12233D);
+  static const Color surfaceElevatedDark = Color(0xFF1A2F4D);
+  static const Color surfaceSubtleDark = Color(0xFF1E3556);
+  static const Color textPrimaryDark = Color(0xFFF2F7FF);
+  static const Color textSecondaryDark = Color(0xFFC3D2E8);
+  static const Color textMutedDark = Color(0xFF8AA0BF);
+  static const Color borderDark = Color(0xFF24395C);
 
   /// Chat background in dark mode (item 44 reference): a touch
-  /// lighter than the app scaffold — dark violet-black, not pure black.
-  static const Color chatBackgroundDark = Color(0xFF12101F);
+  /// lighter than the app scaffold — dark blue-black, not pure black.
+  static const Color chatBackgroundDark = Color(0xFF0D1B30);
 
   // Chat bubbles.
-  static const Color outgoingBubbleLight = Color(0xFFE4E0FF);
-  static const Color outgoingBubbleDark = Color(0xFF3A2FA8);
+  static const Color outgoingBubbleLight = Color(0xFFDCEBFF);
+  static const Color outgoingBubbleDark = Color(0xFF1E40AF);
   static const Color incomingBubbleLight = Color(0xFFFFFFFF);
-  static const Color incomingBubbleDark = Color(0xFF2A2638);
-  static const Color aiBubbleLight = Color(0xFFE2F8F5);
+  static const Color incomingBubbleDark = Color(0xFF1C2E4A);
+
+  /// Blue rebrand (2026-12-03): incoming bubbles are WHITE on the
+  /// clean light-blue-white background; the AI assistant bubble is
+  /// white too, with its teal border (see ai_chat_screen) as the AI
+  /// marker.
+  static const Color aiBubbleLight = Color(0xFFFFFFFF);
   static const Color aiBubbleDark = Color(0xFF123A35);
 
-  /// Chat outgoing gradient (item 44 reference): violet -> indigo,
-  /// top to bottom — no teal. The reference's outgoing bubble is a
-  /// violet-indigo gradient; the brand gradient's teal end would read
-  /// as a different colour at the bubble's tail.
+  /// Chat outgoing gradient (item 44 reference, rebranded blue):
+  /// royal blue -> deep blue -> deepest blue, top to bottom.
+  /// Every stop clears WCAG AA against white text (5.17 / 5.25 /
+  /// 8.72), so the white message text is AA-safe across the whole
+  /// bubble — the old gradient's bright top stop did not.
   static const LinearGradient chatOutgoingGradient = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
     colors: <Color>[
-      Color(0xFF8F7FFF),
-      Color(0xFF6D5DF6),
-      Color(0xFF4B3EE0),
+      Color(0xFF2563EB),
+      Color(0xFF1D63E8),
+      Color(0xFF1E40AF),
     ],
     stops: <double>[0.0, 0.55, 1.0],
   );
@@ -109,7 +134,7 @@ class BlablaXColors {
 
   /// Fixed bubble fill by message type (Council proposal 2 — colours are
   /// fixed by TYPE, never by time of day). Own text bubbles use the
-  /// violet-indigo chat gradient (item 44 reference); voice notes use
+  /// blue chat gradient (item 44 reference, rebranded); voice notes use
   /// the fixed teal gradient, incoming bubbles use a fixed surface.
   /// Returns the gradient for gradient fills, or a solid colour;
   /// exactly one of the two is set.
@@ -121,16 +146,13 @@ class BlablaXColors {
     if (isVoice) {
       return (
         gradient: isMine ? voiceGradient : null,
-        color: isMine
-            ? null
-            : (isDark ? voiceBubbleDark : voiceBubbleLight),
+        color: isMine ? null : (isDark ? voiceBubbleDark : voiceBubbleLight),
       );
     }
     return (
       gradient: isMine ? chatOutgoingGradient : null,
-      color: isMine
-          ? null
-          : (isDark ? incomingBubbleDark : incomingBubbleLight),
+      color:
+          isMine ? null : (isDark ? incomingBubbleDark : incomingBubbleLight),
     );
   }
 
@@ -139,7 +161,7 @@ class BlablaXColors {
   static const Color onlineGlow = Color(0x6622C55E);
   static const Color readReceipt = teal;
 
-  // Starred messages — warm gold star on violet/indigo surfaces.
+  // Starred messages — warm gold star on blue surfaces.
   static const Color starGold = Color(0xFFF5B301);
 }
 
@@ -175,8 +197,7 @@ class BlablaXRadius {
   static const double composer = 28;
 
   static BorderRadius get cardRadius => BorderRadius.circular(card);
-  static BorderRadius get composerRadius =>
-      BorderRadius.circular(composer);
+  static BorderRadius get composerRadius => BorderRadius.circular(composer);
   static BorderRadius get sheetRadius =>
       const BorderRadius.vertical(top: Radius.circular(sheet));
   static BorderRadius get pillRadius => BorderRadius.circular(pill);
@@ -198,14 +219,14 @@ class BlablaXShadows {
         BoxShadow(
           color: isDark
               ? Colors.black.withOpacity(0.45)
-              : const Color(0xFF17122E).withOpacity(0.08),
+              : const Color(0xFF0F1B2D).withOpacity(0.08),
           blurRadius: 16,
           offset: const Offset(0, 4),
         ),
         BoxShadow(
           color: isDark
               ? Colors.black.withOpacity(0.25)
-              : const Color(0xFF17122E).withOpacity(0.04),
+              : const Color(0xFF0F1B2D).withOpacity(0.04),
           blurRadius: 32,
           offset: const Offset(0, 12),
         ),
@@ -215,7 +236,7 @@ class BlablaXShadows {
         BoxShadow(
           color: isDark
               ? Colors.black.withOpacity(0.55)
-              : const Color(0xFF4F3DF0).withOpacity(0.28),
+              : const Color(0xFF2563EB).withOpacity(0.28),
           blurRadius: 24,
           offset: const Offset(0, 8),
         ),
@@ -248,20 +269,23 @@ class BlablaXTypography {
     'Inter',
   ];
 
-  static const double display = 32;
-  static const double headline = 24;
-  static const double title = 20;
-  static const double titleSmall = 17;
-  static const double bodyLarge = 17;
-  static const double body = 16;
-  static const double bodySmall = 15;
-  static const double label = 15;
-  static const double caption = 13;
-  static const double overline = 11;
+  static const double display = 30;
+  static const double headline = 22;
+  static const double title = 19;
+  static const double titleSmall = 16;
+  static const double bodyLarge = 16;
+  static const double body = 15;
+  static const double bodySmall = 14;
+  static const double label = 14;
+  static const double caption = 12;
+  static const double overline = 10;
 
   static double lineHeight({required bool isArabic, required double size}) {
-    if (isArabic) return size >= 20 ? 1.5 : 1.75;
-    return size >= 20 ? 1.3 : 1.5;
+    // Polish round (item 59): tighter leading than before — the old
+    // Arabic body leading (1.75) and Latin (1.5) read as spread-out
+    // and oversized next to the premium compact design.
+    if (isArabic) return size >= 20 ? 1.4 : 1.6;
+    return size >= 20 ? 1.25 : 1.45;
   }
 
   static TextStyle styleFor({
@@ -270,8 +294,7 @@ class BlablaXTypography {
     FontWeight weight = FontWeight.w400,
     Color? color,
   }) {
-    final bool isArabic =
-        Localizations.localeOf(context).languageCode == 'ar';
+    final bool isArabic = Localizations.localeOf(context).languageCode == 'ar';
     return TextStyle(
       fontSize: size,
       fontWeight: weight,

@@ -1,8 +1,33 @@
 {
+  "about": "حول التطبيق",
+  "aboutVersion": "الإصدار {version}",
+  "@aboutVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "account": "الحساب",
+  "bio": "نبذة",
+  "bioHint": "اكتب نبذة قصيرة عن نفسك",
+  "bioTooLong": "يجب أن تكون النبذة 500 حرف كحد أقصى",
+  "blockedUsersNotAvailable": "المستخدمون المحظورون غير متاحين بعد",
+  "changePhoto": "تغيير الصورة",
+  "displayName": "الاسم الظاهر",
+  "displayNameEmpty": "يرجى إدخال الاسم الظاهر",
+  "displayNameTooLong": "يجب أن يكون الاسم 100 حرف كحد أقصى",
+  "editProfile": "تعديل الملف الشخصي",
   "@@locale": "ar",
   "@appName": {
     "description": "اسم التطبيق الظاهر في شريط العنوان."
   },
+  "messageNotifications": "إشعارات الرسائل",
+  "profileDetailsUnavailable": "بيانات تسجيل الدخول غير متاحة بعد.",
+  "profilePhotoComingSoon": "الصورة الشخصية قريباً — مع إرسال الصور",
+  "profileSaveFailed": "تعذّر حفظ الملف الشخصي. حاول مجدداً.",
+  "profileSaved": "تم حفظ الملف الشخصي",
+  "pushNotifications": "الإشعارات الفورية",
   "@retry": {
     "description": "مشترك بين قسم المحادثة والقسم العام."
   },
@@ -54,8 +79,17 @@
   "search": "بحث",
   "send": "إرسال",
   "settings": "الإعدادات",
+  "sounds": "الأصوات",
+  "soundsEnabled": "أصوات التطبيق",
+  "soundsHint": "أصوات قصيرة وهادئة للكتابة والإرسال والاستلام.",
   "streaming": "جارٍ البث…",
+  "system": "النظام",
   "systemTheme": "مظهر النظام",
+  "transcriptionAsSpoken": "كما قيل (باللهجة)",
+  "transcriptionAsSpokenHint": "يظهر النص كما قيل.",
+  "transcriptionLanguage": "لغة التفريغ الصوتي",
+  "transcriptionToMsa": "التحويل إلى العربية الفصحى",
+  "transcriptionToMsaHint": "يُعلَّم النص المحوّل، ويُحتفظ بالنص الأصلي باللهجة معه.",
   "twoFactorHint": "أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة.",
   "twoFactorTitle": "المصادقة الثنائية",
   "typeMessage": "اكتب رسالة",
@@ -63,6 +97,7 @@
   "users": "المستخدمون",
   "verify": "تحقق",
   "videoCall": "مكالمة فيديو",
+  "voiceAndAi": "الصوت والذكاء الاصطناعي",
   "voiceCall": "مكالمة صوتية",
   "voiceNote": "رسالة صوتية",
   "reply": "رد",

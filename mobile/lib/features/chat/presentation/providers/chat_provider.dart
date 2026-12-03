@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/network/live_dio.dart';
+import 'package:blablax/features/settings/data/sound_service.dart';
 import '../../data/models/message.dart';
 import '../../data/repositories/chat_repository.dart';
 
@@ -104,13 +108,12 @@ class ConversationsNotifier extends AsyncNotifier<List<Conversation>> {
 /// first watch by the Archived screen (and the chats-list Archived
 /// row count); [ArchivedConversationsNotifier.removeLocal] drops a
 /// conversation that was just unarchived without a refetch.
-final archivedConversationsProvider = AsyncNotifierProvider<
-    ArchivedConversationsNotifier, List<Conversation>>(
+final archivedConversationsProvider =
+    AsyncNotifierProvider<ArchivedConversationsNotifier, List<Conversation>>(
   ArchivedConversationsNotifier.new,
 );
 
-class ArchivedConversationsNotifier
-    extends AsyncNotifier<List<Conversation>> {
+class ArchivedConversationsNotifier extends AsyncNotifier<List<Conversation>> {
   @override
   Future<List<Conversation>> build() async {
     final ChatRepository repository = ref.watch(chatRepositoryProvider);
@@ -135,8 +138,9 @@ class ArchivedConversationsNotifier
 
 /// Messages for one conversation, newest last. The notifier keeps its own
 /// list so [ChatNotifier.sendMessage] can insert optimistically.
-final messagesProvider = AsyncNotifierProvider.family<ChatNotifier,
-    List<Message>, String>(ChatNotifier.new);
+final messagesProvider =
+    AsyncNotifierProvider.family<ChatNotifier, List<Message>, String>(
+        ChatNotifier.new);
 
 class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
   /// Page size for [getMessages]: the backend returns the latest
@@ -191,9 +195,8 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     // The list is chronological (oldest first); optimistic local
     // messages sit at the newest end, so the cursor is the oldest
     // real (server) id.
-    final Message? oldest = current
-        .where((Message m) => !m.id.startsWith('local-'))
-        .firstOrNull;
+    final Message? oldest =
+        current.where((Message m) => !m.id.startsWith('local-')).firstOrNull;
     if (oldest == null) return;
     _loadingOlder = true;
     // Re-emit so the screen rebuilds and shows the loading spinner.
@@ -205,14 +208,12 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       // Merge against the latest list (a realtime message may have
       // arrived while the page was in flight).
       final List<Message> latest = state.valueOrNull ?? current;
-      final Set<String> known =
-          latest.map((Message m) => m.id).toSet();
-      final List<Message> fresh = page
-          .where((Message m) => !known.contains(m.id))
-          .toList()
-        ..sort(
-          (Message a, Message b) => a.createdAt.compareTo(b.createdAt),
-        );
+      final Set<String> known = latest.map((Message m) => m.id).toSet();
+      final List<Message> fresh =
+          page.where((Message m) => !known.contains(m.id)).toList()
+            ..sort(
+              (Message a, Message b) => a.createdAt.compareTo(b.createdAt),
+            );
       if (fresh.isEmpty) {
         _hasMoreOlder = false;
       } else {
@@ -240,12 +241,12 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     String text, {
     String? replyToId,
     String senderId = '',
+    bool forwarded = false,
   }) async {
     final String trimmed = text.trim();
     if (trimmed.isEmpty) return;
     final ChatRepository repository = ref.read(chatRepositoryProvider);
-    final String localId =
-        'local-${DateTime.now().microsecondsSinceEpoch}';
+    final String localId = 'local-${DateTime.now().microsecondsSinceEpoch}';
     final Message optimistic = Message(
       id: localId,
       conversationId: _conversationId,
@@ -257,6 +258,7 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       createdAt: DateTime.now(),
       status: MessageStatus.sending,
       replyToId: replyToId,
+      forwarded: forwarded,
     );
     final List<Message> current = state.valueOrNull ?? <Message>[];
     state = AsyncValue.data(<Message>[...current, optimistic]);
@@ -268,18 +270,26 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
         replyToId: replyToId,
       );
       final List<Message> updated = (state.valueOrNull ?? <Message>[])
-          .map((Message m) => m.id == localId ? sent : m)
+          .map(
+            (Message m) => m.id == localId
+                // The server echoes no forwarded flag: keep the
+                // optimistic one on the confirmed message.
+                ? sent.copyWith(forwarded: forwarded ? true : null)
+                : m,
+          )
           .toList();
       state = AsyncValue.data(updated);
       ref
           .read(conversationsProvider.notifier)
           .updateLastMessage(_conversationId, sent);
+      // Send swoosh (polish round, item 54): only on server confirm,
+      // never on a failed send. Best-effort inside the service.
+      unawaited(ref.read(soundServiceProvider).playSend());
     } on AppException {
       final List<Message> updated = (state.valueOrNull ?? <Message>[])
           .map(
-            (Message m) => m.id == localId
-                ? m.copyWith(status: MessageStatus.failed)
-                : m,
+            (Message m) =>
+                m.id == localId ? m.copyWith(status: MessageStatus.failed) : m,
           )
           .toList();
       state = AsyncValue.data(updated);
@@ -300,11 +310,11 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     required String filePath,
     required int durationSeconds,
     String senderId = '',
+    bool forwarded = false,
   }) async {
     if (durationSeconds < 1) return;
     final ChatRepository repository = ref.read(chatRepositoryProvider);
-    final String localId =
-        'local-${DateTime.now().microsecondsSinceEpoch}';
+    final String localId = 'local-${DateTime.now().microsecondsSinceEpoch}';
     final Message optimistic = Message(
       id: localId,
       conversationId: _conversationId,
@@ -314,6 +324,7 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       durationSeconds: durationSeconds,
       createdAt: DateTime.now(),
       status: MessageStatus.sending,
+      forwarded: forwarded,
     );
     final List<Message> current = state.valueOrNull ?? <Message>[];
     state = AsyncValue.data(<Message>[...current, optimistic]);
@@ -329,6 +340,7 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
                 ? sent.copyWith(
                     mediaUrl: filePath,
                     durationSeconds: durationSeconds,
+                    forwarded: forwarded ? true : null,
                   )
                 : m,
           )
@@ -337,12 +349,13 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       ref
           .read(conversationsProvider.notifier)
           .updateLastMessage(_conversationId, sent);
+      // Send swoosh on server confirm (polish round, item 54).
+      unawaited(ref.read(soundServiceProvider).playSend());
     } on AppException {
       final List<Message> updated = (state.valueOrNull ?? <Message>[])
           .map(
-            (Message m) => m.id == localId
-                ? m.copyWith(status: MessageStatus.failed)
-                : m,
+            (Message m) =>
+                m.id == localId ? m.copyWith(status: MessageStatus.failed) : m,
           )
           .toList();
       state = AsyncValue.data(updated);
@@ -357,10 +370,10 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
   /// server-confirmed message on success, and goes [MessageStatus.failed]
   /// with a Retry affordance on error. Rendered client-side from the
   /// bundled logo on every device, so it works in groups too.
-  Future<void> sendDolphin({String senderId = ''}) async {
+  Future<void> sendDolphin(
+      {String senderId = '', bool forwarded = false}) async {
     final ChatRepository repository = ref.read(chatRepositoryProvider);
-    final String localId =
-        'local-${DateTime.now().microsecondsSinceEpoch}';
+    final String localId = 'local-${DateTime.now().microsecondsSinceEpoch}';
     final Message optimistic = Message(
       id: localId,
       conversationId: _conversationId,
@@ -368,6 +381,7 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       type: MessageType.dolphin,
       createdAt: DateTime.now(),
       status: MessageStatus.sending,
+      forwarded: forwarded,
     );
     final List<Message> current = state.valueOrNull ?? <Message>[];
     state = AsyncValue.data(<Message>[...current, optimistic]);
@@ -377,23 +391,73 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
         type: MessageType.dolphin,
       );
       final List<Message> updated = (state.valueOrNull ?? <Message>[])
-          .map((Message m) => m.id == localId ? sent : m)
+          .map(
+            (Message m) => m.id == localId
+                // The server echoes no forwarded flag: keep the
+                // optimistic one on the confirmed message.
+                ? sent.copyWith(forwarded: forwarded ? true : null)
+                : m,
+          )
           .toList();
       state = AsyncValue.data(updated);
       ref
           .read(conversationsProvider.notifier)
           .updateLastMessage(_conversationId, sent);
+      // Dolphin whoosh on server confirm (polish round, item 54): the
+      // swim overlay itself has no sound hook, so the whoosh plays from
+      // this send path, which is also what triggers the swim.
+      unawaited(ref.read(soundServiceProvider).playDolphin());
     } on AppException {
       final List<Message> updated = (state.valueOrNull ?? <Message>[])
           .map(
-            (Message m) => m.id == localId
-                ? m.copyWith(status: MessageStatus.failed)
-                : m,
+            (Message m) =>
+                m.id == localId ? m.copyWith(status: MessageStatus.failed) : m,
           )
           .toList();
       state = AsyncValue.data(updated);
       rethrow;
     }
+  }
+
+  /// Forwards [message] into this conversation (item 58): a normal
+  /// send carrying the original content — text as text, a dolphin as
+  /// a dolphin, a voice note as a voice note when its audio file is
+  /// still on this device. Returns false when there is nothing honest
+  /// to forward (an image / video / file without text, or a voice note
+  /// whose file is gone) — the caller reports that instead of sending
+  /// a fake placeholder. No backend work: forwarding is a normal send.
+  Future<bool> forwardMessage(
+    Message message, {
+    String senderId = '',
+  }) async {
+    if (message.type == MessageType.dolphin) {
+      await sendDolphin(senderId: senderId, forwarded: true);
+      return true;
+    }
+    if (message.type == MessageType.voice) {
+      final String? path = message.mediaUrl;
+      final int duration = message.durationSeconds ?? 0;
+      if (path != null &&
+          path.isNotEmpty &&
+          !path.startsWith('http') &&
+          duration >= 1 &&
+          File(path).existsSync()) {
+        await sendVoice(
+          filePath: path,
+          durationSeconds: duration,
+          senderId: senderId,
+          forwarded: true,
+        );
+        return true;
+      }
+      return false;
+    }
+    final String text = (message.text ?? '').trim();
+    if (text.isNotEmpty) {
+      await sendText(text, senderId: senderId, forwarded: true);
+      return true;
+    }
+    return false;
   }
 
   /// Retries a failed optimistic message by re-sending its text and
@@ -448,11 +512,10 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     final bool optimistic = !target.starredByMe;
     _replaceMessage(target.copyWith(starredByMe: optimistic));
     try {
-      final bool confirmed =
-          await ref.read(chatRepositoryProvider).toggleStar(
-                conversationId: _conversationId,
-                messageId: messageId,
-              );
+      final bool confirmed = await ref.read(chatRepositoryProvider).toggleStar(
+            conversationId: _conversationId,
+            messageId: messageId,
+          );
       _replaceMessage(target.copyWith(starredByMe: confirmed));
       _bumpStarredVersion();
       return confirmed;

@@ -270,6 +270,10 @@ class _FakeAuthRepository implements AuthRepository {
 
   @override
   Future<UserModel> getCurrentUser() => throw UnimplementedError();
+
+  @override
+  Future<UserModel> updateProfile({String? displayName, String? bio}) =>
+      throw UnimplementedError();
 }
 
 class _FakeAiRepository implements AiRepository {

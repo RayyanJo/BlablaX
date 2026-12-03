@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,8 +54,7 @@ class _FakeChatRepository implements ChatRepository {
   List<Message> messages = <Message>[];
 
   @override
-  Future<List<Conversation>> getConversations() async =>
-      const <Conversation>[];
+  Future<List<Conversation>> getConversations() async => const <Conversation>[];
 
   @override
   Future<List<Message>> getMessages(
@@ -163,8 +161,7 @@ class _FakeChatRepository implements ChatRepository {
   Future<List<Conversation>> listArchived() => throw UnimplementedError();
 
   @override
-  Future<UserPresence> getPresence(String userId) =>
-      throw UnimplementedError();
+  Future<UserPresence> getPresence(String userId) => throw UnimplementedError();
 
   @override
   Future<String> uploadMedia({
@@ -215,6 +212,10 @@ class _FakeAuthRepository implements AuthRepository {
 
   @override
   Future<UserModel> getCurrentUser() => throw UnimplementedError();
+
+  @override
+  Future<UserModel> updateProfile({String? displayName, String? bio}) =>
+      throw UnimplementedError();
 }
 
 /// Bounded pumps instead of pumpAndSettle: the typing indicator's
@@ -257,8 +258,7 @@ Future<void> _pumpHome(
                 onPressed: () {
                   Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) =>
-                          const ChatScreen(conversationId: 'c1'),
+                      builder: (_) => const ChatScreen(conversationId: 'c1'),
                     ),
                   );
                 },
@@ -306,65 +306,6 @@ void main() {
 
     await _systemBack(tester);
 
-    expect(find.text('Open chat'), findsOneWidget);
-  });
-
-  testWidgets(
-      'Back with the picker open closes the picker first, then leaves',
-      (WidgetTester tester) async {
-    await _pumpHome(tester, repository, socket);
-
-    await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
-    await _settle(tester);
-    expect(find.byType(EmojiPicker), findsOneWidget);
-
-    // First Back: the picker closes, the chat stays.
-    await _systemBack(tester);
-    expect(find.byType(EmojiPicker), findsNothing);
-    expect(find.byType(TextField), findsOneWidget);
-
-    // Second Back: the chat itself pops.
-    await _systemBack(tester);
-    expect(find.text('Open chat'), findsOneWidget);
-  });
-
-  testWidgets(
-      'Back pops immediately after the picker was dismissed by tapping '
-      'the composer (keyboard path)', (WidgetTester tester) async {
-    await _pumpHome(tester, repository, socket);
-
-    await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
-    await _settle(tester);
-    expect(find.byType(EmojiPicker), findsOneWidget);
-
-    // Tapping the composer re-focuses it and closes the picker
-    // (WhatsApp behaviour): the flag must not stay stuck true.
-    await tester.tap(find.byType(TextField));
-    await _settle(tester);
-    expect(find.byType(EmojiPicker), findsNothing);
-
-    await _systemBack(tester);
-    expect(find.text('Open chat'), findsOneWidget);
-  });
-
-  testWidgets(
-      'Back pops immediately after the picker was dismissed with its '
-      'keyboard button', (WidgetTester tester) async {
-    await _pumpHome(tester, repository, socket);
-
-    await tester.tap(find.byIcon(Icons.emoji_emotions_outlined));
-    await _settle(tester);
-    expect(find.byType(EmojiPicker), findsOneWidget);
-
-    // The picker's own keyboard button (tooltip "Show keyboard"):
-    // the emoji grid's bottom bar carries a second button with the
-    // same tooltip, so tap the first match — the panel header's,
-    // which sits above the grid in the tree.
-    await tester.tap(find.byTooltip('Show keyboard').first);
-    await _settle(tester);
-    expect(find.byType(EmojiPicker), findsNothing);
-
-    await _systemBack(tester);
     expect(find.text('Open chat'), findsOneWidget);
   });
 

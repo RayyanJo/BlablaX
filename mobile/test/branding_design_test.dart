@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:blablax/core/network/socket_service.dart';
 import 'package:blablax/core/storage/secure_storage_service.dart';
+import 'package:blablax/core/theme/app_theme.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/auth/data/models/auth_models.dart';
 import 'package:blablax/features/auth/data/repositories/auth_repository.dart';
@@ -65,8 +66,7 @@ class _FakeChatRepository implements ChatRepository {
   final List<MessageType> sentTypes = <MessageType>[];
 
   @override
-  Future<List<Conversation>> getConversations() async =>
-      const <Conversation>[];
+  Future<List<Conversation>> getConversations() async => const <Conversation>[];
 
   @override
   Future<List<Message>> getMessages(
@@ -115,7 +115,8 @@ class _FakeChatRepository implements ChatRepository {
     int offset = 0,
     String? query,
   }) async =>
-      StarredPage(items: List<StarredMessage>.of(starred), total: starred.length);
+      StarredPage(
+          items: List<StarredMessage>.of(starred), total: starred.length);
 
   @override
   Future<Conversation> getConversation(String conversationId) =>
@@ -178,8 +179,7 @@ class _FakeChatRepository implements ChatRepository {
   @override
   Future<List<Conversation>> listArchived() => throw UnimplementedError();
   @override
-  Future<UserPresence> getPresence(String userId) =>
-      throw UnimplementedError();
+  Future<UserPresence> getPresence(String userId) => throw UnimplementedError();
   @override
   Future<String> uploadMedia({
     required String filename,
@@ -222,6 +222,10 @@ class _FakeAuthRepository implements AuthRepository {
       throw UnimplementedError();
   @override
   Future<UserModel> getCurrentUser() => throw UnimplementedError();
+
+  @override
+  Future<UserModel> updateProfile({String? displayName, String? bio}) =>
+      throw UnimplementedError();
 }
 
 Message _text(String id, String text, {String senderId = 'u2'}) {
@@ -286,7 +290,7 @@ Finder _dolphinLogoImage() => find.byWidgetPredicate(
           widget is Image &&
           widget.image is AssetImage &&
           (widget.image as AssetImage).assetName ==
-              'assets/images/blablax-logo-dolphin.png',
+              'assets/images/blablax-logo-dolphin-blue.png',
     );
 
 void main() {
@@ -334,10 +338,15 @@ void main() {
       );
       await tester.pump();
 
-      // The brand moment: dolphin logo + slogan on dark violet-black.
+      // The brand moment: dolphin logo + slogan on WHITE (item 60 —
+      // decided 2026-12-03; the dark background made the logo unclear).
       expect(find.byKey(const Key('splash-logo')), findsOneWidget);
       expect(find.byKey(const Key('splash-slogan')), findsOneWidget);
       expect(find.text('Talk beyond words.'), findsOneWidget);
+      expect(
+        tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+        Colors.white,
+      );
       expect(find.text('home'), findsNothing);
 
       // Past the minimum display (1.4 s) and the hard cap (5 s) the
@@ -390,8 +399,21 @@ void main() {
       await _settle(tester);
 
       expect(repository.sentTypes, contains(MessageType.dolphin));
-      expect(find.byType(LeapingDolphin), findsOneWidget);
+      expect(find.byType(StillDolphin), findsOneWidget);
       expect(_dolphinLogoImage(), findsWidgets);
+      // The full-screen swim (item 53) plays once for the newly sent
+      // dolphin, then removes itself when it finishes (~1.8 s).
+      for (int i = 0;
+          i < 10 && find.byType(SwimmingDolphinOverlay).evaluate().isEmpty;
+          i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byType(SwimmingDolphinOverlay), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(find.byType(SwimmingDolphinOverlay), findsNothing);
+      // The still dolphin record stays after the swim.
+      expect(find.byType(StillDolphin), findsOneWidget);
     });
 
     testWidgets('a received dolphin renders the bundled logo asset',
@@ -399,10 +421,13 @@ void main() {
       repository.messages = <Message>[_dolphin('m1')];
       await _pumpChatScreen(tester, repository, socket);
 
-      expect(find.byType(LeapingDolphin), findsOneWidget);
+      expect(find.byType(StillDolphin), findsOneWidget);
       expect(_dolphinLogoImage(), findsWidgets);
       // No bubble chrome and no text around a dolphin message.
       expect(find.byType(TailedBubble), findsNothing);
+      // Opening a chat full of old dolphins must NOT swim: the swim
+      // only plays for a dolphin that arrives while the chat is open.
+      expect(find.byType(SwimmingDolphinOverlay), findsNothing);
     });
   });
 
@@ -426,7 +451,7 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('own bubble uses the violet-indigo gradient',
+    testWidgets('own bubble uses the blue gradient',
         (WidgetTester tester) async {
       await pumpBubble(tester, _text('m1', 'hello'), true);
 
@@ -437,7 +462,7 @@ void main() {
       expect(find.text('hello'), findsOneWidget);
     });
 
-    testWidgets('incoming bubble uses the dark gray fill',
+    testWidgets('incoming bubble uses the dark slate-blue fill',
         (WidgetTester tester) async {
       await pumpBubble(tester, _text('m1', 'hello'), false);
 
@@ -446,6 +471,59 @@ void main() {
       expect(bubble.gradient, isNull);
       expect(bubble.color, BlablaXColors.incomingBubbleDark);
       expect(find.text('hello'), findsOneWidget);
+    });
+  });
+
+  group('blue rebrand (2026-12-03 21:58, confirmed 22:00)', () {
+    test('theme primary is the Muse-logo blue, not violet', () {
+      expect(BlablaXColors.blue, const Color(0xFF2B7FFF));
+      expect(BlablaXColors.primary, BlablaXColors.blue);
+      expect(
+        AppTheme.lightTheme.colorScheme.primary,
+        const Color(0xFF2B7FFF),
+      );
+      // Dark mode primary is the lighter blue, readable on navy.
+      expect(
+        AppTheme.darkTheme.colorScheme.primary,
+        const Color(0xFF60A5FA),
+      );
+    });
+
+    test('blue gradient stops are the AA-safe filled-surface blues', () {
+      expect(BlablaXColors.blueDeep, const Color(0xFF2563EB));
+      expect(BlablaXColors.blueDark, const Color(0xFF1D63E8));
+      expect(BlablaXColors.blueDeepest, const Color(0xFF1E40AF));
+      expect(
+        BlablaXColors.chatOutgoingGradient.colors,
+        const <Color>[
+          Color(0xFF2563EB),
+          Color(0xFF1D63E8),
+          Color(0xFF1E40AF),
+        ],
+      );
+      expect(
+        BlablaXColors.brandGradient.colors,
+        const <Color>[
+          Color(0xFF2B7FFF),
+          Color(0xFF2563EB),
+          Color(0xFF1D63E8),
+        ],
+      );
+    });
+
+    test('light base is clean white-blue, dark is blue-black', () {
+      expect(BlablaXColors.backgroundLight, const Color(0xFFF8FAFF));
+      expect(BlablaXColors.incomingBubbleLight, const Color(0xFFFFFFFF));
+      expect(BlablaXColors.backgroundDark, const Color(0xFF0A1628));
+      expect(BlablaXColors.chatBackgroundDark, const Color(0xFF0D1B30));
+      expect(BlablaXColors.incomingBubbleDark, const Color(0xFF1C2E4A));
+    });
+
+    test('the in-app logo is the blue dolphin on white', () {
+      expect(
+        kDolphinLogoAsset,
+        'assets/images/blablax-logo-dolphin-blue.png',
+      );
     });
   });
 
@@ -458,8 +536,7 @@ void main() {
       addTearDown(socket.disposeFake);
       await _pumpChatScreen(tester, repository, socket);
 
-      final TextField field =
-          tester.widget<TextField>(find.byType(TextField));
+      final TextField field = tester.widget<TextField>(find.byType(TextField));
       expect(field.minLines, 2);
       expect(field.maxLines, 10);
     });

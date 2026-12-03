@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
+import 'package:blablax/l10n/gen/app_localizations.dart';
+import 'package:blablax/shared/widgets/premium_widgets.dart';
 import '../../../chat/data/models/message.dart';
 import '../../../chat/presentation/providers/chat_provider.dart';
 
@@ -44,10 +46,11 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
   Widget build(BuildContext context) {
     final AsyncValue<List<Conversation>> conversationsAsync =
         ref.watch(conversationsProvider);
+    final AppLocalizations l10n = AppLocalizations.of(context);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Groups'),
+        title: Text(l10n.groups),
         actions: <Widget>[
           IconButton(
             icon: const Icon(Icons.group_add_outlined),
@@ -94,19 +97,28 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
               itemCount: groups.length,
               itemBuilder: (BuildContext context, int index) {
                 final Conversation group = groups[index];
+                // Same tile as the chats list (item 59: compact density
+                // + theme text tokens, so rows sit closer together and
+                // read smaller than the old default ListTile sizing).
                 return ListTile(
-                  leading: CircleAvatar(
-                    child: Text(
-                      (group.title.isEmpty ? 'G' : group.title[0])
-                          .toUpperCase(),
-                    ),
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  leading: PremiumAvatar(
+                    label: group.title,
+                    imageUrl: group.avatarUrl,
+                    radius: 24,
                   ),
                   title: Text(
                     group.title.isEmpty ? 'Group' : group.title,
                     overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w600),
                   ),
                   subtitle: Text(
                     '${group.participantIds.length} members',
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
                   trailing: group.isMuted
                       ? const Icon(Icons.volume_off_outlined)

@@ -1,8 +1,33 @@
 {
+  "about": "About",
+  "aboutVersion": "Version {version}",
+  "@aboutVersion": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "account": "Account",
+  "bio": "Bio",
+  "bioHint": "Tell others a little about yourself",
+  "bioTooLong": "Bio must be 500 characters or fewer",
+  "blockedUsersNotAvailable": "Blocked users are not available yet",
+  "changePhoto": "Change photo",
+  "displayName": "Display name",
+  "displayNameEmpty": "Please enter a display name",
+  "displayNameTooLong": "Display name must be 100 characters or fewer",
+  "editProfile": "Edit profile",
   "@@locale": "en",
   "@appName": {
     "description": "The app name shown in the title bar."
   },
+  "messageNotifications": "Message notifications",
+  "profileDetailsUnavailable": "Sign-in details are not available yet.",
+  "profilePhotoComingSoon": "Profile photo coming soon — with photo sending",
+  "profileSaveFailed": "Could not save your profile. Please try again.",
+  "profileSaved": "Profile saved",
+  "pushNotifications": "Push notifications",
   "@retry": {
     "description": "Shared by chat and common sections."
   },
@@ -54,8 +79,17 @@
   "search": "Search",
   "send": "Send",
   "settings": "Settings",
+  "sounds": "Sounds",
+  "soundsEnabled": "App sounds",
+  "soundsHint": "Short, quiet sounds for typing, sending and receiving.",
   "streaming": "Streaming…",
+  "system": "System",
   "systemTheme": "System theme",
+  "transcriptionAsSpoken": "As spoken (dialect)",
+  "transcriptionAsSpokenHint": "Transcript shows the words as said.",
+  "transcriptionLanguage": "Transcription language",
+  "transcriptionToMsa": "Convert to Modern Standard Arabic",
+  "transcriptionToMsaHint": "Converted text is labelled, and the original dialect text is kept with it.",
   "twoFactorHint": "Enter the 6-digit code from your authenticator app.",
   "twoFactorTitle": "Two-factor authentication",
   "typeMessage": "Type a message",
@@ -63,6 +97,7 @@
   "users": "Users",
   "verify": "Verify",
   "videoCall": "Video call",
+  "voiceAndAi": "Voice & AI",
   "voiceCall": "Voice call",
   "voiceNote": "Voice note",
   "reply": "Reply",

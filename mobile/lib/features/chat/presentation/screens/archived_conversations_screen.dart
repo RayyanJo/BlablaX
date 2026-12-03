@@ -124,7 +124,11 @@ class ArchivedConversationsScreen extends ConsumerWidget {
                 final String title = conversation.title.isEmpty
                     ? 'Conversation'
                     : conversation.title;
+                // Compact density + theme text tokens (item 59): same
+                // tile rhythm as the chats list and the starred hub.
                 return ListTile(
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
                   leading: PremiumAvatar(
                     label: title,
                     imageUrl: conversation.avatarUrl,
@@ -132,7 +136,10 @@ class ArchivedConversationsScreen extends ConsumerWidget {
                   title: Text(
                     title,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w600),
                   ),
                   subtitle: Directionality(
                     textDirection: detectTextDirection(last?.text) ??
@@ -141,6 +148,7 @@ class ArchivedConversationsScreen extends ConsumerWidget {
                       last?.text ?? 'No messages yet',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
                   trailing: Row(
@@ -148,12 +156,12 @@ class ArchivedConversationsScreen extends ConsumerWidget {
                     children: <Widget>[
                       Text(
                         _timeLabel(conversation.updatedAt),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context)
-                              .colorScheme
-                              .onSurfaceVariant,
-                        ),
+                        style:
+                            Theme.of(context).textTheme.bodySmall?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                ),
                       ),
                       IconButton(
                         icon: const Icon(Icons.unarchive_outlined),

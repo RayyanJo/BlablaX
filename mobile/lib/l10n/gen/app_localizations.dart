@@ -95,6 +95,114 @@ abstract class AppLocalizations {
     Locale('en')
   ];
 
+  /// No description provided for @about.
+  ///
+  /// In en, this message translates to:
+  /// **'About'**
+  String get about;
+
+  /// No description provided for @aboutVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Version {version}'**
+  String aboutVersion(String version);
+
+  /// No description provided for @account.
+  ///
+  /// In en, this message translates to:
+  /// **'Account'**
+  String get account;
+
+  /// No description provided for @bio.
+  ///
+  /// In en, this message translates to:
+  /// **'Bio'**
+  String get bio;
+
+  /// No description provided for @bioHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Tell others a little about yourself'**
+  String get bioHint;
+
+  /// No description provided for @bioTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'Bio must be 500 characters or fewer'**
+  String get bioTooLong;
+
+  /// No description provided for @blockedUsersNotAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Blocked users are not available yet'**
+  String get blockedUsersNotAvailable;
+
+  /// No description provided for @changePhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Change photo'**
+  String get changePhoto;
+
+  /// No description provided for @displayName.
+  ///
+  /// In en, this message translates to:
+  /// **'Display name'**
+  String get displayName;
+
+  /// No description provided for @displayNameEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Please enter a display name'**
+  String get displayNameEmpty;
+
+  /// No description provided for @displayNameTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'Display name must be 100 characters or fewer'**
+  String get displayNameTooLong;
+
+  /// No description provided for @editProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit profile'**
+  String get editProfile;
+
+  /// No description provided for @messageNotifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Message notifications'**
+  String get messageNotifications;
+
+  /// No description provided for @profileDetailsUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign-in details are not available yet.'**
+  String get profileDetailsUnavailable;
+
+  /// No description provided for @profilePhotoComingSoon.
+  ///
+  /// In en, this message translates to:
+  /// **'Profile photo coming soon — with photo sending'**
+  String get profilePhotoComingSoon;
+
+  /// No description provided for @profileSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save your profile. Please try again.'**
+  String get profileSaveFailed;
+
+  /// No description provided for @profileSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Profile saved'**
+  String get profileSaved;
+
+  /// No description provided for @pushNotifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Push notifications'**
+  String get pushNotifications;
+
   /// No description provided for @addMembers.
   ///
   /// In en, this message translates to:
@@ -383,17 +491,71 @@ abstract class AppLocalizations {
   /// **'Settings'**
   String get settings;
 
+  /// No description provided for @sounds.
+  ///
+  /// In en, this message translates to:
+  /// **'Sounds'**
+  String get sounds;
+
+  /// No description provided for @soundsEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'App sounds'**
+  String get soundsEnabled;
+
+  /// No description provided for @soundsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Short, quiet sounds for typing, sending and receiving.'**
+  String get soundsHint;
+
   /// No description provided for @streaming.
   ///
   /// In en, this message translates to:
   /// **'Streaming…'**
   String get streaming;
 
+  /// No description provided for @system.
+  ///
+  /// In en, this message translates to:
+  /// **'System'**
+  String get system;
+
   /// No description provided for @systemTheme.
   ///
   /// In en, this message translates to:
   /// **'System theme'**
   String get systemTheme;
+
+  /// No description provided for @transcriptionAsSpoken.
+  ///
+  /// In en, this message translates to:
+  /// **'As spoken (dialect)'**
+  String get transcriptionAsSpoken;
+
+  /// No description provided for @transcriptionAsSpokenHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcript shows the words as said.'**
+  String get transcriptionAsSpokenHint;
+
+  /// No description provided for @transcriptionLanguage.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcription language'**
+  String get transcriptionLanguage;
+
+  /// No description provided for @transcriptionToMsa.
+  ///
+  /// In en, this message translates to:
+  /// **'Convert to Modern Standard Arabic'**
+  String get transcriptionToMsa;
+
+  /// No description provided for @transcriptionToMsaHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Converted text is labelled, and the original dialect text is kept with it.'**
+  String get transcriptionToMsaHint;
 
   /// No description provided for @twoFactorHint.
   ///
@@ -436,6 +598,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Video call'**
   String get videoCall;
+
+  /// No description provided for @voiceAndAi.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice & AI'**
+  String get voiceAndAi;
 
   /// No description provided for @voiceCall.
   ///

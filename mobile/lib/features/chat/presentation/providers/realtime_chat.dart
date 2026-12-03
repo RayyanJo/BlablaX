@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/network/socket_service.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
+import '../../../settings/data/sound_service.dart';
 import '../../data/models/message.dart';
 import 'chat_provider.dart';
 
@@ -178,6 +180,13 @@ class RealtimeChatService {
   /// first keystroke and restarts the ~3 s idle timer; when the timer
   /// fires (or the text is cleared) `typing: false` is sent.
   void onComposerChanged(String conversationId, String text) {
+    // Key-click (polish round, item 54): the chat composer lives in
+    // chat_screen.dart, so the click is wired here, on the hook the
+    // composer already calls per keystroke. Throttled inside the
+    // service; empty text (cleared composer) plays nothing.
+    if (text.trim().isNotEmpty) {
+      unawaited(_ref.read(soundServiceProvider).playKeyClick());
+    }
     if (text.trim().isEmpty) {
       sendTyping(conversationId, false);
       return;
@@ -253,6 +262,21 @@ class RealtimeChatService {
     _ref
         .read(messagesProvider(message.conversationId).notifier)
         .applyRealtimeNew(message);
+    // Received ding (polish round, item 54): same suppression rule as
+    // the foreground push banner — no ding when this conversation is
+    // open on screen (the message already appears live there), and
+    // never for the user's own messages when the signed-in user is
+    // known (e.g. a socket echo of a send from this device). When the
+    // signed-in user is not known yet, the ding plays: a message
+    // arriving at all means someone else sent it. Queued offline
+    // messages do not ding: they arrive via _onMessagesOffline, not
+    // here.
+    final String currentUserId =
+        _ref.read(authProvider).user?.id ?? _currentUserId;
+    if (message.conversationId != _openConversationId &&
+        (currentUserId.isEmpty || message.senderId != currentUserId)) {
+      unawaited(_ref.read(soundServiceProvider).playReceived());
+    }
   }
 
   void _onMessageEdited(dynamic data) {

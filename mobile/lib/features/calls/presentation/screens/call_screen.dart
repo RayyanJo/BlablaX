@@ -82,8 +82,8 @@ class _CallScreenState extends State<CallScreen> {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: <Color>[
-              Color(0xFF1B1440),
-              Color(0xFF0E0B1E),
+              Color(0xFF12233D),
+              Color(0xFF0A1628),
               Color(0xFF0A2E2A),
             ],
           ),
@@ -111,7 +111,7 @@ class _CallScreenState extends State<CallScreen> {
                   ),
                   child: const CircleAvatar(
                     radius: 52,
-                    backgroundColor: Color(0xFF241E44),
+                    backgroundColor: Color(0xFF1A2F4D),
                     child: Icon(
                       Icons.person,
                       size: 52,
@@ -250,7 +250,7 @@ class _CallButton extends StatelessWidget {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: isActive
-                ? BlablaXColors.violet
+                ? BlablaXColors.blue
                 : Colors.white.withOpacity(0.12),
             border: Border.all(color: Colors.white.withOpacity(0.2)),
             boxShadow: isActive
