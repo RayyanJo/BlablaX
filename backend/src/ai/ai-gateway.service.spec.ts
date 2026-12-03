@@ -101,6 +101,81 @@ describe('AiGatewayService (full gateway)', () => {
   });
 });
 
+describe('AiGatewayService free-tier streaming failover', () => {
+  let gateway: AiGatewayService;
+  let savedEnv: Record<string, string | undefined>;
+  let originalFetch: typeof fetch;
+
+  beforeEach(async () => {
+    savedEnv = {};
+    for (const key of PROVIDER_ENV_VARS) {
+      savedEnv[key] = process.env[key];
+      delete process.env[key];
+    }
+    // Only Gemini + OpenRouter are configured, so the free-tier chain
+    // for startModel gemini-2.5-flash is [gemini-flash, openrouter].
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+    originalFetch = globalThis.fetch;
+    const m = await Test.createTestingModule({
+      providers: [
+        AiGatewayService,
+        { provide: UsageService, useFactory: () => new UsageService(new InMemoryUsageStore()) },
+      ],
+    }).compile();
+    gateway = m.get(AiGatewayService);
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    for (const key of PROVIDER_ENV_VARS) {
+      if (savedEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = savedEnv[key];
+    }
+  });
+
+  it('fails over to OpenRouter when Gemini 402s before the first chunk (no empty stream)', async () => {
+    // Regression test (2026-12-03): with the Gemini key out of prepay
+    // credit, Gemini returns 402 before yielding anything. The old
+    // code ended the stream with an empty done chunk instead of trying
+    // the next link, so the app showed an empty reply for the default
+    // model (gemini-2.5-flash) — "the auto Gemini is not effective".
+    const fetchedUrls: string[] = [];
+    globalThis.fetch = jest.fn(async (input: any) => {
+      const url = String(input);
+      fetchedUrls.push(url);
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response(JSON.stringify({ error: { message: 'prepay credits depleted' } }), {
+          status: 402,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('openrouter.ai')) {
+        const sse =
+          'data: {"choices":[{"delta":{"content":"أهلاً بك"},"finish_reason":null}]}\n\n' +
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n';
+        return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+
+    const chunks: Array<{ delta: string; done?: boolean }> = [];
+    for await (const chunk of gateway.streamFreeTier(
+      { model: 'gemini-2.5-flash', messages: [{ role: 'user', content: 'مرحبا' }] },
+      { userId: 'u1' },
+      { startModel: 'gemini-2.5-flash', arabicHeavy: true },
+    )) {
+      chunks.push(chunk);
+      if (chunk.done) break;
+    }
+
+    expect(fetchedUrls.some((u) => u.includes('openrouter.ai'))).toBe(true); // failover happened
+    expect(chunks.map((c) => c.delta).join('')).toBe('أهلاً بك');
+    expect(chunks.some((c) => c.done)).toBe(true);
+    expect(chunks).not.toEqual([{ delta: '', done: true }]); // the old empty-stream bug
+  });
+});
+
 describe('UsageService admin totals (in-memory store)', () => {
   it('starts empty, then sums and lists recorded usage across users', async () => {
     const svc = new UsageService(new InMemoryUsageStore());

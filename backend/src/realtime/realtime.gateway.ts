@@ -127,6 +127,23 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   emitMessageEdited(conversationId: string, message: unknown) { this.server.to(`conversation:${conversationId}`).emit('message:edited', { conversationId, message }); }
   emitMessageDeleted(conversationId: string, messageId: string) { this.server.to(`conversation:${conversationId}`).emit('message:deleted', { conversationId, messageId }); }
   emitMessageReaction(conversationId: string, messageId: string, reactions: unknown) { this.server.to(`conversation:${conversationId}`).emit('message:reaction', { conversationId, messageId, reactions }); }
+  /**
+   * Is the user currently viewing this conversation? A socket is in
+   * the room only after the membership-checked `conversation:join`,
+   * so presence here means the chat is open on one of their devices
+   * and the live `message:new` event already shows the message.
+   * Fail-open (false on any error): the push trigger then notifies
+   * as normal — a lookup failure must never swallow a notification.
+   */
+  async isUserInConversationRoom(userId: string, conversationId: string): Promise<boolean> {
+    try {
+      const sockets = await this.server.in(`conversation:${conversationId}`).fetchSockets();
+      return sockets.some((s) => (s.data as { userId?: string } | undefined)?.userId === userId);
+    } catch (err) {
+      this.logger.warn(`room membership check failed for ${conversationId}: ${(err as Error).message}`);
+      return false;
+    }
+  }
   async isOnline(userId: string): Promise<boolean> {
     try { return await this.presence.isOnline(userId); } catch (err) { this.logger.warn(`presence isOnline failed for ${userId}: ${(err as Error).message}`); return false; }
   }

@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
+import 'package:blablax/core/notifications/push_notification_service.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
+import 'package:blablax/core/utils/text_direction.dart';
+import 'package:blablax/core/utils/time_format.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import 'package:record/record.dart';
@@ -102,6 +105,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void initState() {
     super.initState();
     _messageController.addListener(_onComposerChanged);
+    // A foreground push for this conversation is suppressed while it is
+    // open (the message already appears live here) — see
+    // PushNotificationService.
+    PushNotificationService.setOpenConversation(_conversationId);
     final String currentUserId = ref.read(authProvider).user?.id ?? '';
     _realtimeUserId = currentUserId;
     // Connects the socket and registers the realtime handlers (typing,
@@ -117,6 +124,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void dispose() {
     _messageController.removeListener(_onComposerChanged);
+    PushNotificationService.clearOpenConversation(_conversationId);
     ref.read(realtimeChatProvider).closeConversation(_conversationId);
     _recordTimer?.cancel();
     // A draft left unreviewed is discarded with its temp file.
@@ -576,9 +584,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
-  String _timeLabel(DateTime at) {
-    return '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
-  }
+  String _timeLabel(DateTime at) => formatTimeOfDay(at);
 
   @override
   Widget build(BuildContext context) {
@@ -932,11 +938,18 @@ class _ComposerPreview extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                Text(
-                  text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall,
+                // Previewed text in its own direction (first strong
+                // character), so an English reply in an Arabic-locale app
+                // reads left-to-right.
+                Directionality(
+                  textDirection: detectTextDirection(text) ??
+                      Directionality.of(context),
+                  child: Text(
+                    text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
               ],
             ),
@@ -951,7 +964,11 @@ class _ComposerPreview extends StatelessWidget {
   }
 }
 
-class _InputBar extends StatelessWidget {
+/// Composer input bar. Stateful so the [TextField] direction follows what
+/// the user is typing: the first strong character decides (Latin => LTR,
+/// Arabic/Hebrew => RTL), so English typing starts from the left even in
+/// an Arabic-locale app. While empty it follows the ambient direction.
+class _InputBar extends StatefulWidget {
   const _InputBar({
     required this.controller,
     required this.isRecording,
@@ -970,9 +987,28 @@ class _InputBar extends StatelessWidget {
   final VoidCallback onCamera;
   final VoidCallback onToggleRecording;
 
+  @override
+  State<_InputBar> createState() => _InputBarState();
+}
+
+class _InputBarState extends State<_InputBar> {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onTextChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onTextChanged);
+    super.dispose();
+  }
+
+  void _onTextChanged() => setState(() {});
+
   String get _recordLabel {
-    final int minutes = recordSeconds ~/ 60;
-    final int seconds = recordSeconds % 60;
+    final int minutes = widget.recordSeconds ~/ 60;
+    final int seconds = widget.recordSeconds % 60;
     return 'Recording $minutes:${seconds.toString().padLeft(2, '0')} — tap stop to review';
   }
 
@@ -1007,16 +1043,20 @@ class _InputBar extends StatelessWidget {
                     IconButton(
                       icon: const Icon(Icons.attach_file),
                       tooltip: 'Attach file',
-                      onPressed: onAttach,
+                      onPressed: widget.onAttach,
                     ),
                     IconButton(
                       icon: const Icon(Icons.camera_alt_outlined),
                       tooltip: 'Take photo',
-                      onPressed: onCamera,
+                      onPressed: widget.onCamera,
                     ),
                     Expanded(
                       child: TextField(
-                        controller: controller,
+                        controller: widget.controller,
+                        textDirection: detectTextDirection(
+                              widget.controller.text,
+                            ) ??
+                            Directionality.of(context),
                         // Auto-expanding composer: a single-line field
                         // clipped long messages so the user could not see
                         // what they were typing. Grows to 5 lines, then
@@ -1027,8 +1067,9 @@ class _InputBar extends StatelessWidget {
                         keyboardType: TextInputType.multiline,
                         textInputAction: TextInputAction.newline,
                         decoration: InputDecoration(
-                          hintText:
-                              isRecording ? _recordLabel : 'Message',
+                          hintText: widget.isRecording
+                              ? _recordLabel
+                              : 'Message',
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
                           focusedBorder: InputBorder.none,
@@ -1041,14 +1082,17 @@ class _InputBar extends StatelessWidget {
                     ),
                     IconButton(
                       icon: Icon(
-                        isRecording ? Icons.stop : Icons.mic_outlined,
-                        color: isRecording
+                        widget.isRecording
+                            ? Icons.stop
+                            : Icons.mic_outlined,
+                        color: widget.isRecording
                             ? Theme.of(context).colorScheme.error
                             : null,
                       ),
-                      tooltip:
-                          isRecording ? 'Stop recording' : 'Record voice note',
-                      onPressed: onToggleRecording,
+                      tooltip: widget.isRecording
+                          ? 'Stop recording'
+                          : 'Record voice note',
+                      onPressed: widget.onToggleRecording,
                     ),
                   ],
                 ),
@@ -1059,7 +1103,7 @@ class _InputBar extends StatelessWidget {
               icon: Icons.send_rounded,
               tooltip: 'Send',
               size: 52,
-              onPressed: onSend,
+              onPressed: widget.onSend,
             ),
           ],
         ),

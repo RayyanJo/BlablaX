@@ -1,8 +1,9 @@
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { ConversationType } from './dto';
-import { CONVERSATION_REPOSITORY, ConversationRepository } from '../database/repositories';
+import { CONVERSATION_REPOSITORY, ConversationRepository, MESSAGE_REPOSITORY, MessageRepository } from '../database/repositories';
+import type { Message } from '../messages/messages.service';
 export interface Participant { userId: string; role: 'owner' | 'admin' | 'member'; joinedAt: Date; }
-export interface Conversation { id: string; type: ConversationType; title?: string; participants: Participant[]; createdBy: string; createdAt: Date; disappearingSeconds?: number | null; }
+export interface Conversation { id: string; type: ConversationType; title?: string; participants: Participant[]; createdBy: string; createdAt: Date; disappearingSeconds?: number | null; /** Latest non-deleted message, attached by listForUser only (null when the conversation has no surviving message). The app parses it with Message.fromJson for the list tile preview. */ lastMessage?: Message | null; /** Last-activity time: the last message's createdAt, else createdAt. The app's tile time reads this (updatedAt), falling back to createdAt. */ updatedAt?: Date; }
 /** Allowed disappearing-message timers: null = off, else 1 day / 7 days / 90 days. */
 export const ALLOWED_DISAPPEARING_SECONDS: ReadonlyArray<number> = [86400, 604800, 7776000];
 /**
@@ -12,14 +13,32 @@ export const ALLOWED_DISAPPEARING_SECONDS: ReadonlyArray<number> = [86400, 60480
  */
 @Injectable()
 export class ConversationsService {
-  constructor(@Inject(CONVERSATION_REPOSITORY) private readonly repo: ConversationRepository) {}
+  constructor(
+    @Inject(CONVERSATION_REPOSITORY) private readonly repo: ConversationRepository,
+    @Inject(MESSAGE_REPOSITORY) private readonly messages: MessageRepository,
+  ) {}
   create(createdBy: string, type: ConversationType, participantIds: string[], title?: string): Promise<Conversation> {
     const ids = Array.from(new Set([createdBy, ...participantIds]));
     const participants: Participant[] = ids.map((userId, i) => ({ userId, role: i === 0 ? 'owner' : 'member', joinedAt: new Date() }));
     return this.repo.create({ createdBy, type, title, participants });
   }
   async get(id: string): Promise<Conversation> { const c = await this.repo.get(id); if (!c) throw new NotFoundException('Conversation not found'); return c; }
-  listForUser(userId: string): Promise<Conversation[]> { return this.repo.listForUser(userId); }
+  /**
+   * Every conversation the user participates in, each with its latest
+   * NON-deleted message attached as `lastMessage` (null when the
+   * conversation has no surviving message) and `updatedAt` set to that
+   * message's time (else the creation time). One batched lookup for
+   * all conversations — never one query per conversation.
+   */
+  async listForUser(userId: string): Promise<Conversation[]> {
+    const convs = await this.repo.listForUser(userId);
+    if (convs.length === 0) return convs;
+    const latest = await this.messages.latestForConversations(convs.map((c) => c.id));
+    return convs.map((c) => {
+      const last = latest.get(c.id);
+      return { ...c, lastMessage: last ?? null, updatedAt: last?.createdAt ?? c.createdAt };
+    });
+  }
   isParticipant(id: string, userId: string): Promise<boolean> { return this.repo.isParticipant(id, userId); }
   async addParticipant(id: string, userId: string, role: Participant['role'] = 'member'): Promise<Conversation> {
     const c = await this.repo.addParticipant(id, userId, role); if (!c) throw new NotFoundException('Conversation not found'); return c;

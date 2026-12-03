@@ -17,7 +17,7 @@ import { MessageType } from '../messages/dto';
 import { closeTestApp, createTestApp, http, registerUser, TestApp } from '../test-utils';
 
 function buildService() {
-  const convs = new ConversationsService(new InMemoryConversationRepository());
+  const convs = new ConversationsService(new InMemoryConversationRepository(), new InMemoryMessageRepository());
   const msgs = new MessagesService(new InMemoryMessageRepository(), new InMemoryOfflineQueueStore(), convs);
   return { convs, msgs, svc: new CommunitiesService(convs, msgs) };
 }

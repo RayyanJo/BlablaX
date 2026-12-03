@@ -298,10 +298,16 @@ export class AiGatewayService {
       const candidate = candidates[i];
       const adapter = this.adapters.get(candidate.provider);
       if (!adapter) continue;
+      // Whether any chunk already reached the client: only then does a
+      // failover have to close the stream with an empty done chunk
+      // (partial output); before the first chunk it can try the next
+      // candidate instead. Declared outside try so catch can see it.
+      let yielded = false;
       try {
         let totalCompletion = 0;
         let usage: ChatResponse['usage'] | undefined;
         for await (const chunk of adapter.streamChat({ ...req, model: candidate.model.id })) {
+          yielded = true;
           totalCompletion += chunk.delta.length;
           if (chunk.usage) usage = chunk.usage;
           yield { ...chunk, done: chunk.done };
@@ -324,6 +330,7 @@ export class AiGatewayService {
         lastError = err;
         this.logger.warn(`AI stream provider ${candidate.provider} failed: ${(err as Error).message}`);
         if (!isFailoverEligible(err)) break;
+        if (!yielded) continue; // Nothing reached the client yet: try the next candidate instead of ending the stream empty.
         // Failover for a stream that already yielded chunks is imperfect:
         // the client may have received a partial reply. The controller
         // marks the stream as failed-over so the client can discard the
@@ -453,10 +460,13 @@ export class AiGatewayService {
       if (!breaker.canTry(candidate.provider)) continue;
       const adapter = this.adapters.get(candidate.provider);
       if (!adapter) continue;
+      // Whether any chunk already reached the client (see streamChat).
+      let yielded = false;
       try {
         let totalCompletion = 0;
         let usage: ChatResponse['usage'] | undefined;
         for await (const chunk of adapter.streamChat({ ...truncated, model: candidate.model })) {
+          yielded = true;
           totalCompletion += chunk.delta.length;
           if (chunk.usage) usage = chunk.usage;
           yield { ...chunk, done: chunk.done };
@@ -481,6 +491,7 @@ export class AiGatewayService {
         breaker.recordFailure(candidate.provider);
         this.logger.warn(`Free-tier stream provider ${candidate.provider} failed: ${(err as Error).message}`);
         if (!isFailoverEligible(err)) break;
+        if (!yielded) continue; // Nothing reached the client yet (e.g. Gemini 402 before the first chunk): try the next link instead of ending the stream empty.
         yield { delta: '', done: true };
         return;
       }

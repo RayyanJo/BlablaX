@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 
+import 'package:blablax/core/utils/text_direction.dart';
 import '../../../ai/data/transcription_service.dart';
 
 /// Voice-note bubble: play/pause with real audio playback, a progress
@@ -208,7 +209,13 @@ class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
                     ),
                     visualDensity: VisualDensity.compact,
                   ),
-                Text(transcript.text),
+                // Transcript text in its own direction (same
+                // first-strong-character rule as message bubbles).
+                Directionality(
+                  textDirection: detectTextDirection(transcript.text) ??
+                      Directionality.of(context),
+                  child: Text(transcript.text),
+                ),
                 if (transcript.convertedToMsa &&
                     transcript.convertedLabel != null)
                   Padding(

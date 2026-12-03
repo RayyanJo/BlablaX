@@ -113,6 +113,18 @@ export class InMemoryMessageRepository implements MessageRepository {
   async list(conversationId: string, limit = 50): Promise<Message[]> {
     return [...this.messages.values()].filter((m) => m.conversationId === conversationId && !m.deletedAt).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).slice(-limit);
   }
+  async latestForConversations(conversationIds: string[]): Promise<Map<string, Message>> {
+    const wanted = new Set(conversationIds);
+    const out = new Map<string, Message>();
+    for (const m of this.messages.values()) {
+      if (!wanted.has(m.conversationId) || m.deletedAt) continue;
+      const cur = out.get(m.conversationId);
+      // Newest wins; on an exact createdAt tie the later-inserted
+      // message wins (>=), matching the Pg `created_at DESC` order.
+      if (!cur || m.createdAt.getTime() >= cur.createdAt.getTime()) out.set(m.conversationId, m);
+    }
+    return out;
+  }
   async updateContent(id: string, content: string): Promise<Message | undefined> {
     const m = this.messages.get(id); if (!m) return undefined; m.content = content; m.editedAt = new Date(); return m;
   }

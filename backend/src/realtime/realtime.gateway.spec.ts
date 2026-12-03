@@ -226,4 +226,18 @@ describe('RealtimeGateway (class + stores)', () => {
     await gateway.handleConnection(makeSocket({ id: 's3' }));
     expect(await presence.lastSeenAt('user-1')).toBeNull();
   });
+
+  it('isUserInConversationRoom reports membership from the room sockets', async () => {
+    const fetchSockets = jest.fn(async () => [{ data: { userId: 'user-1' } }, { data: { userId: 'user-2' } }]);
+    gateway.server = { ...server, in: jest.fn(() => ({ fetchSockets })) };
+    expect(await gateway.isUserInConversationRoom('user-1', 'conv-1')).toBe(true);
+    expect(await gateway.isUserInConversationRoom('user-2', 'conv-1')).toBe(true);
+    expect(await gateway.isUserInConversationRoom('user-9', 'conv-1')).toBe(false);
+    expect(gateway.server.in).toHaveBeenCalledWith('conversation:conv-1');
+  });
+
+  it('isUserInConversationRoom fails open (false) when the adapter throws', async () => {
+    gateway.server = { ...server, in: jest.fn(() => ({ fetchSockets: jest.fn(async () => { throw new Error('adapter down'); }) })) };
+    expect(await gateway.isUserInConversationRoom('user-1', 'conv-1')).toBe(false);
+  });
 });

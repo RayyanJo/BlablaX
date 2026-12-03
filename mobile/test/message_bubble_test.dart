@@ -8,13 +8,14 @@ Message _message({
   List<MessageReaction> reactions = const <MessageReaction>[],
   DateTime? editedAt,
   QuotedMessage? replyTo,
+  String text = 'hello',
 }) {
   return Message(
     id: 'm1',
     conversationId: 'c1',
     senderId: 'u2',
     type: MessageType.text,
-    text: 'hello',
+    text: text,
     createdAt: DateTime(2026, 12, 2, 10, 0),
     reactions: reactions,
     editedAt: editedAt,
@@ -22,18 +23,29 @@ Message _message({
   );
 }
 
-Future<void> _pumpBubble(WidgetTester tester, Message message) async {
+Future<void> _pumpBubble(
+  WidgetTester tester,
+  Message message, {
+  Locale locale = const Locale('en'),
+}) async {
   await tester.pumpWidget(
     MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      locale: const Locale('en'),
+      locale: locale,
       home: Scaffold(
         body: MessageBubble(message: message, isMine: false),
       ),
     ),
   );
   await tester.pump();
+}
+
+Finder _directionFinder(TextDirection direction) {
+  return find.byWidgetPredicate(
+    (Widget widget) =>
+        widget is Directionality && widget.textDirection == direction,
+  );
 }
 
 void main() {
@@ -129,5 +141,67 @@ void main() {
       (WidgetTester tester) async {
     await _pumpBubble(tester, _message());
     expect(find.text('Edited'), findsNothing);
+  });
+
+  group('per-message text direction (BUG B)', () {
+    testWidgets('English message is LTR even in an Arabic-locale app',
+        (WidgetTester tester) async {
+      await _pumpBubble(
+        tester,
+        _message(text: 'Hello, how are you?'),
+        locale: const Locale('ar'),
+      );
+      // Ambient is RTL; the bubble must add its own LTR direction.
+      expect(_directionFinder(TextDirection.ltr), findsOneWidget);
+    });
+
+    testWidgets('Arabic message is RTL even in an English-locale app',
+        (WidgetTester tester) async {
+      await _pumpBubble(
+        tester,
+        _message(text: 'مرحبا، كيف حالك؟'),
+        locale: const Locale('en'),
+      );
+      // Ambient is LTR; the bubble must add its own RTL direction.
+      expect(_directionFinder(TextDirection.rtl), findsOneWidget);
+    });
+
+    testWidgets('English quote is LTR while the body keeps its direction',
+        (WidgetTester tester) async {
+      await _pumpBubble(
+        tester,
+        _message(
+          text: 'hello',
+          replyTo: const QuotedMessage(
+            id: 'm0',
+            senderId: 'u1',
+            content: 'original text',
+          ),
+        ),
+        locale: const Locale('ar'),
+      );
+      // One LTR Directionality for the body, one for the quote.
+      expect(_directionFinder(TextDirection.ltr), findsNWidgets(2));
+    });
+
+    testWidgets('Arabic quote is RTL while an English body stays LTR',
+        (WidgetTester tester) async {
+      await _pumpBubble(
+        tester,
+        _message(
+          text: 'hello',
+          replyTo: const QuotedMessage(
+            id: 'm0',
+            senderId: 'u1',
+            content: 'النص الأصلي',
+          ),
+        ),
+        locale: const Locale('en'),
+      );
+      // One RTL Directionality for the quote; two LTR ones — the ambient
+      // one from MaterialApp (en locale) plus the English body.
+      expect(_directionFinder(TextDirection.rtl), findsOneWidget);
+      expect(_directionFinder(TextDirection.ltr), findsNWidgets(2));
+    });
   });
 }

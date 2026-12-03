@@ -22,8 +22,23 @@ class BlablaXApp extends ConsumerWidget {
     final Locale? localeOverride = ref.watch(localeProvider);
     return MaterialApp.router(
       routerConfig: appRouter,
-      // Root messenger key: lets the foreground push listener show a
-      // SnackBar without a BuildContext (see push_notification_service).
+      // Root overlay above the Navigator: foreground push banners are
+      // inserted here (see rootOverlayKey) so they slide in from the top
+      // over the app bar, like a system notification.
+      builder: (BuildContext context, Widget? child) {
+        return Overlay(
+          key: rootOverlayKey,
+          initialEntries: <OverlayEntry>[
+            OverlayEntry(
+              builder: (BuildContext context) =>
+                  child ?? const SizedBox.shrink(),
+            ),
+          ],
+        );
+      },
+      // Root messenger key: lets the foreground push listener reach the
+      // overlay to show a top banner without a BuildContext (see
+      // push_notification_service).
       scaffoldMessengerKey: rootScaffoldMessengerKey,
       themeMode: themeMode,
       theme: AppTheme.lightTheme,

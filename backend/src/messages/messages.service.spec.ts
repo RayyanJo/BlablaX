@@ -24,7 +24,7 @@ describe('MessagesService', () => {
 describe('MessagesService (batch A)', () => {
   async function setup() {
     const convRepo = new InMemoryConversationRepository();
-    const convs = new ConversationsService(convRepo);
+    const convs = new ConversationsService(convRepo, new InMemoryMessageRepository());
     const conv = await convs.create('u1', ConversationType.GROUP, ['u2'], 'Team');
     const repo = new InMemoryMessageRepository();
     const queue = new InMemoryOfflineQueueStore();
@@ -127,5 +127,49 @@ describe('MessagesService (batch A)', () => {
     expect(emitter.emitMessageReaction).toHaveBeenCalledWith(conv.id, m.id, [{ emoji: '🔥', count: 1, userIds: ['u2'], reactedByMe: true }]);
     await s.delete(m.id, 'u1');
     expect(emitter.emitMessageDeleted).toHaveBeenCalledWith(conv.id, m.id);
+  });
+});
+
+/** Push trigger: no notification for a recipient already viewing the conversation (2026-12-03). */
+describe('MessagesService push trigger (open-conversation suppression)', () => {
+  async function setup(roomCheck: (userId: string) => boolean | Promise<boolean>) {
+    const convs = new ConversationsService(new InMemoryConversationRepository(), new InMemoryMessageRepository());
+    const conv = await convs.create('u1', ConversationType.GROUP, ['u2', 'u3'], 'Team');
+    const emitter = {
+      emitMessage: jest.fn(), emitMessageEdited: jest.fn(), emitMessageDeleted: jest.fn(), emitMessageReaction: jest.fn(),
+      isUserInConversationRoom: jest.fn(async (userId: string) => roomCheck(userId)),
+    };
+    const notifications = { notifyNewMessage: jest.fn(async () => ({ recipients: 0, sent: 0 })) };
+    const s = new MessagesService(new InMemoryMessageRepository(), new InMemoryOfflineQueueStore(), convs, undefined, emitter as any, notifications as any);
+    return { conv, s, emitter, notifications };
+  }
+  // notifyPush is fire-and-forget from send(): give it a turn to run.
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  it('skips the push for a recipient viewing the conversation, notifies the others', async () => {
+    const { conv, s, notifications } = await setup((userId) => userId === 'u2');
+    await s.send(conv.id, 'u1', MessageType.TEXT, 'hi', undefined, undefined, ['u1', 'u2', 'u3']);
+    await flush();
+    expect(notifications.notifyNewMessage).toHaveBeenCalledTimes(1);
+    expect(notifications.notifyNewMessage).toHaveBeenCalledWith(expect.objectContaining({ recipients: ['u3'] }));
+  });
+
+  it('notifies everyone when nobody is viewing, and fails open when the room check throws', async () => {
+    const { conv, s, notifications } = await setup(() => false);
+    await s.send(conv.id, 'u1', MessageType.TEXT, 'hi', undefined, undefined, ['u1', 'u2', 'u3']);
+    await flush();
+    expect(notifications.notifyNewMessage).toHaveBeenCalledWith(expect.objectContaining({ recipients: ['u2', 'u3'] }));
+
+    const failing = await setup(() => { throw new Error('adapter down'); });
+    await failing.s.send(failing.conv.id, 'u1', MessageType.TEXT, 'hi', undefined, undefined, ['u1', 'u2', 'u3']);
+    await flush();
+    expect(failing.notifications.notifyNewMessage).toHaveBeenCalledWith(expect.objectContaining({ recipients: ['u2', 'u3'] }));
+  });
+
+  it('sends no push at all when every recipient is viewing the conversation', async () => {
+    const { conv, s, notifications } = await setup(() => true);
+    await s.send(conv.id, 'u1', MessageType.TEXT, 'hi', undefined, undefined, ['u1', 'u2', 'u3']);
+    await flush();
+    expect(notifications.notifyNewMessage).not.toHaveBeenCalled();
   });
 });

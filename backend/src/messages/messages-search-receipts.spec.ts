@@ -21,7 +21,7 @@ describe('MessagesService search + receipts', () => {
   let convB: string;
 
   beforeEach(async () => {
-    convs = new ConversationsService(new InMemoryConversationRepository());
+    convs = new ConversationsService(new InMemoryConversationRepository(), new InMemoryMessageRepository());
     msgs = new MessagesService(new InMemoryMessageRepository(), new InMemoryOfflineQueueStore(), convs);
     // convA: u1 + u2. convB: u1 + u3. Both contain the word "pineapple".
     convA = (await convs.create('u1', ConversationType.GROUP, ['u2'], 'A')).id;

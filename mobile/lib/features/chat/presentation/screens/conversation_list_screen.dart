@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/arabic_normalize.dart';
+import 'package:blablax/core/utils/text_direction.dart';
+import 'package:blablax/core/utils/time_format.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/models/message.dart';
@@ -170,7 +172,8 @@ class _ConversationListScreenState
     final DateTime now = DateTime.now();
     final Duration diff = now.difference(updatedAt);
     if (diff.inDays == 0) {
-      return '${updatedAt.hour.toString().padLeft(2, '0')}:${updatedAt.minute.toString().padLeft(2, '0')}';
+      // Local time, not server (UTC) time.
+      return formatTimeOfDay(updatedAt);
     }
     if (diff.inDays < 7) {
       const List<String> days = <String>[
@@ -328,17 +331,24 @@ class _ConversationListScreenState
                                 : FontWeight.w600,
                           ),
                         ),
-                        subtitle: Text(
-                          last?.text ?? 'No messages yet',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: conversation.unreadCount > 0
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: conversation.unreadCount > 0
-                                ? Theme.of(context).colorScheme.onSurface
-                                : null,
+                        // Last-message preview in its own direction
+                        // (first strong character), so an English preview
+                        // in an Arabic-locale app reads left-to-right.
+                        subtitle: Directionality(
+                          textDirection: detectTextDirection(last?.text) ??
+                              Directionality.of(context),
+                          child: Text(
+                            last?.text ?? 'No messages yet',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: conversation.unreadCount > 0
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: conversation.unreadCount > 0
+                                  ? Theme.of(context).colorScheme.onSurface
+                                  : null,
+                            ),
                           ),
                         ),
                         trailing: Column(
@@ -455,10 +465,14 @@ class _SearchSuggestions extends StatelessWidget {
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.chat_bubble_outline),
-                      title: Text(
-                        m.text ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      title: Directionality(
+                        textDirection: detectTextDirection(m.text) ??
+                            Directionality.of(context),
+                        child: Text(
+                          m.text ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                       onTap: () => onResultTap(m),
                     ),

@@ -73,6 +73,13 @@ export interface MessageRepository {
   create(input: { conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; replyToId?: string }): Promise<Message>;
   findById(id: string): Promise<Message | undefined>;
   list(conversationId: string, limit: number): Promise<Message[]>;
+  /**
+   * Latest NON-deleted message per conversation id. Conversations with
+   * no surviving message are absent from the map — the caller renders
+   * `lastMessage: null` for those. Used by the conversation list so
+   * each tile can show a preview + time without an N+1 history fetch.
+   */
+  latestForConversations(conversationIds: string[]): Promise<Map<string, Message>>;
   updateContent(id: string, content: string): Promise<Message | undefined>;
   softDelete(id: string): Promise<Message | undefined>;
   addReader(id: string, userId: string): Promise<Message | undefined>;

@@ -22,4 +22,13 @@ export interface RealtimeEmitter {
   emitMessageDeleted(conversationId: string, messageId: string): void;
   /** `message:reaction` — payload {conversationId, messageId, reactions}. */
   emitMessageReaction(conversationId: string, messageId: string, reactions: unknown): void;
+  /**
+   * True when the user currently has a socket in the conversation's
+   * room (`conversation:<id>`) — i.e. the chat is open on one of their
+   * devices and the message is already visible live. The push trigger
+   * uses this to skip a push the user would already see. Fail-open:
+   * false on any error, so a room lookup failure never suppresses a
+   * push (the user is notified exactly as before).
+   */
+  isUserInConversationRoom(userId: string, conversationId: string): Promise<boolean>;
 }

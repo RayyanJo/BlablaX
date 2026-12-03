@@ -221,6 +221,21 @@ export class PgMessageRepository implements MessageRepository {
     );
     return rows.map(toMessage);
   }
+  async latestForConversations(conversationIds: string[]): Promise<Map<string, Message>> {
+    const out = new Map<string, Message>();
+    if (conversationIds.length === 0) return out;
+    // DISTINCT ON keeps one row per conversation: the newest surviving
+    // message (deleted_at IS NULL skips silent-deleted rows, so the
+    // previous non-deleted message is the preview instead).
+    const { rows } = await this.pool.query(
+      `SELECT DISTINCT ON (conversation_id) * FROM messages
+        WHERE conversation_id = ANY($1) AND deleted_at IS NULL
+        ORDER BY conversation_id, created_at DESC, id DESC`,
+      [conversationIds],
+    );
+    for (const row of rows as any[]) out.set(row.conversation_id, toMessage(row));
+    return out;
+  }
   async updateContent(id: string, content: string): Promise<Message | undefined> {
     const { rows } = await this.pool.query('UPDATE messages SET content = $1, edited_at = now() WHERE id = $2 RETURNING *', [content, id]);
     return rows[0] ? toMessage(rows[0]) : undefined;

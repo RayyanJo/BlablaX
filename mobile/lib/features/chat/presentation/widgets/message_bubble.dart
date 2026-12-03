@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
+import 'package:blablax/core/utils/text_direction.dart';
+import 'package:blablax/core/utils/time_format.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import '../../../ai/data/transcription_service.dart';
 import '../../data/models/message.dart';
@@ -73,11 +75,7 @@ class MessageBubble extends StatelessWidget {
   /// the action (e.g. when there is no audio source to transcribe).
   final VoidCallback? onTranscribe;
 
-  String _timeLabel(DateTime createdAt) {
-    final int hour = createdAt.hour;
-    final int minute = createdAt.minute;
-    return '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
-  }
+  String _timeLabel(DateTime createdAt) => formatTimeOfDay(createdAt);
 
   Widget _statusIcon(BuildContext context) {
     if (!isMine) return const SizedBox.shrink();
@@ -124,8 +122,8 @@ class MessageBubble extends StatelessWidget {
                   : Theme.of(context).colorScheme.onSurface)
               .withOpacity(0.12),
           borderRadius: BorderRadius.circular(BlablaXRadius.sm),
-          border: Border(
-            left: BorderSide(
+          border: BorderDirectional(
+            start: BorderSide(
               color: isMine
                   ? Colors.white.withOpacity(0.7)
                   : BlablaXColors.teal,
@@ -149,17 +147,23 @@ class MessageBubble extends StatelessWidget {
                   ),
             ),
             if (content.isNotEmpty)
-              Text(
-                content,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: isMine
-                          ? Colors.white.withOpacity(0.85)
-                          : Theme.of(context)
-                              .colorScheme
-                              .onSurfaceVariant,
-                    ),
+              // Per-message direction: an English quote in an Arabic-locale
+              // app reads left-to-right, an Arabic one right-to-left.
+              Directionality(
+                textDirection: detectTextDirection(content) ??
+                    Directionality.of(context),
+                child: Text(
+                  content,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: isMine
+                            ? Colors.white.withOpacity(0.85)
+                            : Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                      ),
+                ),
               ),
           ],
         ),
@@ -255,7 +259,7 @@ class MessageBubble extends StatelessWidget {
             const Icon(Icons.play_circle_outline),
             const SizedBox(width: 8),
             Flexible(
-              child: Text(message.text ?? 'Video message'),
+              child: _DirectionalText(message.text ?? 'Video message'),
             ),
           ],
         );
@@ -266,7 +270,7 @@ class MessageBubble extends StatelessWidget {
             const Icon(Icons.insert_drive_file_outlined),
             const SizedBox(width: 8),
             Flexible(
-              child: Text(message.text ?? 'File attachment'),
+              child: _DirectionalText(message.text ?? 'File attachment'),
             ),
           ],
         );
@@ -288,7 +292,7 @@ class MessageBubble extends StatelessWidget {
           textAlign: TextAlign.center,
         );
       case MessageType.text:
-        return Text(message.text ?? '');
+        return _DirectionalText(message.text ?? '');
     }
   }
 
@@ -426,6 +430,26 @@ class MessageBubble extends StatelessWidget {
         ),
         ),
       ),
+    );
+  }
+}
+
+/// Message text in its own direction: the first strong character decides
+/// (Latin => LTR, Arabic/Hebrew => RTL), so an English message in an
+/// Arabic-locale app reads left-to-right instead of inheriting RTL.
+/// Falls back to the ambient direction when the text has no strong
+/// character (empty, digits only, emoji only).
+class _DirectionalText extends StatelessWidget {
+  const _DirectionalText(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection:
+          detectTextDirection(text) ?? Directionality.of(context),
+      child: Text(text),
     );
   }
 }

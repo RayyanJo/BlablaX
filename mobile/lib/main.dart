@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app.dart';
 import 'core/notifications/push_notification_service.dart';
+import 'core/router/app_router.dart';
 import 'features/ai/data/transcription_service.dart';
 import 'features/settings/presentation/screens/settings_screen.dart';
 import 'features/settings/presentation/transcription_settings.dart';
@@ -45,6 +46,11 @@ Future<void> main() async {
   } catch (_) {
     // Defaults stand: transcription prefs are not critical to startup.
   }
+  // Tapping a foreground push banner opens its conversation (a banner
+  // without a conversation id just dismisses). Wired here so the
+  // notification service stays decoupled from the router.
+  PushNotificationService.onOpenConversation =
+      (String conversationId) => appRouter.push('/chat/$conversationId');
   runApp(
     ProviderScope(
       overrides: <Override>[
