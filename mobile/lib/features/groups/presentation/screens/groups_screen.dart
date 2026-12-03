@@ -31,7 +31,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
               );
       await ref.read(conversationsProvider.notifier).refresh();
       if (!mounted) return;
-      context.go('/chat/${created.id}');
+      context.push('/chat/${created.id}');
     } on AppException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -111,7 +111,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                   trailing: group.isMuted
                       ? const Icon(Icons.volume_off_outlined)
                       : null,
-                  onTap: () => context.go('/groups/${group.id}'),
+                  onTap: () => context.push('/groups/${group.id}'),
                 );
               },
             ),

@@ -1,7 +1,9 @@
 import 'package:dio/dio.dart';
 
+import '../router/auth_state.dart';
 import '../storage/secure_storage_service.dart';
 import 'retry_interceptor.dart';
+import 'token_refresh.dart';
 
 /// Dio pointed at the BlablaX backend.
 ///
@@ -44,6 +46,39 @@ Dio buildLiveDio({SecureStorageService? secureStorage}) {
           options.headers['Authorization'] = 'Bearer $token';
         }
         handler.next(options);
+      },
+      onError: (error, handler) async {
+        if (error.response?.statusCode != 401) {
+          handler.next(error);
+          return;
+        }
+        final RequestOptions request = error.requestOptions;
+        // Never refresh for the refresh call itself, and never retry a
+        // request twice — both would loop or replay a revoked session.
+        if (request.path.endsWith('/auth/refresh') ||
+            request.extra['blablax_retried'] == true) {
+          handler.next(error);
+          return;
+        }
+        final String? newToken =
+            await TokenRefresh.refresh(storage: storage, dio: dio);
+        if (newToken == null) {
+          // Session is unrecoverable: drop the credentials and let the
+          // router (listening on authState) send the user to login.
+          await storage.clearAuth();
+          authState.value = false;
+          handler.next(error);
+          return;
+        }
+        request.headers['Authorization'] = 'Bearer $newToken';
+        request.extra['blablax_retried'] = true;
+        try {
+          final Response<dynamic> response =
+              await dio.fetch<dynamic>(request);
+          handler.resolve(response);
+        } on DioException catch (e) {
+          handler.next(e);
+        }
       },
     ),
   );

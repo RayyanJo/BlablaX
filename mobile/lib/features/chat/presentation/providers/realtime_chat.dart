@@ -39,6 +39,11 @@ class RealtimeChatService {
 
   bool _subscribed = false;
   String? _openConversationId;
+
+  /// The conversation whose room the socket has joined on the *current*
+  /// connection. Socket.IO rooms are per-connection: a reconnect drops
+  /// membership, so the room must be re-joined on every connect.
+  String? _joinedConversationId;
   String _currentUserId = '';
 
   /// Timers that clear a typing user after 5 s without a refresh,
@@ -62,13 +67,38 @@ class RealtimeChatService {
     _socket.connectionState.listen((SocketConnectionState state) {
       _ref.read(socketConnectedProvider.notifier).state =
           state == SocketConnectionState.connected;
+      if (state == SocketConnectionState.connected) {
+        // (Re-)join the open room: rooms are per-connection, so a
+        // reconnect silently drops membership otherwise.
+        _emitJoin();
+      } else {
+        _joinedConversationId = null;
+      }
     });
     _socket.on('message:new', _onMessageNew);
     _socket.on('message:edited', _onMessageEdited);
     _socket.on('message:deleted', _onMessageDeleted);
     _socket.on('message:reaction', _onMessageReaction);
+    _socket.on('messages:offline', _onMessagesOffline);
     _socket.on('typing', _onTyping);
     _socket.on('presence', _onPresence);
+  }
+
+  /// Joins the open conversation's room on the current connection
+  /// (`conversation:join`). No-op when nothing is open, the socket is
+  /// not connected yet, or this connection already joined it.
+  void _emitJoin() {
+    final String? conversationId = _openConversationId;
+    if (conversationId == null ||
+        !_socket.isConnected ||
+        _joinedConversationId == conversationId) {
+      return;
+    }
+    _socket.emit(
+      'conversation:join',
+      <String, dynamic>{'conversationId': conversationId},
+    );
+    _joinedConversationId = conversationId;
   }
 
   /// Marks a conversation as open (and connects the socket). Call from
@@ -80,11 +110,15 @@ class RealtimeChatService {
     _openConversationId = conversationId;
     _currentUserId = currentUserId;
     await ensureConnected();
+    // Join immediately when already connected; otherwise the connect
+    // listener above joins as soon as the handshake completes.
+    _emitJoin();
   }
 
   void closeConversation(String conversationId) {
     if (_openConversationId == conversationId) {
       _openConversationId = null;
+      _joinedConversationId = null;
       sendTyping(conversationId, false);
     }
     _typingIdleTimer?.cancel();
@@ -206,6 +240,25 @@ class RealtimeChatService {
           messageId,
           parseReactions(map['reactions']),
         );
+  }
+
+  /// Queued messages drained by the server on (re)connect
+  /// (`messages:offline`, a list of message JSON). Each one goes through
+  /// the same path as a live `message:new` — deduped by id, and the
+  /// conversation preview updates — so messages sent while this client
+  /// was disconnected still land in the right chats.
+  void _onMessagesOffline(dynamic data) {
+    final List<dynamic>? list = data is List<dynamic>
+        ? data
+        : (data is Map ? <dynamic>[data] : null);
+    if (list == null) return;
+    for (final dynamic item in list) {
+      final Message? message = _messageFrom(item);
+      if (message == null) continue;
+      _ref
+          .read(messagesProvider(message.conversationId).notifier)
+          .applyRealtimeNew(message);
+    }
   }
 
   void _onTyping(dynamic data) {

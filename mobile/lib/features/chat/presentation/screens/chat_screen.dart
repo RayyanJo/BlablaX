@@ -19,6 +19,7 @@ import '../providers/realtime_chat.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/offline_banner.dart';
 import '../widgets/typing_indicator.dart';
+import '../widgets/voice_note_bubble.dart';
 
 /// Fixed emoji set for the long-press reaction picker.
 const List<String> kReactionEmojis = <String>[
@@ -52,11 +53,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// Voice recording (Council proposal 3, prerequisite step): `record`
   /// captures to a temp file on this device; playback uses `just_audio`
-  /// (see VoiceNoteBubble). The file is sent as the message's media
-  /// reference — see ChatNotifier.sendVoice for the cross-device limit.
+  /// (see VoiceNoteBubble). Stopping a recording does NOT send it: the
+  /// file becomes a draft ([_draftVoicePath]) shown in a review bar
+  /// where the user can listen, send it explicitly, or delete it. Only
+  /// an explicit Send hands the file to ChatNotifier.sendVoice — see
+  /// ChatNotifier.sendVoice for the cross-device limit.
   final AudioRecorder _recorder = AudioRecorder();
   Timer? _recordTimer;
   int _recordSeconds = 0;
+
+  /// Finished recording awaiting review (path + length). Null while
+  /// recording or when no draft exists; the review bar replaces the
+  /// composer while set.
+  String? _draftVoicePath;
+  int _draftVoiceSeconds = 0;
+
+  /// Whether the draft is playing back in the review bar.
+  bool _isReviewPlaying = false;
 
   /// Voice-note transcripts by message id (Council proposal 3).
   final Map<String, TranscriptionResult> _transcripts =
@@ -106,6 +119,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _messageController.removeListener(_onComposerChanged);
     ref.read(realtimeChatProvider).closeConversation(_conversationId);
     _recordTimer?.cancel();
+    // A draft left unreviewed is discarded with its temp file.
+    final String? draftPath = _draftVoicePath;
+    if (draftPath != null) _deleteTempFile(draftPath);
     _recorder.dispose();
     _messageController.dispose();
     _scrollController.dispose();
@@ -173,13 +189,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  /// Tap the mic to start recording; tap again to stop and send.
-  /// Short recordings (< 1 s) are discarded. Microphone denial and
-  /// recorder errors surface as a snackbar — recording never pretends
-  /// to have captured audio it did not.
+  /// Tap the mic to start recording; tap again to stop and review.
+  /// Stopping never sends: the recording becomes a draft with playback,
+  /// Send and Delete. Short recordings (< 1 s) are discarded.
+  /// Microphone denial and recorder errors surface as a snackbar —
+  /// recording never pretends to have captured audio it did not.
   Future<void> _toggleRecording() async {
     if (_isRecording) {
-      await _stopRecordingAndSend();
+      await _stopRecording();
       return;
     }
     try {
@@ -218,22 +235,47 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
-  Future<void> _stopRecordingAndSend() async {
+  /// Stops the recorder and parks the file as a review draft. Nothing
+  /// is sent here — the user sends explicitly from the review bar, or
+  /// deletes the draft. A too-short recording is discarded (file
+  /// deleted) instead of becoming a draft.
+  Future<void> _stopRecording() async {
     _recordTimer?.cancel();
     final int seconds = _recordSeconds;
     setState(() => _isRecording = false);
+    final String? path = await _recorder.stop();
+    if (path == null || path.isEmpty) return;
+    if (seconds < 1) {
+      _deleteTempFile(path);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Recording too short — discarded.'),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _draftVoicePath = path;
+      _draftVoiceSeconds = seconds;
+      _isReviewPlaying = false;
+    });
+  }
+
+  /// Sends the reviewed draft. The draft clears immediately (the
+  /// optimistic bubble appears in the chat); a send failure leaves the
+  /// failed bubble with its own Retry button, so the draft is not kept
+  /// around to be sent twice.
+  Future<void> _sendDraftVoice() async {
+    final String? path = _draftVoicePath;
+    final int seconds = _draftVoiceSeconds;
+    if (path == null || path.isEmpty) return;
+    setState(() {
+      _draftVoicePath = null;
+      _draftVoiceSeconds = 0;
+      _isReviewPlaying = false;
+    });
     try {
-      final String? path = await _recorder.stop();
-      if (path == null || path.isEmpty) return;
-      if (seconds < 1) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Recording too short — discarded.'),
-          ),
-        );
-        return;
-      }
       final String currentUserId =
           ref.read(authProvider).user?.id ?? '';
       await ref
@@ -249,6 +291,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         SnackBar(content: Text('Voice note failed to send: ${e.message}')),
       );
     }
+  }
+
+  /// Discards the review draft and deletes its temp file.
+  void _discardDraftVoice() {
+    final String? path = _draftVoicePath;
+    setState(() {
+      _draftVoicePath = null;
+      _draftVoiceSeconds = 0;
+      _isReviewPlaying = false;
+    });
+    if (path != null && path.isNotEmpty) _deleteTempFile(path);
+  }
+
+  /// Best-effort delete of a temp recording; failures are ignored —
+  /// the file lives in the system temp dir and the OS reclaims it.
+  void _deleteTempFile(String path) {
+    unawaited(File(path).delete().catchError((Object _) => File(path)));
   }
 
   /// Fetch a transcript for a voice note via POST /ai/transcribe, in
@@ -801,15 +860,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 });
               },
             ),
-          _InputBar(
-            controller: _messageController,
-            isRecording: _isRecording,
-            recordSeconds: _recordSeconds,
-            onSend: _send,
-            onAttach: _attach,
-            onCamera: _openCamera,
-            onToggleRecording: _toggleRecording,
-          ),
+          // A finished recording replaces the composer with a review
+          // bar (listen / Send / Delete) until it is sent or discarded.
+          if (_draftVoicePath != null)
+            VoiceReviewBar(
+              audioPath: _draftVoicePath!,
+              durationSeconds: _draftVoiceSeconds,
+              isPlaying: _isReviewPlaying,
+              onPlay: () =>
+                  setState(() => _isReviewPlaying = !_isReviewPlaying),
+              onSend: _sendDraftVoice,
+              onDelete: _discardDraftVoice,
+            )
+          else
+            _InputBar(
+              controller: _messageController,
+              isRecording: _isRecording,
+              recordSeconds: _recordSeconds,
+              onSend: _send,
+              onAttach: _attach,
+              onCamera: _openCamera,
+              onToggleRecording: _toggleRecording,
+            ),
         ],
       ),
     );
@@ -901,7 +973,7 @@ class _InputBar extends StatelessWidget {
   String get _recordLabel {
     final int minutes = recordSeconds ~/ 60;
     final int seconds = recordSeconds % 60;
-    return 'Recording $minutes:${seconds.toString().padLeft(2, '0')} — tap stop to send';
+    return 'Recording $minutes:${seconds.toString().padLeft(2, '0')} — tap stop to review';
   }
 
   @override
@@ -945,8 +1017,15 @@ class _InputBar extends StatelessWidget {
                     Expanded(
                       child: TextField(
                         controller: controller,
-                        textInputAction: TextInputAction.send,
-                        onSubmitted: (_) => onSend(),
+                        // Auto-expanding composer: a single-line field
+                        // clipped long messages so the user could not see
+                        // what they were typing. Grows to 5 lines, then
+                        // scrolls internally; Enter inserts a newline and
+                        // sending stays on the send button.
+                        minLines: 1,
+                        maxLines: 5,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: TextInputAction.newline,
                         decoration: InputDecoration(
                           hintText:
                               isRecording ? _recordLabel : 'Message',
@@ -979,6 +1058,92 @@ class _InputBar extends StatelessWidget {
             GradientActionButton(
               icon: Icons.send_rounded,
               tooltip: 'Send',
+              size: 52,
+              onPressed: onSend,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Review bar for a finished voice recording, shown in place of the
+/// composer until the draft is sent or deleted. Playback reuses
+/// [VoiceNoteBubble] (same player/progress as a sent voice note); the
+/// parent owns the playing flag so only one note plays at a time.
+/// Public (not private like [_InputBar]) so widget tests can pump it.
+class VoiceReviewBar extends StatelessWidget {
+  const VoiceReviewBar({
+    required this.audioPath,
+    required this.durationSeconds,
+    required this.isPlaying,
+    required this.onPlay,
+    required this.onSend,
+    required this.onDelete,
+    super.key,
+  });
+
+  final String audioPath;
+  final int durationSeconds;
+  final bool isPlaying;
+  final VoidCallback onPlay;
+  final VoidCallback onSend;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          BlablaXSpace.md,
+          BlablaXSpace.xs,
+          BlablaXSpace.md,
+          BlablaXSpace.sm,
+        ),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: (isDark
+                          ? BlablaXColors.surfaceElevatedDark
+                          : BlablaXColors.surfaceLight)
+                      .withOpacity(0.9),
+                  borderRadius: BlablaXRadius.pillRadius,
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                  ),
+                  boxShadow: BlablaXShadows.card(isDark: isDark),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: BlablaXSpace.sm,
+                    vertical: BlablaXSpace.xs,
+                  ),
+                  child: VoiceNoteBubble(
+                    durationSeconds: durationSeconds,
+                    isPlaying: isPlaying,
+                    onPlay: onPlay,
+                    audioSource: audioPath,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: BlablaXSpace.sm),
+            IconButton(
+              icon: Icon(
+                Icons.delete_outline,
+                color: Theme.of(context).colorScheme.error,
+              ),
+              tooltip: 'Delete voice note',
+              onPressed: onDelete,
+            ),
+            const SizedBox(width: BlablaXSpace.xs),
+            GradientActionButton(
+              icon: Icons.send_rounded,
+              tooltip: 'Send voice note',
               size: 52,
               onPressed: onSend,
             ),

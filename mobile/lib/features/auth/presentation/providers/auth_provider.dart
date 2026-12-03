@@ -8,7 +8,7 @@ import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/network/live_dio.dart';
 import 'package:blablax/core/notifications/push_notification_service.dart';
 import 'package:blablax/core/storage/secure_storage_service.dart';
-import 'package:blablax/core/router/app_router.dart' show authState;
+import 'package:blablax/core/router/auth_state.dart';
 import '../../data/models/auth_models.dart';
 import '../../data/repositories/auth_repository.dart';
 

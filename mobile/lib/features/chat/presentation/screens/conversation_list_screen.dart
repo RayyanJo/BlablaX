@@ -239,7 +239,7 @@ class _ConversationListScreenState
             onSuggestionTap: _applySuggestion,
             onResultTap: (Message message) {
               _saveRecentSearch(_query);
-              context.go('/chat/${message.conversationId}');
+              context.push('/chat/${message.conversationId}');
             },
           ),
           Expanded(
@@ -364,7 +364,7 @@ class _ConversationListScreenState
                           ],
                         ),
                         onTap: () =>
-                            context.go('/chat/${conversation.id}'),
+                            context.push('/chat/${conversation.id}'),
                       );
                     },
                   );

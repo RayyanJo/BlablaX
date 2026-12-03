@@ -156,7 +156,7 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
               ListTile(
                 leading: const Icon(Icons.chat_outlined),
                 title: const Text('Open chat'),
-                onTap: () => context.go('/chat/${group.id}'),
+                onTap: () => context.push('/chat/${group.id}'),
               ),
               ListTile(
                 leading: const Icon(Icons.person_add_outlined),

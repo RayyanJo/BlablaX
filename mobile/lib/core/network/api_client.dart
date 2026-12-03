@@ -2,8 +2,10 @@ import 'package:dio/dio.dart';
 
 import '../constants/app_constants.dart';
 import '../errors/app_exceptions.dart';
+import '../router/auth_state.dart';
 import '../storage/secure_storage_service.dart';
 import 'retry_interceptor.dart';
+import 'token_refresh.dart';
 
 /// Dio HTTP client for the BlablaX API.
 ///
@@ -38,22 +40,37 @@ class ApiClient {
         },
         onError: (error, handler) async {
           if (error.response?.statusCode == 401) {
-            // TODO: Attempt a refresh-token flow here, and only if that
-            // fails clear the token and route to /login. For now, clear
-            // the stored credentials so a stale session cannot loop.
-            // TODO: Navigate to the login route via the router's authState
-            // (set authState.value = false in app_router.dart).
-            await _secureStorage.clearAuth();
-            handler.reject(
-              DioException(
-                requestOptions: error.requestOptions,
-                response: error.response,
-                error: const UnauthorizedException(
-                  'Your session has expired. Please log in again.',
-                  code: 'unauthorized',
-                ),
-              ),
+            final RequestOptions request = error.requestOptions;
+            // Never refresh for the refresh call itself, and never retry
+            // a request twice — both would loop or replay a revoked
+            // session. In those cases the session is unrecoverable.
+            if (request.path.endsWith('/auth/refresh') ||
+                request.extra['blablax_retried'] == true) {
+              await _secureStorage.clearAuth();
+              authState.value = false;
+              handler.reject(_unauthorized(error));
+              return;
+            }
+            final String? newToken = await TokenRefresh.refresh(
+              storage: _secureStorage,
+              dio: _dio,
             );
+            if (newToken != null) {
+              request.headers['Authorization'] = 'Bearer $newToken';
+              request.extra['blablax_retried'] = true;
+              try {
+                handler.resolve(await _dio.fetch<dynamic>(request));
+              } on DioException catch (e) {
+                handler.next(e);
+              }
+              return;
+            }
+            await _secureStorage.clearAuth();
+            // Flip the router state so the user is sent to login; the
+            // stored credentials are already gone, so a stale session
+            // cannot loop.
+            authState.value = false;
+            handler.reject(_unauthorized(error));
             return;
           }
           handler.next(error);
@@ -69,6 +86,19 @@ class ApiClient {
   final SecureStorageService _secureStorage;
 
   Dio get dio => _dio;
+
+  /// Rejects with the same "session expired" error the old 401 path
+  /// produced, so callers see no behaviour change when a refresh fails.
+  DioException _unauthorized(DioException error) {
+    return DioException(
+      requestOptions: error.requestOptions,
+      response: error.response,
+      error: const UnauthorizedException(
+        'Your session has expired. Please log in again.',
+        code: 'unauthorized',
+      ),
+    );
+  }
 
   Future<Response<T>> get<T>(String path,
           {Map<String, dynamic>? queryParameters}) async {

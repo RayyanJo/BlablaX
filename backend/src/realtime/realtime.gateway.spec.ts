@@ -48,12 +48,14 @@ describe('RealtimeGateway (class + stores)', () => {
   let presence: InMemoryPresenceStore;
   let server: any;
   let messages: any;
+  let conversations: any;
   let jwt: any;
 
   beforeEach(() => {
     presence = new InMemoryPresenceStore();
     server = makeServer();
     messages = { drainOfflineQueue: jest.fn(async () => []) };
+    conversations = { isParticipant: jest.fn(async () => true) };
     jwt = {
       verify: jest.fn((token: string) => {
         if (token === 'valid-token') return { sub: 'user-1' };
@@ -61,7 +63,7 @@ describe('RealtimeGateway (class + stores)', () => {
       }),
     };
     const config = { get: (k: string) => (k === 'jwt.accessSecret' ? 'test-secret' : undefined) };
-    gateway = new RealtimeGateway(jwt as unknown as JwtService, config as unknown as ConfigService, messages, presence);
+    gateway = new RealtimeGateway(jwt as unknown as JwtService, config as unknown as ConfigService, messages, presence, conversations);
     gateway.server = server;
   });
 
@@ -104,7 +106,7 @@ describe('RealtimeGateway (class + stores)', () => {
 
   it('still connects when presence marking fails (logged, not faked)', async () => {
     const failingPresence = { markOnline: jest.fn(async () => { throw new Error('redis down'); }), markOffline: jest.fn(), isOnline: jest.fn(async () => false), listOnline: jest.fn(async () => []) };
-    const g = new RealtimeGateway(jwt as unknown as JwtService, { get: () => 'test-secret' } as unknown as ConfigService, messages, failingPresence as any);
+    const g = new RealtimeGateway(jwt as unknown as JwtService, { get: () => 'test-secret' } as unknown as ConfigService, messages, failingPresence as any, conversations);
     g.server = server;
     const client = makeSocket();
     await gateway.handleConnection(client); // sanity: baseline still works
@@ -120,20 +122,47 @@ describe('RealtimeGateway (class + stores)', () => {
     expect(await presence.isOnline('user-1')).toBe(true);
   });
 
-  it('joins a conversation room and returns the room', () => {
+  it('joins a conversation room and returns the room', async () => {
     const client = makeSocket();
     client.data.userId = 'user-1';
-    const res = gateway.join(client, { conversationId: 'conv-1' });
+    const res = await gateway.join(client, { conversationId: 'conv-1' });
+    expect(conversations.isParticipant).toHaveBeenCalledWith('conv-1', 'user-1');
     expect(client.join).toHaveBeenCalledWith('conversation:conv-1');
     expect(res).toEqual({ ok: true, room: 'conv-1' });
   });
 
-  it('broadcasts typing to the room only, with the sender id', () => {
+  it('refuses to join a room for a non-participant (fail closed)', async () => {
+    conversations.isParticipant = jest.fn(async () => false);
     const client = makeSocket();
     client.data.userId = 'user-1';
-    gateway.typing(client, { conversationId: 'conv-1', typing: true });
+    const res = await gateway.join(client, { conversationId: 'conv-1' });
+    expect(client.join).not.toHaveBeenCalled();
+    expect(res).toEqual({ ok: false, error: 'Not a participant' });
+  });
+
+  it('refuses to join when membership cannot be verified', async () => {
+    conversations.isParticipant = jest.fn(async () => { throw new Error('store down'); });
+    const client = makeSocket();
+    client.data.userId = 'user-1';
+    const res = await gateway.join(client, { conversationId: 'conv-1' });
+    expect(client.join).not.toHaveBeenCalled();
+    expect(res).toEqual({ ok: false, error: 'Could not verify membership' });
+  });
+
+  it('broadcasts typing to the room only, with the sender id', async () => {
+    const client = makeSocket();
+    client.data.userId = 'user-1';
+    await gateway.typing(client, { conversationId: 'conv-1', typing: true });
     expect(client.to).toHaveBeenCalledWith('conversation:conv-1');
     expect(client._toTarget.emit).toHaveBeenCalledWith('typing', { userId: 'user-1', typing: true });
+  });
+
+  it('does not broadcast typing from a non-participant', async () => {
+    conversations.isParticipant = jest.fn(async () => false);
+    const client = makeSocket();
+    client.data.userId = 'user-1';
+    await gateway.typing(client, { conversationId: 'conv-1', typing: true });
+    expect(client.to).not.toHaveBeenCalled();
   });
 
   it('emitMessage fans out to the conversation room', () => {

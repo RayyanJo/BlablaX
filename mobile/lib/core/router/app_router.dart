@@ -18,16 +18,7 @@ import '../../features/groups/presentation/screens/group_detail_screen.dart';
 import '../../features/groups/presentation/screens/groups_screen.dart';
 import '../../features/settings/presentation/screens/settings_screen.dart';
 
-/// Simple, self-contained auth state for routing.
-///
-/// TODO: Wire this to AuthNotifier / AuthState in
-/// `lib/features/auth/presentation/providers/auth_provider.dart` once that
-/// file exists (owned by the auth agent). Until then this [ValueNotifier]
-/// is the single source the router listens to; set
-/// `authState.value = true` after a successful login and `false` on logout.
-/// Keeping it local here avoids a compile dependency on a file that does
-/// not exist yet in this scaffold.
-final ValueNotifier<bool> authState = ValueNotifier<bool>(false);
+import 'auth_state.dart';
 
 const _publicRoutes = ['/login', '/register', '/2fa'];
 

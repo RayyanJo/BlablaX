@@ -5,6 +5,7 @@ import { Server, Socket } from 'socket.io';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { MessagesService } from '../messages/messages.service';
+import { ConversationsService } from '../conversations/conversations.service';
 import { PRESENCE_STORE } from '../database/repositories';
 import type { PresenceStore } from '../database/presence-store';
 import type { RealtimeEmitter } from './realtime-emitter';
@@ -40,6 +41,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     // which this gateway provides — both sides of the cycle are deferred.
     @Inject(forwardRef(() => MessagesService)) private readonly messages: MessagesService,
     @Inject(PRESENCE_STORE) private readonly presence: PresenceStore,
+    private readonly conversations: ConversationsService,
   ) {}
   /**
    * Handshake auth (Phase 9–10): the JWT is verified in a Socket.IO
@@ -81,8 +83,46 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     try { online = await this.presence.isOnline(userId); } catch (err) { this.logger.warn(`presence isOnline failed for ${userId}: ${(err as Error).message}`); }
     if (!online) this.server.emit('presence', { userId, online: false });
   }
-  @SubscribeMessage('conversation:join') join(@ConnectedSocket() client: Socket, @MessageBody() data: { conversationId: string }) { client.join(`conversation:${data.conversationId}`); return { ok: true, room: data.conversationId }; }
-  @SubscribeMessage('typing') typing(@ConnectedSocket() client: Socket, @MessageBody() data: { conversationId: string; typing: boolean }) { client.to(`conversation:${data.conversationId}`).emit('typing', { userId: client.data.userId, typing: data.typing }); }
+  /**
+   * Room join, membership-checked: a socket may only join a conversation
+   * room when its authenticated user is a participant. Without this any
+   * authenticated client could join any room by id and observe its live
+   * events. A failed membership lookup also refuses the join (fail
+   * closed) rather than letting a store outage leak a room.
+   */
+  @SubscribeMessage('conversation:join') async join(@ConnectedSocket() client: Socket, @MessageBody() data: { conversationId: string }) {
+    const conversationId = data?.conversationId;
+    if (!conversationId) return { ok: false, error: 'conversationId is required' };
+    const userId: string | undefined = client.data.userId;
+    if (!userId) return { ok: false, error: 'Not authenticated' };
+    let member = false;
+    try {
+      member = await this.conversations.isParticipant(conversationId, userId);
+    } catch (err) {
+      this.logger.warn(`join membership check failed for ${conversationId}: ${(err as Error).message}`);
+      return { ok: false, error: 'Could not verify membership' };
+    }
+    if (!member) return { ok: false, error: 'Not a participant' };
+    client.join(`conversation:${conversationId}`);
+    return { ok: true, room: conversationId };
+  }
+  @SubscribeMessage('typing') async typing(@ConnectedSocket() client: Socket, @MessageBody() data: { conversationId: string; typing: boolean }) {
+    const conversationId = data?.conversationId;
+    if (!conversationId) return;
+    const userId: string | undefined = client.data.userId;
+    if (!userId) return;
+    // Same membership rule as join: only participants may broadcast
+    // typing into a room (a non-member cannot join the room to hear it,
+    // and must not be able to speak into it either).
+    let member = false;
+    try {
+      member = await this.conversations.isParticipant(conversationId, userId);
+    } catch {
+      return;
+    }
+    if (!member) return;
+    client.to(`conversation:${conversationId}`).emit('typing', { userId, typing: data.typing });
+  }
   emitMessage(conversationId: string, message: unknown) { this.server.to(`conversation:${conversationId}`).emit('message:new', message); }
   emitMessageEdited(conversationId: string, message: unknown) { this.server.to(`conversation:${conversationId}`).emit('message:edited', { conversationId, message }); }
   emitMessageDeleted(conversationId: string, messageId: string) { this.server.to(`conversation:${conversationId}`).emit('message:deleted', { conversationId, messageId }); }

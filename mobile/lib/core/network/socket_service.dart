@@ -38,17 +38,32 @@ class SocketService {
 
   /// Connects with the stored access token as auth. Safe to call twice:
   /// an already-connected socket is left alone.
+  ///
+  /// The auth is a *function*, not a snapshot: socket.io calls it on
+  /// every handshake, including automatic reconnects, so a token that
+  /// was refreshed (see [TokenRefresh]) is picked up instead of the
+  /// stale token captured when the socket was created — otherwise a
+  /// reconnect after the 15-minute access-token expiry would fail auth
+  /// forever. A storage failure resolves to an empty token; the server
+  /// then rejects the handshake and the socket reports an error.
   Future<void> connect() async {
     if (_socket?.connected ?? false) return;
     _setState(SocketConnectionState.connecting);
-    final token = await _secureStorage.readAccessToken();
     _socket = io.io(
       ApiConfig.wsUrl,
       io.OptionBuilder()
           .setTransports(['websocket'])
           .enableAutoConnect()
           .enableReconnection()
-          .setAuth({'token': token})
+          .setAuthFn((callback) async {
+            try {
+              final String? token =
+                  await _secureStorage.readAccessToken();
+              callback(<String, dynamic>{'token': token ?? ''});
+            } catch (_) {
+              callback(<String, dynamic>{'token': ''});
+            }
+          })
           .build(),
     );
     _socket!
