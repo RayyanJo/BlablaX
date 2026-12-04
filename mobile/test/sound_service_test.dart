@@ -78,6 +78,9 @@ class _FakeAuthRepository implements AuthRepository {
   @override
   Future<UserModel> updateProfile({String? displayName, String? bio}) =>
       throw UnimplementedError();
+  @override
+  Future<UserModel> setAvatar({required String mediaId}) =>
+      throw UnimplementedError();
 }
 
 void main() {

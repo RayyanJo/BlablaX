@@ -5,16 +5,21 @@
 // fresh `GET /users/me`, so the shown values are what the server stored
 // — never just a local echo.
 //
-// Profile PICTURE: there is still no media upload (the Backblaze B2 step
-// is not done yet), so the avatar's camera badge shows an honest
-// "coming soon — with photo sending" message. No image picker is wired
-// and no fake upload is pretended.
+// Profile PICTURE (batch B): the avatar's camera badge opens a
+// gallery/camera sheet; the pick is uploaded via the shared uploader
+// and set with `POST /users/me/avatar`, then the profile is re-read so
+// the avatar everywhere is the server-confirmed one.
+
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
+import 'package:blablax/features/media/presentation/providers/media_providers.dart';
+import 'package:blablax/features/media/presentation/widgets/media_pick_sheet.dart';
 import 'package:blablax/features/qr/presentation/screens/qr_scanner_screen.dart';
 import 'package:blablax/features/qr/presentation/widgets/my_qr_card.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
@@ -39,6 +44,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _loading = true;
   bool _saving = false;
   bool _filled = false;
+  bool _uploadingPhoto = false;
   String? _loadError;
 
   @override
@@ -87,11 +93,55 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     _filled = true;
   }
 
-  void _showPhotoComingSoon() {
-    final l10n = AppLocalizations.of(context);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.profilePhotoComingSoon)),
-    );
+  /// Changes the profile picture (batch B): gallery or camera pick,
+  /// upload via the shared uploader, `POST /users/me/avatar`, then a
+  /// profile re-read so the avatar is the server-confirmed one.
+  /// Failures are honest snackbars; the old picture is never replaced
+  /// locally until the server confirms.
+  Future<void> _changePhoto() async {
+    if (_uploadingPhoto) return;
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final PhotoChoice? choice = await showPhotoSheet(context);
+    if (choice == null || !mounted) return;
+    XFile? picked;
+    try {
+      picked = await ImagePicker().pickImage(
+        source: choice == PhotoChoice.camera
+            ? ImageSource.camera
+            : ImageSource.gallery,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.pickFailed)),
+      );
+      return;
+    }
+    if (picked == null || !mounted) return;
+    setState(() => _uploadingPhoto = true);
+    try {
+      final String mediaId = (await ref
+              .read(mediaUploaderProvider)
+              .uploadFile(File(picked.path)))
+          .mediaId;
+      await ref.read(authProvider.notifier).setAvatar(mediaId: mediaId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.photoUpdated)),
+      );
+    } on AppException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.photoUpdateFailed)),
+      );
+    } finally {
+      if (mounted) setState(() => _uploadingPhoto = false);
+    }
   }
 
   String? _validateName(String? value) {
@@ -198,14 +248,25 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                   child: InkWell(
                                     key: const Key('profilePhotoButton'),
                                     customBorder: const CircleBorder(),
-                                    onTap: _showPhotoComingSoon,
-                                    child: const Padding(
-                                      padding: EdgeInsets.all(8),
-                                      child: Icon(
-                                        Icons.camera_alt,
-                                        size: 18,
-                                        color: Colors.white,
-                                      ),
+                                    onTap:
+                                        _uploadingPhoto ? null : _changePhoto,
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(8),
+                                      child: _uploadingPhoto
+                                          ? const SizedBox(
+                                              width: 18,
+                                              height: 18,
+                                              child:
+                                                  CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: Colors.white,
+                                              ),
+                                            )
+                                          : const Icon(
+                                              Icons.camera_alt,
+                                              size: 18,
+                                              color: Colors.white,
+                                            ),
                                     ),
                                   ),
                                 ),

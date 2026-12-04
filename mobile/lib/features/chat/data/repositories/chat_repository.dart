@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
+import 'package:blablax/features/media/data/media_uploader.dart';
 import '../models/message.dart';
 import '../models/starred_message.dart';
 
@@ -126,15 +127,27 @@ abstract class ChatRepository {
   Future<UserPresence> getPresence(String userId);
 
   /// Requests a presigned S3 upload URL, then uploads [bytes] to it.
-  /// TODO: needs the S3 presigned upload flow from the backend
-  /// (`POST /media/presign` returns the upload URL — confirm its exact
-  /// response shape) plus the direct-to-S3 PUT. Until that is wired and
-  /// verified, this method throws [AppException] instead of pretending an
-  /// upload succeeded.
+  /// Implemented via the shared [MediaUploader] (presign → PUT →
+  /// complete). The PUT sends ONLY `Content-Type` — see
+  /// [MediaUploader] for the B2 checksum-header rule.
   Future<String> uploadMedia({
     required String filename,
     required String contentType,
     required List<int> bytes,
+  });
+
+  /// Resolves a media id to a fresh presigned GET URL
+  /// (`GET /media/:id/url`). Presigned URLs expire, so the result is
+  /// resolved when rendering and never stored.
+  Future<String> getMediaUrl(String mediaId);
+
+  /// Sets a group's picture (`POST /conversations/:id/avatar`
+  /// `{mediaId}`). Returns the updated conversation. NOTE: this path
+  /// is the batch-B contract assumption — if the backend ships a
+  /// different path, this 404s and must be corrected at integration.
+  Future<Conversation> setGroupAvatar({
+    required String conversationId,
+    required String mediaId,
   });
 }
 
@@ -468,12 +481,42 @@ class ChatRepositoryImpl implements ChatRepository {
     required String contentType,
     required List<int> bytes,
   }) async {
-    // TODO: wire the S3 presigned upload: POST /media/presign
-    // { filename, contentType, sizeBytes } -> upload URL, then PUT `bytes`
-    // to that URL and return the resulting media id/URL. The presign
-    // response shape is not confirmed yet, so this throws rather than
-    // guessing the upload URL field.
-    throw const AppException('Media upload is not implemented yet.');
+    final MediaUploadResult result =
+        await MediaUploader(_dio).uploadBytes(
+      filename: filename,
+      contentType: contentType,
+      bytes: bytes,
+    );
+    return result.mediaId;
+  }
+
+  @override
+  Future<String> getMediaUrl(String mediaId) async {
+    return MediaUploader(_dio).resolveUrl(mediaId);
+  }
+
+  @override
+  Future<Conversation> setGroupAvatar({
+    required String conversationId,
+    required String mediaId,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.post<Map<String, dynamic>>(
+        '/conversations/$conversationId/avatar',
+        data: <String, dynamic>{'mediaId': mediaId},
+      );
+      final Map<String, dynamic> data = res.data ?? <String, dynamic>{};
+      if (data['id'] == null) {
+        // The endpoint confirmed the change without returning the
+        // full conversation — re-read it so the caller gets the fresh
+        // avatarUrl instead of a fabricated one.
+        return getConversation(conversationId);
+      }
+      return Conversation.fromJson(data);
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
   }
 
   AppException _mapError(DioException e) {

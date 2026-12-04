@@ -197,5 +197,49 @@
     }
   },
   "contactsNote": "حسابات BlablaX تعتمد البريد الإلكتروني وليس أرقام الهواتف، لذا جهات الاتصال هنا هم أشخاص تراسلهم أو تضيفهم برمز QR أو بالمعرّف — ولا تتم مطابقتها أبداً من دفتر عناوين هاتفك.",
-  "addedToContacts": "تمت الإضافة إلى جهات الاتصال"
+  "addedToContacts": "تمت الإضافة إلى جهات الاتصال",
+  "attachPhoto": "صورة من المعرض",
+  "attachVideo": "فيديو من المعرض",
+  "takePhoto": "التقاط صورة",
+  "recordVideo": "تسجيل فيديو",
+  "uploading": "جارٍ الرفع…",
+  "uploadFailed": "تعذّر الرفع. حاول مجدداً.",
+  "fileTooLarge": "هذا الملف أكبر من 100 م.ب.",
+  "pickFailed": "تعذّر اختيار ذلك الملف. حاول مجدداً.",
+  "photoUpdated": "تم تحديث الصورة الشخصية",
+  "groupPhotoUpdated": "تم تحديث صورة المجموعة",
+  "photoUpdateFailed": "تعذّر تحديث الصورة. حاول مجدداً.",
+  "changeGroupPhoto": "تغيير صورة المجموعة",
+  "addCaption": "أضف تعليقاً…",
+  "storyPosted": "تم نشر الحالة",
+  "storyDeleted": "تم حذف الحالة",
+  "deleteStory": "حذف الحالة",
+  "noStories": "لا توجد حالات بعد",
+  "noStoriesHint": "شارك صورة أو فيديو يختفي بعد 24 ساعة.",
+  "yourStory": "حالتك",
+  "imageMessage": "صورة",
+  "videoMessage": "فيديو",
+  "videoFailedToLoad": "تعذّر تحميل هذا الفيديو.",
+  "imageFailedToLoad": "تعذّر تحميل هذه الصورة.",
+  "mediaSendFailed": "تعذّر الإرسال. حاول مجدداً.",
+  "voiceNoteUploadFailed": "تعذّر إرسال الرسالة الصوتية. حاول مجدداً.",
+  "tapToPlayVideo": "اضغط للتشغيل",
+  "viewPhoto": "عرض الصورة",
+  "storyHoursLeft": "متبقٍّ {hours} س",
+  "@storyHoursLeft": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "storyMinutesLeft": "متبقٍّ {minutes} د",
+  "@storyMinutesLeft": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "storyLessThanMinute": "أقل من دقيقة متبقية"
 }

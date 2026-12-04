@@ -16,25 +16,18 @@ import 'package:blablax/l10n/gen/app_localizations.dart';
 enum MessageType { text, image, video, file, voice, system, dolphin }
 
 extension MessageTypeApi on MessageType {
-  /// Backend wire value (`backend/src/messages/dto.ts`).
-  /// Note: the backend enum has no `video` value — video messages are
-  /// sent as `file` with a media id until the backend adds `video`.
-  /// `dolphin` is the signature quick-reaction (2026-12-03): sent with
-  /// empty content and no mediaId, rendered client-side from the
-  /// bundled logo.
-  String get apiValue {
-    switch (this) {
-      case MessageType.video:
-        return 'file';
-      default:
-        return name;
-    }
-  }
+  /// Backend wire value (`backend/src/messages/dto.ts`). Batch B: the
+  /// backend now accepts `video` as its own type (it used to be sent
+  /// as `file` — see the old note below; kept here so a server that
+  /// has not shipped the new enum yet still gets a readable type).
+  String get apiValue => name;
 
   static MessageType fromApi(String? value) {
     switch (value) {
       case 'image':
         return MessageType.image;
+      case 'video':
+        return MessageType.video;
       case 'file':
         return MessageType.file;
       case 'voice':
@@ -254,6 +247,7 @@ class Message {
     required this.senderId,
     required this.type,
     this.text,
+    this.mediaId,
     this.mediaUrl,
     this.durationSeconds,
     required this.createdAt,
@@ -267,8 +261,12 @@ class Message {
   });
 
   factory Message.fromJson(Map<String, dynamic> json) {
-    // The backend returns `content` and `mediaId`; accept the app-facing
-    // `text` / `mediaUrl` keys too so cached or realtime payloads keep working.
+    // The backend returns `content`, `mediaId` and (for media
+    // messages) `mediaUrl` — a fresh presigned GET URL. `mediaId` and
+    // `mediaUrl` are kept SEPARATE: the id is what forwarding and
+    // re-sends need, the URL is what rendering needs. Older payloads
+    // that carry only `mediaId` leave `mediaUrl` null and the caller
+    // resolves it via `GET /media/:id/url` (see ChatNotifier).
     final String? mediaId = json['mediaId'] as String?;
     final Map<String, dynamic>? replyToJson =
         json['replyTo'] as Map<String, dynamic>?;
@@ -278,10 +276,8 @@ class Message {
       senderId: json['senderId'] as String,
       type: MessageTypeApi.fromApi(json['type'] as String?),
       text: (json['text'] as String?) ?? json['content'] as String?,
-      // TODO: `mediaId` is an id, not a URL. Resolve it to a downloadable
-      // URL via the media endpoint before rendering; until then the id is
-      // kept here so nothing is silently dropped.
-      mediaUrl: (json['mediaUrl'] as String?) ?? mediaId,
+      mediaId: mediaId,
+      mediaUrl: json['mediaUrl'] as String?,
       durationSeconds: (json['durationSeconds'] as num?)?.toInt(),
       createdAt: json['createdAt'] == null
           ? DateTime.now()
@@ -315,6 +311,15 @@ class Message {
   final String senderId;
   final MessageType type;
   final String? text;
+
+  /// The media asset's id (what the server stores). Present on image /
+  /// video / voice / file messages; null on text/dolphin/system.
+  final String? mediaId;
+
+  /// A downloadable URL for the media: a fresh presigned GET URL from
+  /// the server, or a local file path for an optimistic / unsent
+  /// message (a voice draft, or a photo being uploaded). Null when the
+  /// server sent only `mediaId` — resolve it before rendering.
   final String? mediaUrl;
   final int? durationSeconds;
   final DateTime createdAt;
@@ -344,10 +349,26 @@ class Message {
 
   /// Text for the conversation-list preview. A dolphin message has no
   /// text content, so it shows the localised "🐬 Dolphin" label instead
-  /// of a blank line (or the misleading "No messages yet").
+  /// of a blank line (or the misleading "No messages yet"). Media
+  /// messages without a caption show their type label instead of an
+  /// empty preview.
   String previewText(AppLocalizations l10n) {
     if (type == MessageType.dolphin) return l10n.dolphinMessage;
-    return text ?? '';
+    if (text != null && text!.isNotEmpty) return text!;
+    switch (type) {
+      case MessageType.image:
+        return l10n.imageMessage;
+      case MessageType.video:
+        return l10n.videoMessage;
+      case MessageType.voice:
+        return l10n.voiceNote;
+      case MessageType.file:
+        return l10n.file;
+      case MessageType.dolphin:
+      case MessageType.text:
+      case MessageType.system:
+        return '';
+    }
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -356,7 +377,8 @@ class Message {
         'senderId': senderId,
         'type': type.apiValue,
         if (text != null) 'content': text,
-        if (mediaUrl != null) 'mediaId': mediaUrl,
+        if (mediaId != null) 'mediaId': mediaId,
+        if (mediaUrl != null) 'mediaUrl': mediaUrl,
         if (durationSeconds != null) 'durationSeconds': durationSeconds,
         'createdAt': createdAt.toIso8601String(),
         'status': status.name,
@@ -376,6 +398,7 @@ class Message {
     String? senderId,
     MessageType? type,
     String? text,
+    String? mediaId,
     String? mediaUrl,
     int? durationSeconds,
     DateTime? createdAt,
@@ -397,6 +420,7 @@ class Message {
       senderId: senderId ?? this.senderId,
       type: type ?? this.type,
       text: text ?? this.text,
+      mediaId: mediaId ?? this.mediaId,
       mediaUrl: mediaUrl ?? this.mediaUrl,
       durationSeconds: durationSeconds ?? this.durationSeconds,
       createdAt: createdAt ?? this.createdAt,

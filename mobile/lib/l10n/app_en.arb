@@ -197,5 +197,49 @@
     }
   },
   "contactsNote": "BlablaX accounts use email, not phone numbers, so contacts here are people you chat with or add by QR code or ID — never matched from your phone's address book.",
-  "addedToContacts": "Added to contacts"
+  "addedToContacts": "Added to contacts",
+  "attachPhoto": "Photo from gallery",
+  "attachVideo": "Video from gallery",
+  "takePhoto": "Take a photo",
+  "recordVideo": "Record a video",
+  "uploading": "Uploading…",
+  "uploadFailed": "Could not upload. Please try again.",
+  "fileTooLarge": "This file is larger than 100 MB.",
+  "pickFailed": "Could not pick that file. Please try again.",
+  "photoUpdated": "Profile photo updated",
+  "groupPhotoUpdated": "Group photo updated",
+  "photoUpdateFailed": "Could not update the photo. Please try again.",
+  "changeGroupPhoto": "Change group photo",
+  "addCaption": "Add a caption…",
+  "storyPosted": "Story posted",
+  "storyDeleted": "Story deleted",
+  "deleteStory": "Delete story",
+  "noStories": "No stories yet",
+  "noStoriesHint": "Share a photo or video that disappears after 24 hours.",
+  "yourStory": "Your story",
+  "imageMessage": "Photo",
+  "videoMessage": "Video",
+  "videoFailedToLoad": "Could not load this video.",
+  "imageFailedToLoad": "Could not load this photo.",
+  "mediaSendFailed": "Could not send. Please try again.",
+  "voiceNoteUploadFailed": "Could not send the voice note. Please try again.",
+  "tapToPlayVideo": "Tap to play",
+  "viewPhoto": "View photo",
+  "storyHoursLeft": "{hours}h left",
+  "@storyHoursLeft": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      }
+    }
+  },
+  "storyMinutesLeft": "{minutes}m left",
+  "@storyMinutesLeft": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "storyLessThanMinute": "less than a minute left"
 }

@@ -1265,6 +1265,8 @@ Base path: `/conversations/{conversation_id}/messages` and `/messages/{message_i
 | `reactions` | Aggregated reactions; see §11.5. |
 | `edited_at` / `deleted_at` | `null` unless edited/deleted. Deleted messages retain a tombstone (see §11.4). |
 
+**Message type `video` and `mediaUrl` (implemented 2026-12-04, Phase 1 batch B).** `video` is a real message type alongside `image`/`file`/`voice` (migration 008). Sending an `image`/`video`/`voice`/`file` message with a `mediaId` requires the referenced asset to exist, be `ready`, and belong to the sender — otherwise `400`. List/send/search responses carry `mediaUrl` on any message with a `mediaId`: a fresh presigned GET URL (~15 min, see §12.6), or `null` when the asset is not ready. The `mediaId` field is unchanged.
+
 **Message type `dolphin` (implemented 2026-12-03).** The dolphin is BlablaX's signature quick-reaction — the app's mascot, rendered client-side from the bundled logo asset. A `dolphin` message is sent with empty/absent `content` and no `mediaId` (no media upload is involved); it persists, is returned by the history/list endpoints, and is delivered live via WebSocket `message:new` exactly like a `text` message, in both DMs and groups. Reactions, starring, quote-reply, edit, silent delete, and disappearing-message expiry all apply to it as to any other message. It has no searchable text, so message search never matches it. Push notifications use the label "Sent a dolphin" rather than message content.
 
 ### 11.2 List messages — `GET /conversations/{conversation_id}/messages`
@@ -1626,6 +1628,48 @@ Base path: `/media`.
 - Thumbnails are generated server-side (or by a worker) after completion. The thumbnail URL is returned in the complete response (§12.2). Clients must not assume a thumbnail exists immediately: `thumbnail_url` may be `null` until generation finishes, and the client should poll `GET /media/{media_id}` or receive a WebSocket event (TBD — see §28, Q6).
 - Thumbnail sizes / formats are not fixed in v0.1.
 - For E2EE media, thumbnail handling is TBD (see §11.7).
+
+### 12.6 Presigned download URL — `GET /media/{media_id}/url` (implemented 2026-12-04)
+
+**Auth:** Authenticated. Allowed when the caller owns the asset, OR the asset is attached to a message in a conversation the caller participates in, OR it is the caller's own story media, OR it is referenced as a user/group avatar. Every other case — unknown id, unready asset, or no access — returns the same `404 NOT_FOUND` (never leak existence).
+
+**Response — `200 OK`**
+
+```json
+{ "url": "https://s3.us-east-005.backblazeb2.com/blablax-media/...?X-Amz-Signature=...", "expiresInSeconds": 900 }
+```
+
+The URL is a presigned S3 GET valid for ~15 minutes; clients must re-fetch it when it expires (message `mediaUrl`, story `mediaUrl` and avatar `avatarUrl` fields are the same kind of fresh URL, resolved server-side at read time). S3 unconfigured is a plain `400` config error, same wording as presign.
+
+### 12.7 Stories — `POST /stories`, `GET /stories/feed`, `GET /stories/mine`, `DELETE /stories/{story_id}` (implemented 2026-12-04)
+
+Stories are 24h ephemeral posts backed by a ready image/video media asset the caller owns. No view tracking in v1 (follow-up, deliberately not built).
+
+**Create — `POST /stories`**
+
+Request: `{ "mediaId": "<ready asset id>", "caption": "optional, ≤ 500 chars" }`. The asset must be `ready` and owned by the caller (else `400`); only `image`/`video` assets can be stories (else `400`). Response `201`: the story with `expires_at` = `created_at` + 24h.
+
+**Feed — `GET /stories/feed`**
+
+Response `200`: unexpired stories only (`expires_at > now()`), grouped by user — the caller's own group first, then others by latest story (newest first); stories inside a group are newest first.
+
+```json
+[{ "user": { "id": "...", "displayName": "Aya", "avatarUrl": "https://..." }, "stories": [{ "id": "...", "mediaUrl": "https://... (presigned GET, ~15 min)", "mediaType": "image", "caption": "…", "createdAt": "…", "expiresAt": "…" }] }]
+```
+
+**Mine — `GET /stories/mine`**
+
+Response `200`: the caller's own unexpired stories, newest first (flat list, same story shape as the feed, without the `user` wrapper).
+
+**Delete — `DELETE /stories/{story_id}`**
+
+Owner only; any other case is `404` (fail closed). Hard-deletes the row; the media asset itself stays. Response `200`: `{ "deleted": true, "storyId": "..." }`.
+
+### 12.8 Media-backed avatars (implemented 2026-12-04)
+
+- `POST /users/me/avatar { "mediaId": "<ready asset id>" }` — sets the caller's avatar from a ready asset they own (else `400`). `PATCH /users/me { "avatarUrl": "https://…" }` keeps working for plain https URLs.
+- `POST /conversations/{conversation_id}/avatar { "mediaId": "<ready asset id>" }` — sets the group picture; owner/admin only (members get `403`, non-participants get `403`, unknown conversation gets `404`).
+- Storage: a media-backed avatar is stored as the reference `media:<assetId>` (never the presigned URL — those expire in 15 minutes). Everywhere an `avatarUrl` is returned (`GET /users/me`, `GET /users/{id}`, `GET /users/{id}/public`, conversation objects, story feed users) a media reference is resolved server-side to a fresh presigned GET URL, so clients always receive a usable URL string. An unresolvable reference is omitted, never returned raw.
 
 ---
 

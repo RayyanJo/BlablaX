@@ -1,7 +1,12 @@
+import 'dart:io';
+
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/text_direction.dart';
 import 'package:blablax/core/utils/time_format.dart';
+import 'package:blablax/features/media/presentation/widgets/full_screen_image_viewer.dart';
+import 'package:blablax/features/media/presentation/widgets/video_message_bubble.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import '../../../ai/data/transcription_service.dart';
 import '../../data/models/message.dart';
@@ -9,15 +14,15 @@ import 'dolphin_widgets.dart';
 import 'tailed_bubble.dart';
 import 'voice_note_bubble.dart';
 
-/// A single message bubble. Renders text, image, file and voice messages,
-/// shows delivery-status ticks for the sender's own messages, a timestamp,
-/// and a retry affordance for failed messages.
+/// A single message bubble. Renders text, image, video, file and voice
+/// messages, shows delivery-status ticks for the sender's own messages,
+/// a timestamp, and a retry affordance for failed messages.
 ///
-/// Image rendering uses [Image.network] directly: `cached_network_image`
-/// is not assumed to be in pubspec (another agent owns it), so there is no
-/// import of it here.
-/// TODO: switch the image branch to `CachedNetworkImage` with a placeholder
-/// and error widget once the dependency is confirmed in pubspec.yaml.
+/// Image rendering uses [CachedNetworkImage] (placeholder + error
+/// tile); tapping an image opens the full-screen viewer. Video
+/// messages render inline via [VideoMessageBubble] (lazy player,
+/// play/pause + progress). A `mediaUrl` that is a local file path is
+/// an optimistic / unsent message and renders from disk.
 class MessageBubble extends StatelessWidget {
   const MessageBubble({
     required this.message,
@@ -239,36 +244,71 @@ class MessageBubble extends StatelessWidget {
     switch (message.type) {
       case MessageType.image:
         if (message.mediaUrl == null) {
-          return const Text('[Image unavailable]');
+          return Text(AppLocalizations.of(context).imageFailedToLoad);
         }
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(BlablaXRadius.md),
-          child: Image.network(
-            message.mediaUrl!,
-            width: 200,
-            fit: BoxFit.cover,
-            errorBuilder:
-                (BuildContext context, Object error, StackTrace? stackTrace) {
-              return const SizedBox(
+        final String url = message.mediaUrl!;
+        final bool isLocal =
+            !url.startsWith('http://') && !url.startsWith('https://');
+        final Widget image = isLocal
+            ? Image.file(
+                File(url),
                 width: 200,
-                height: 120,
-                child: Center(child: Icon(Icons.broken_image_outlined)),
+                fit: BoxFit.cover,
+                errorBuilder: (BuildContext context, Object error,
+                    StackTrace? stackTrace) {
+                  return const SizedBox(
+                    width: 200,
+                    height: 120,
+                    child: Center(child: Icon(Icons.broken_image_outlined)),
+                  );
+                },
+              )
+            : CachedNetworkImage(
+                imageUrl: url,
+                width: 200,
+                fit: BoxFit.cover,
+                placeholder: (BuildContext context, String url) =>
+                    const SizedBox(
+                  width: 200,
+                  height: 120,
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+                errorWidget:
+                    (BuildContext context, String url, Object error) =>
+                        const SizedBox(
+                  width: 200,
+                  height: 120,
+                  child: Center(child: Icon(Icons.broken_image_outlined)),
+                ),
               );
-            },
-          ),
-        );
-      case MessageType.video:
-        // TODO: video playback is not wired; show a placeholder tile with
-        // the file name instead of pretending the video plays.
-        return Row(
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            const Icon(Icons.play_circle_outline),
-            const SizedBox(width: 8),
-            Flexible(
-              child: _DirectionalText(message.text ?? 'Video message'),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(BlablaXRadius.md),
+              child: InkWell(
+                onTap: () => FullScreenImageViewer.open(
+                  context,
+                  imageUrl: url,
+                  caption: message.text,
+                ),
+                child: image,
+              ),
             ),
+            if (message.text != null && message.text!.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 6),
+              _DirectionalText(message.text!),
+            ],
           ],
+        );
+      case MessageType.video:
+        if (message.mediaUrl == null) {
+          return Text(AppLocalizations.of(context).videoFailedToLoad);
+        }
+        return VideoMessageBubble(
+          videoUrl: message.mediaUrl!,
+          caption: message.text,
         );
       case MessageType.file:
         return Row(

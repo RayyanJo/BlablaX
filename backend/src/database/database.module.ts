@@ -3,11 +3,11 @@ import { ConfigService } from '@nestjs/config';
 import { Pool } from 'pg';
 import type Redis from 'ioredis';
 import { createRedisClient } from './redis-client';
-import { PgUserRepository, PgConversationRepository, PgMessageRepository, PgSessionRepository, PgMediaRepository, PgPushDeviceRepository, PgStarredMessageRepository } from './pg-repositories';
-import { InMemoryUserRepository, InMemoryConversationRepository, InMemoryMessageRepository, InMemorySessionRepository, InMemoryMediaRepository, InMemoryPushDeviceRepository, InMemoryStarredMessageRepository } from './in-memory-repositories';
+import { PgUserRepository, PgConversationRepository, PgMessageRepository, PgSessionRepository, PgMediaRepository, PgPushDeviceRepository, PgStarredMessageRepository, PgStoryRepository } from './pg-repositories';
+import { InMemoryUserRepository, InMemoryConversationRepository, InMemoryMessageRepository, InMemorySessionRepository, InMemoryMediaRepository, InMemoryPushDeviceRepository, InMemoryStarredMessageRepository, InMemoryStoryRepository } from './in-memory-repositories';
 import { InMemoryPresenceStore, RedisPresenceStore } from './presence-store';
 import { InMemoryOfflineQueueStore, RedisOfflineQueueStore } from './offline-queue-store';
-import { USER_REPOSITORY, CONVERSATION_REPOSITORY, MESSAGE_REPOSITORY, SESSION_REPOSITORY, MEDIA_REPOSITORY, PUSH_DEVICE_REPOSITORY, STARRED_REPOSITORY, PRESENCE_STORE, OFFLINE_QUEUE_STORE } from './repositories';
+import { USER_REPOSITORY, CONVERSATION_REPOSITORY, MESSAGE_REPOSITORY, SESSION_REPOSITORY, MEDIA_REPOSITORY, PUSH_DEVICE_REPOSITORY, STARRED_REPOSITORY, STORY_REPOSITORY, PRESENCE_STORE, OFFLINE_QUEUE_STORE } from './repositories';
 import type { MessageRepository } from './repositories';
 
 /**
@@ -90,6 +90,11 @@ export function isRedisConfigured(cfg: ConfigService): boolean {
       inject: [PG_POOL, ConfigService, MESSAGE_REPOSITORY],
     },
     {
+      provide: STORY_REPOSITORY,
+      useFactory: (pool: Pool, cfg: ConfigService) => (isDatabaseConfigured(cfg) ? new PgStoryRepository(pool) : new InMemoryStoryRepository()),
+      inject: [PG_POOL, ConfigService],
+    },
+    {
       provide: PRESENCE_STORE,
       useFactory: (redis: Redis | null) => (redis ? new RedisPresenceStore(redis) : new InMemoryPresenceStore()),
       inject: [REDIS_CLIENT],
@@ -100,7 +105,7 @@ export function isRedisConfigured(cfg: ConfigService): boolean {
       inject: [REDIS_CLIENT],
     },
   ],
-  exports: [PG_POOL, REDIS_CLIENT, USER_REPOSITORY, CONVERSATION_REPOSITORY, MESSAGE_REPOSITORY, SESSION_REPOSITORY, MEDIA_REPOSITORY, PUSH_DEVICE_REPOSITORY, STARRED_REPOSITORY, PRESENCE_STORE, OFFLINE_QUEUE_STORE],
+  exports: [PG_POOL, REDIS_CLIENT, USER_REPOSITORY, CONVERSATION_REPOSITORY, MESSAGE_REPOSITORY, SESSION_REPOSITORY, MEDIA_REPOSITORY, PUSH_DEVICE_REPOSITORY, STARRED_REPOSITORY, STORY_REPOSITORY, PRESENCE_STORE, OFFLINE_QUEUE_STORE],
 })
 export class DatabaseModule implements OnModuleDestroy {
   private readonly logger = new Logger(DatabaseModule.name);

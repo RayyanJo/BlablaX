@@ -1120,6 +1120,186 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Added to contacts'**
   String get addedToContacts;
+
+  /// No description provided for @attachPhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Photo from gallery'**
+  String get attachPhoto;
+
+  /// No description provided for @attachVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Video from gallery'**
+  String get attachVideo;
+
+  /// No description provided for @takePhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Take a photo'**
+  String get takePhoto;
+
+  /// No description provided for @recordVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Record a video'**
+  String get recordVideo;
+
+  /// No description provided for @uploading.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploading…'**
+  String get uploading;
+
+  /// No description provided for @uploadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not upload. Please try again.'**
+  String get uploadFailed;
+
+  /// No description provided for @fileTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'This file is larger than 100 MB.'**
+  String get fileTooLarge;
+
+  /// No description provided for @pickFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not pick that file. Please try again.'**
+  String get pickFailed;
+
+  /// No description provided for @photoUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Profile photo updated'**
+  String get photoUpdated;
+
+  /// No description provided for @groupPhotoUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Group photo updated'**
+  String get groupPhotoUpdated;
+
+  /// No description provided for @photoUpdateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not update the photo. Please try again.'**
+  String get photoUpdateFailed;
+
+  /// No description provided for @changeGroupPhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Change group photo'**
+  String get changeGroupPhoto;
+
+  /// No description provided for @addCaption.
+  ///
+  /// In en, this message translates to:
+  /// **'Add a caption…'**
+  String get addCaption;
+
+  /// No description provided for @storyPosted.
+  ///
+  /// In en, this message translates to:
+  /// **'Story posted'**
+  String get storyPosted;
+
+  /// No description provided for @storyDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Story deleted'**
+  String get storyDeleted;
+
+  /// No description provided for @deleteStory.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete story'**
+  String get deleteStory;
+
+  /// No description provided for @noStories.
+  ///
+  /// In en, this message translates to:
+  /// **'No stories yet'**
+  String get noStories;
+
+  /// No description provided for @noStoriesHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Share a photo or video that disappears after 24 hours.'**
+  String get noStoriesHint;
+
+  /// No description provided for @yourStory.
+  ///
+  /// In en, this message translates to:
+  /// **'Your story'**
+  String get yourStory;
+
+  /// No description provided for @imageMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Photo'**
+  String get imageMessage;
+
+  /// No description provided for @videoMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Video'**
+  String get videoMessage;
+
+  /// No description provided for @videoFailedToLoad.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load this video.'**
+  String get videoFailedToLoad;
+
+  /// No description provided for @imageFailedToLoad.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load this photo.'**
+  String get imageFailedToLoad;
+
+  /// No description provided for @mediaSendFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not send. Please try again.'**
+  String get mediaSendFailed;
+
+  /// No description provided for @voiceNoteUploadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not send the voice note. Please try again.'**
+  String get voiceNoteUploadFailed;
+
+  /// No description provided for @tapToPlayVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap to play'**
+  String get tapToPlayVideo;
+
+  /// No description provided for @viewPhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'View photo'**
+  String get viewPhoto;
+
+  /// No description provided for @storyHoursLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'{hours}h left'**
+  String storyHoursLeft(int hours);
+
+  /// No description provided for @storyMinutesLeft.
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes}m left'**
+  String storyMinutesLeft(int minutes);
+
+  /// No description provided for @storyLessThanMinute.
+  ///
+  /// In en, this message translates to:
+  /// **'less than a minute left'**
+  String get storyLessThanMinute;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

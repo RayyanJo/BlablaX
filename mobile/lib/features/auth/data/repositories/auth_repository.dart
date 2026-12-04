@@ -63,6 +63,12 @@ abstract class AuthRepository {
   /// Only non-null fields are sent. Returns the updated user as the
   /// backend stored it.
   Future<UserModel> updateProfile({String? displayName, String? bio});
+
+  /// Sets the signed-in user's profile picture (`POST /users/me/avatar`
+  /// `{mediaId}`). The server resolves `avatarUrl` to a fresh presigned
+  /// GET URL in serialization. Returns the updated user as the backend
+  /// stored it.
+  Future<UserModel> setAvatar({required String mediaId});
 }
 
 class AuthRepositoryImpl implements AuthRepository {
@@ -240,6 +246,28 @@ class AuthRepositoryImpl implements AuthRepository {
         options: _authOptions,
       );
       return UserModel.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<UserModel> setAvatar({required String mediaId}) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.post<Map<String, dynamic>>(
+        '/users/me/avatar',
+        data: <String, dynamic>{'mediaId': mediaId},
+        options: _authOptions,
+      );
+      final Map<String, dynamic> data = res.data ?? <String, dynamic>{};
+      if (data['id'] == null) {
+        // The endpoint confirmed the change without returning the
+        // user — re-read it so the caller gets the fresh avatarUrl
+        // instead of a fabricated one.
+        return getCurrentUser();
+      }
+      return UserModel.fromJson(data);
     } on DioException catch (e) {
       throw _mapError(e);
     }

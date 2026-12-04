@@ -218,6 +218,15 @@ class _FakeChatRepository implements ChatRepository {
     required List<int> bytes,
   }) =>
       throw UnimplementedError();
+  @override
+  Future<String> getMediaUrl(String mediaId) => throw UnimplementedError();
+
+  @override
+  Future<Conversation> setGroupAvatar({
+    required String conversationId,
+    required String mediaId,
+  }) =>
+      throw UnimplementedError();
 }
 
 class _FakeConversationsNotifier extends ConversationsNotifier {

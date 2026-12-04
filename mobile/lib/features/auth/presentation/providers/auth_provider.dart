@@ -290,6 +290,14 @@ class AuthNotifier extends StateNotifier<AuthState> {
     await refreshProfile();
   }
 
+  /// Sets the profile picture (`POST /users/me/avatar` with the ready
+  /// asset's id) and re-reads the user, so the avatar everywhere in
+  /// the app is the server-confirmed one.
+  Future<void> setAvatar({required String mediaId}) async {
+    await _repository.setAvatar(mediaId: mediaId);
+    await refreshProfile();
+  }
+
   Future<void> logout() async {
     final String? refreshToken = await _storage.readRefreshToken();
     state = AuthState.loading(user: state.user);

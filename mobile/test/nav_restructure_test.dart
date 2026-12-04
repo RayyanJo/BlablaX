@@ -22,8 +22,20 @@ import 'package:blablax/features/chat/presentation/providers/realtime_chat.dart'
 import 'package:blablax/features/chat/presentation/screens/archived_conversations_screen.dart';
 import 'package:blablax/features/chat/presentation/screens/chat_screen.dart';
 import 'package:blablax/features/chat/presentation/screens/starred_messages_screen.dart';
+import 'package:blablax/features/media/data/stories_repository.dart';
+import 'package:blablax/features/media/presentation/providers/media_providers.dart';
 import 'package:blablax/features/my_blablax/presentation/screens/my_blablax_screen.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
+
+/// Stories feed stub (batch B): the real feed hits the network, which
+/// stalls inside widget tests here (the same async-IO quirk as file
+/// writes) and leaves the tray's loading spinner animating forever,
+/// so pumpAndSettle would never settle. The tray renders its honest
+/// empty state from this stub.
+class _EmptyStoriesFeed extends StoriesFeedNotifier {
+  @override
+  Future<List<StoryFeedGroup>> build() async => const <StoryFeedGroup>[];
+}
 
 /// Serves canned data; every untested call throws.
 class _FakeChatRepository implements ChatRepository {
@@ -152,6 +164,15 @@ class _FakeChatRepository implements ChatRepository {
     required List<int> bytes,
   }) =>
       throw UnimplementedError();
+  @override
+  Future<String> getMediaUrl(String mediaId) => throw UnimplementedError();
+
+  @override
+  Future<Conversation> setGroupAvatar({
+    required String conversationId,
+    required String mediaId,
+  }) =>
+      throw UnimplementedError();
 }
 
 class _FakeSocketService extends SocketService {
@@ -225,6 +246,9 @@ class _FakeAuthRepository implements AuthRepository {
   @override
   Future<UserModel> updateProfile({String? displayName, String? bio}) =>
       throw UnimplementedError();
+  @override
+  Future<UserModel> setAvatar({required String mediaId}) =>
+      throw UnimplementedError();
 }
 
 class _FakeAiRepository implements AiRepository {
@@ -290,6 +314,7 @@ List<Override> _overrides(
     <Override>[
       chatRepositoryProvider.overrideWithValue(chatRepo),
       aiRepositoryProvider.overrideWithValue(aiRepo),
+      storiesFeedProvider.overrideWith(_EmptyStoriesFeed.new),
       authProvider.overrideWith(
         (Ref ref) => AuthNotifier(
           _FakeAuthRepository(),
@@ -405,7 +430,7 @@ void main() {
       );
     });
 
-    testWidgets('MyBlablaX shows starred, archive, status shell, my media',
+    testWidgets('MyBlablaX shows starred, archive, stories, my media',
         (WidgetTester tester) async {
       await pumpHome(
         tester,
@@ -422,12 +447,12 @@ void main() {
       // No usage numbers invented: zero usage means no usage card.
       expect(find.text('AI usage'), findsNothing);
 
+      // Batch B: creating a story opens the attach sheet (gallery /
+      // camera), not the old coming-soon message.
       await tester.tap(find.text('Create status'));
-      await tester.pump();
-      expect(
-        find.text('Status is coming with photo sending'),
-        findsOneWidget,
-      );
+      await tester.pumpAndSettle();
+      expect(find.text('Photo from gallery'), findsOneWidget);
+      expect(find.text('Take a photo'), findsOneWidget);
     });
 
     testWidgets('MyBlablaX shows the real AI usage card when usage exists',

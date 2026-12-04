@@ -6,6 +6,7 @@ import { MessagesController } from './messages.controller';
 import { StarredController } from './starred.controller';
 import { MessageSearchController } from './message-search.controller';
 import { ConversationsModule } from '../conversations/conversations.module';
+import { MediaModule } from '../media/media.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { DatabaseModule } from '../database/database.module';
@@ -14,5 +15,5 @@ import { RealtimeModule } from '../realtime/realtime.module';
 // forwardRef: RealtimeModule imports MessagesModule (the gateway drains
 // the offline queue through MessagesService), so the two modules depend
 // on each other — forwardRef on both sides resolves it.
-@Module({ imports: [DatabaseModule, ConversationsModule, NotificationsModule, ObservabilityModule, forwardRef(() => RealtimeModule), JwtModule.registerAsync({ inject: [ConfigService], useFactory: (c: ConfigService) => ({ secret: c.get('jwt.accessSecret') }) })], controllers: [MessagesController, StarredController, MessageSearchController], providers: [MessagesService, JwtAuthGuard], exports: [MessagesService] })
+@Module({ imports: [DatabaseModule, ConversationsModule, MediaModule, NotificationsModule, ObservabilityModule, forwardRef(() => RealtimeModule), JwtModule.registerAsync({ inject: [ConfigService], useFactory: (c: ConfigService) => ({ secret: c.get('jwt.accessSecret') }) })], controllers: [MessagesController, StarredController, MessageSearchController], providers: [MessagesService, JwtAuthGuard], exports: [MessagesService] })
 export class MessagesModule {}

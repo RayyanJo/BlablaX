@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/notifications/push_notification_service.dart';
 import 'package:blablax/core/storage/composer_draft_store.dart';
@@ -12,6 +13,8 @@ import 'package:blablax/core/storage/forwarded_message_store.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/text_direction.dart';
 import 'package:blablax/core/utils/time_format.dart';
+import 'package:blablax/features/media/data/media_uploader.dart';
+import 'package:blablax/features/media/presentation/widgets/media_pick_sheet.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import 'package:record/record.dart';
@@ -78,9 +81,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// captures to a temp file on this device; playback uses `just_audio`
   /// (see VoiceNoteBubble). Stopping a recording does NOT send it: the
   /// file becomes a draft ([_draftVoicePath]) shown in a review bar
-  /// where the user can listen, send it explicitly, or delete it. Only
-  /// an explicit Send hands the file to ChatNotifier.sendVoice — see
-  /// ChatNotifier.sendVoice for the cross-device limit.
+  /// where the user can listen, send it explicitly, or delete it. An
+  /// explicit Send hands the file to ChatNotifier.sendVoice, which
+  /// uploads it (batch B) so the note plays on the other device too.
   final AudioRecorder _recorder = AudioRecorder();
   Timer? _recordTimer;
   int _recordSeconds = 0;
@@ -93,6 +96,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// Whether the draft is playing back in the review bar.
   bool _isReviewPlaying = false;
+
+  /// An attachment upload in flight (batch B): the progress bar above
+  /// the composer shows while true, with [_uploadProgress] 0..1 (null
+  /// = indeterminate). The composer stays usable while uploading.
+  bool _uploading = false;
+  double? _uploadProgress;
 
   /// Voice-note transcripts by message id (Council proposal 3).
   final Map<String, TranscriptionResult> _transcripts =
@@ -451,12 +460,95 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  void _attach() {
-    // TODO: attach flow (image picker + upload via ChatRepository.uploadMedia
-    // with the S3 presigned flow) is not implemented yet.
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Not implemented yet')),
-    );
+  /// Attach flow (batch B): the sheet offers gallery photo / gallery
+  /// video / camera photo / camera video; the pick is uploaded via the
+  /// shared uploader and sent as an image/video message, with whatever
+  /// is typed in the composer as its caption. The upload progress bar
+  /// shows above the composer while the file uploads. Failures are
+  /// honest snackbars (pick denied, file over 100 MB, upload failed) —
+  /// nothing is ever shown as sent when it was not.
+  Future<void> _attach() async {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final AttachChoice? choice = await showAttachSheet(context);
+    if (choice == null || !mounted) return;
+    final ImagePicker picker = ImagePicker();
+    XFile? picked;
+    try {
+      switch (choice) {
+        case AttachChoice.galleryPhoto:
+          picked = await picker.pickImage(source: ImageSource.gallery);
+        case AttachChoice.galleryVideo:
+          picked = await picker.pickVideo(source: ImageSource.gallery);
+        case AttachChoice.cameraPhoto:
+          picked = await picker.pickImage(source: ImageSource.camera);
+        case AttachChoice.cameraVideo:
+          picked = await picker.pickVideo(source: ImageSource.camera);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.pickFailed)),
+      );
+      return;
+    }
+    if (picked == null || !mounted) return;
+    final File file = File(picked.path);
+    int size;
+    try {
+      size = await file.length();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.pickFailed)),
+      );
+      return;
+    }
+    if (size > kMaxMediaBytes) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.fileTooLarge)),
+      );
+      return;
+    }
+    final bool isVideo = choice == AttachChoice.galleryVideo ||
+        choice == AttachChoice.cameraVideo;
+    final String caption = _messageController.text.trim();
+    final String currentUserId = ref.read(authProvider).user?.id ?? '';
+    setState(() {
+      _uploading = true;
+      _uploadProgress = 0;
+    });
+    try {
+      await ref.read(messagesProvider(_conversationId).notifier).sendMedia(
+            file: file,
+            type: isVideo ? MessageType.video : MessageType.image,
+            caption: caption.isEmpty ? null : caption,
+            senderId: currentUserId,
+            replyToId: _replyTo?.id,
+            onProgress: (int sent, int total) {
+              if (!mounted) return;
+              setState(() {
+                _uploadProgress = total > 0 ? sent / total : null;
+              });
+            },
+          );
+      if (!mounted) return;
+      _messageController.clear();
+      setState(() => _replyTo = null);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+    } on AppException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _uploading = false;
+          _uploadProgress = null;
+        });
+      }
+    }
   }
 
   /// Tap the mic to start recording; tap again to stop and review.
@@ -1384,6 +1476,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   ),
                 ),
                 TypingIndicator(usernames: typingNames),
+                // Upload progress (batch B): shown while an attachment
+                // uploads, above the composer.
+                if (_uploading)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      BlablaXSpace.md,
+                      BlablaXSpace.xs,
+                      BlablaXSpace.md,
+                      0,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: LinearProgressIndicator(
+                            value: _uploadProgress,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          l10n.uploading,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
                 if (_editingMessage != null || _replyTo != null)
                   _ComposerPreview(
                     label: _editingMessage != null ? l10n.edit : l10n.reply,
@@ -1727,8 +1844,8 @@ class _ComposerPreview extends StatelessWidget {
 /// The mockup has NO emoji button and NO camera button in the bar, so
 /// both left the bar (flagged for Ibrahim's confirmation): the emoji
 /// picker panel code stays wired below for a one-line restoration, and
-/// the camera returns via attach when photo sending lands with the
-/// media step (batch B).
+/// the camera returns via attach (batch B: the attach sheet offers
+/// camera photo / camera video).
 /// The pill keeps a FIXED 28 px radius ([BlablaXRadius.composerRadius])
 /// at every height with [Clip.antiAlias] — a height-growing stadium
 /// radius made the text block's corners sit at a different distance

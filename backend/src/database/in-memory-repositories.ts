@@ -16,8 +16,9 @@ import type { Conversation, Participant } from '../conversations/conversations.s
 import type { Message } from '../messages/messages.service';
 import type { SessionRecord } from '../auth/auth.service';
 import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
-import type { UserRepository, ConversationRepository, MessageRepository, MessageCursor, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice, StarredMessageRepository, StarredMessage } from './repositories';
+import type { UserRepository, ConversationRepository, MessageRepository, MessageCursor, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice, StarredMessageRepository, StarredMessage, StoryRepository } from './repositories';
 import type { MessageReaction } from '../messages/messages.service';
+import type { Story } from '../stories/stories.service';
 
 export class InMemoryUserRepository implements UserRepository {
   private readonly users = new Map<string, UserRecord>();
@@ -35,6 +36,9 @@ export class InMemoryUserRepository implements UserRepository {
     const u = this.users.get(id); if (!u) return undefined; u.googleId = googleId; u.provider = 'google'; return u;
   }
   async findById(id: string): Promise<UserRecord | undefined> { return this.users.get(id); }
+  async findByAvatarMediaId(mediaAssetId: string): Promise<UserRecord | undefined> {
+    return [...this.users.values()].find((u) => u.avatarUrl === `media:${mediaAssetId}`);
+  }
   async list(): Promise<UserRecord[]> { return [...this.users.values()]; }
   async search(query: string): Promise<UserRecord[]> {
     const q = query.trim().toLowerCase();
@@ -99,6 +103,12 @@ export class InMemoryConversationRepository implements ConversationRepository {
     if (!c.participants.some((p) => p.userId === userId)) c.participants.push({ userId, role, joinedAt: new Date() });
     return c;
   }
+  async setAvatar(id: string, avatarUrl: string): Promise<Conversation | undefined> {
+    const c = this.convs.get(id); if (!c) return undefined; c.avatarUrl = avatarUrl; return c;
+  }
+  async findByAvatarMediaId(mediaAssetId: string): Promise<Conversation | undefined> {
+    return [...this.convs.values()].find((c) => c.avatarUrl === `media:${mediaAssetId}`);
+  }
   async setDisappearingSeconds(id: string, seconds: number | null): Promise<Conversation | undefined> {
     const c = this.convs.get(id); if (!c) return undefined; c.disappearingSeconds = seconds; return c;
   }
@@ -147,6 +157,9 @@ export class InMemoryMessageRepository implements MessageRepository {
     this.messages.set(m.id, m); this.insertionSeq.set(m.id, this.nextSeq++); return m;
   }
   async findById(id: string): Promise<Message | undefined> { return this.messages.get(id); }
+  async findByMediaId(mediaAssetId: string): Promise<Message | undefined> {
+    return [...this.messages.values()].find((m) => m.mediaId === mediaAssetId);
+  }
   async list(conversationId: string, limit = 50, before?: MessageCursor): Promise<Message[]> {
     // Latest-first paging (fix #5): chronological order is (createdAt,
     // insertion order); the page is the LAST `limit` of it. With a
@@ -356,4 +369,28 @@ export class InMemoryStarredMessageRepository implements StarredMessageRepositor
       if (key.endsWith(`\n${messageId}`)) this.stars.delete(key);
     }
   }
+}
+
+/** In-memory StoryRepository (same semantics as Pg: expiry filtered at read time). */
+export class InMemoryStoryRepository implements StoryRepository {
+  private readonly stories = new Map<string, Story>();
+
+  async create(input: { userId: string; mediaAssetId: string; mediaType: Story['mediaType']; caption?: string; expiresAt: Date }): Promise<Story> {
+    const s: Story = { id: uuid(), userId: input.userId, mediaAssetId: input.mediaAssetId, mediaType: input.mediaType, caption: input.caption, createdAt: new Date(), expiresAt: input.expiresAt };
+    this.stories.set(s.id, s);
+    return s;
+  }
+  async findById(id: string): Promise<Story | undefined> { return this.stories.get(id); }
+  async findByMediaAssetId(mediaAssetId: string): Promise<Story | undefined> {
+    return [...this.stories.values()].find((s) => s.mediaAssetId === mediaAssetId);
+  }
+  async listUnexpired(now: Date): Promise<Story[]> {
+    return [...this.stories.values()]
+      .filter((s) => s.expiresAt.getTime() > now.getTime())
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+  async listUnexpiredForUser(userId: string, now: Date): Promise<Story[]> {
+    return (await this.listUnexpired(now)).filter((s) => s.userId === userId);
+  }
+  async delete(id: string): Promise<boolean> { return this.stories.delete(id); }
 }

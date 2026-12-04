@@ -1,7 +1,7 @@
-// Tests for the Profile screen (polish round, item 55): it renders the
-// server's current values, saves via PATCH + refresh, shows validation
-// errors, and the photo button shows the honest coming-soon message
-// (no fake upload).
+// Tests for the Profile screen (polish round, item 55; photo flow
+// batch B): it renders the server's current values, saves via PATCH +
+// refresh, shows validation errors, and the photo button opens the
+// gallery/camera sheet (the pick itself needs a real device).
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,6 +24,7 @@ class _FakeAuthRepository implements AuthRepository {
   );
 
   final List<Map<String, String?>> patchCalls = <Map<String, String?>>[];
+  final List<String> avatarCalls = <String>[];
   int getCalls = 0;
 
   @override
@@ -75,6 +76,15 @@ class _FakeAuthRepository implements AuthRepository {
       'bio': bio,
     });
     user = user.copyWith(displayName: displayName, bio: bio);
+    return user;
+  }
+
+  @override
+  Future<UserModel> setAvatar({required String mediaId}) async {
+    avatarCalls.add(mediaId);
+    user = user.copyWith(
+      avatarUrl: 'https://example.com/avatar/$mediaId.jpg',
+    );
     return user;
   }
 }
@@ -159,18 +169,35 @@ void main() {
     expect(repository.patchCalls, isEmpty);
   });
 
-  testWidgets('photo button shows the coming-soon message, no picker',
+  testWidgets('photo button opens the gallery/camera sheet, no upload yet',
       (WidgetTester tester) async {
     final _FakeAuthRepository repository = _FakeAuthRepository();
     await _pumpProfile(tester, repository);
 
     await tester.tap(find.byKey(const Key('profilePhotoButton')));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    expect(
-      find.text('Profile photo coming soon — with photo sending'),
-      findsOneWidget,
-    );
+    expect(find.text('Photo from gallery'), findsOneWidget);
+    expect(find.text('Take a photo'), findsOneWidget);
+    expect(repository.avatarCalls, isEmpty);
     expect(repository.patchCalls, isEmpty);
+  });
+
+  testWidgets(
+      'choosing gallery with no picker on this platform is a silent cancel',
+      (WidgetTester tester) async {
+    final _FakeAuthRepository repository = _FakeAuthRepository();
+    await _pumpProfile(tester, repository);
+
+    await tester.tap(find.byKey(const Key('profilePhotoButton')));
+    await tester.pumpAndSettle();
+    // No method-channel picker exists in widget tests, so the pick
+    // resolves to null — exactly like a user cancelling the picker:
+    // the sheet closes, nothing uploads, no error is shown.
+    await tester.tap(find.text('Photo from gallery'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Photo from gallery'), findsNothing);
+    expect(repository.avatarCalls, isEmpty);
   });
 }

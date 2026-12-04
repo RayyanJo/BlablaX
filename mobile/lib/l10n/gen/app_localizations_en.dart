@@ -524,4 +524,98 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get addedToContacts => 'Added to contacts';
+
+  @override
+  String get attachPhoto => 'Photo from gallery';
+
+  @override
+  String get attachVideo => 'Video from gallery';
+
+  @override
+  String get takePhoto => 'Take a photo';
+
+  @override
+  String get recordVideo => 'Record a video';
+
+  @override
+  String get uploading => 'Uploading…';
+
+  @override
+  String get uploadFailed => 'Could not upload. Please try again.';
+
+  @override
+  String get fileTooLarge => 'This file is larger than 100 MB.';
+
+  @override
+  String get pickFailed => 'Could not pick that file. Please try again.';
+
+  @override
+  String get photoUpdated => 'Profile photo updated';
+
+  @override
+  String get groupPhotoUpdated => 'Group photo updated';
+
+  @override
+  String get photoUpdateFailed => 'Could not update the photo. Please try again.';
+
+  @override
+  String get changeGroupPhoto => 'Change group photo';
+
+  @override
+  String get addCaption => 'Add a caption…';
+
+  @override
+  String get storyPosted => 'Story posted';
+
+  @override
+  String get storyDeleted => 'Story deleted';
+
+  @override
+  String get deleteStory => 'Delete story';
+
+  @override
+  String get noStories => 'No stories yet';
+
+  @override
+  String get noStoriesHint => 'Share a photo or video that disappears after 24 hours.';
+
+  @override
+  String get yourStory => 'Your story';
+
+  @override
+  String get imageMessage => 'Photo';
+
+  @override
+  String get videoMessage => 'Video';
+
+  @override
+  String get videoFailedToLoad => 'Could not load this video.';
+
+  @override
+  String get imageFailedToLoad => 'Could not load this photo.';
+
+  @override
+  String get mediaSendFailed => 'Could not send. Please try again.';
+
+  @override
+  String get voiceNoteUploadFailed => 'Could not send the voice note. Please try again.';
+
+  @override
+  String get tapToPlayVideo => 'Tap to play';
+
+  @override
+  String get viewPhoto => 'View photo';
+
+  @override
+  String storyHoursLeft(int hours) {
+    return '${hours}h left';
+  }
+
+  @override
+  String storyMinutesLeft(int minutes) {
+    return '${minutes}m left';
+  }
+
+  @override
+  String get storyLessThanMinute => 'less than a minute left';
 }

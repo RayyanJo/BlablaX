@@ -8,6 +8,13 @@ export class MediaController {
   constructor(private readonly media: MediaService) {}
   @Post('presign') presign(@CurrentUser('sub') u: string, @Body() dto: PresignDto) { return this.media.presign(dto.filename, dto.contentType, dto.sizeBytes, u); }
   /**
+   * Presigned download URL (Phase 1 batch B): a fresh presigned GET
+   * (~15 min) for an asset the caller may access — owner, participant
+   * in a conversation containing it, own story media, or an avatar
+   * reference. Any other case is the same 404 (never leak existence).
+   */
+  @Get(':id/url') downloadUrl(@Param('id') id: string, @CurrentUser('sub') u: string) { return this.media.downloadUrl(id, u); }
+  /**
    * Upload-complete callback (Phase 5–8). Called after the client PUTs
    * the file to the presigned URL from POST /media/presign; flips the
    * asset from `uploading` to `ready`. The asset must belong to the

@@ -5,5 +5,6 @@ import { ConversationsService } from './conversations.service';
 import { ConversationsController } from './conversations.controller';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { DatabaseModule } from '../database/database.module';
-@Module({ imports: [DatabaseModule, JwtModule.registerAsync({ inject: [ConfigService], useFactory: (c: ConfigService) => ({ secret: c.get('jwt.accessSecret') }) })], controllers: [ConversationsController], providers: [ConversationsService, JwtAuthGuard], exports: [ConversationsService] })
+import { MediaModule } from '../media/media.module';
+@Module({ imports: [DatabaseModule, MediaModule, JwtModule.registerAsync({ inject: [ConfigService], useFactory: (c: ConfigService) => ({ secret: c.get('jwt.accessSecret') }) })], controllers: [ConversationsController], providers: [ConversationsService, JwtAuthGuard], exports: [ConversationsService] })
 export class ConversationsModule {}

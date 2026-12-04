@@ -524,4 +524,98 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get addedToContacts => 'تمت الإضافة إلى جهات الاتصال';
+
+  @override
+  String get attachPhoto => 'صورة من المعرض';
+
+  @override
+  String get attachVideo => 'فيديو من المعرض';
+
+  @override
+  String get takePhoto => 'التقاط صورة';
+
+  @override
+  String get recordVideo => 'تسجيل فيديو';
+
+  @override
+  String get uploading => 'جارٍ الرفع…';
+
+  @override
+  String get uploadFailed => 'تعذّر الرفع. حاول مجدداً.';
+
+  @override
+  String get fileTooLarge => 'هذا الملف أكبر من 100 م.ب.';
+
+  @override
+  String get pickFailed => 'تعذّر اختيار ذلك الملف. حاول مجدداً.';
+
+  @override
+  String get photoUpdated => 'تم تحديث الصورة الشخصية';
+
+  @override
+  String get groupPhotoUpdated => 'تم تحديث صورة المجموعة';
+
+  @override
+  String get photoUpdateFailed => 'تعذّر تحديث الصورة. حاول مجدداً.';
+
+  @override
+  String get changeGroupPhoto => 'تغيير صورة المجموعة';
+
+  @override
+  String get addCaption => 'أضف تعليقاً…';
+
+  @override
+  String get storyPosted => 'تم نشر الحالة';
+
+  @override
+  String get storyDeleted => 'تم حذف الحالة';
+
+  @override
+  String get deleteStory => 'حذف الحالة';
+
+  @override
+  String get noStories => 'لا توجد حالات بعد';
+
+  @override
+  String get noStoriesHint => 'شارك صورة أو فيديو يختفي بعد 24 ساعة.';
+
+  @override
+  String get yourStory => 'حالتك';
+
+  @override
+  String get imageMessage => 'صورة';
+
+  @override
+  String get videoMessage => 'فيديو';
+
+  @override
+  String get videoFailedToLoad => 'تعذّر تحميل هذا الفيديو.';
+
+  @override
+  String get imageFailedToLoad => 'تعذّر تحميل هذه الصورة.';
+
+  @override
+  String get mediaSendFailed => 'تعذّر الإرسال. حاول مجدداً.';
+
+  @override
+  String get voiceNoteUploadFailed => 'تعذّر إرسال الرسالة الصوتية. حاول مجدداً.';
+
+  @override
+  String get tapToPlayVideo => 'اضغط للتشغيل';
+
+  @override
+  String get viewPhoto => 'عرض الصورة';
+
+  @override
+  String storyHoursLeft(int hours) {
+    return 'متبقٍّ $hours س';
+  }
+
+  @override
+  String storyMinutesLeft(int minutes) {
+    return 'متبقٍّ $minutes د';
+  }
+
+  @override
+  String get storyLessThanMinute => 'أقل من دقيقة متبقية';
 }

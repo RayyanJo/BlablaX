@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +10,8 @@ import 'package:blablax/features/chat/data/repositories/chat_repository.dart';
 import 'package:blablax/features/chat/presentation/providers/chat_provider.dart';
 import 'package:blablax/features/chat/presentation/widgets/conversation_picker.dart';
 import 'package:blablax/features/chat/presentation/widgets/message_bubble.dart';
+import 'package:blablax/features/media/data/media_uploader.dart';
+import 'package:blablax/features/media/presentation/providers/media_providers.dart';
 import 'package:blablax/features/settings/data/sound_service.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 
@@ -22,6 +25,7 @@ class _NoopPlayer implements SoundPlayer {
 class _FakeChatRepository implements ChatRepository {
   final List<MessageType> sentTypes = <MessageType>[];
   final List<String> sentTexts = <String>[];
+  final List<String?> sentMediaIds = <String?>[];
 
   @override
   Future<List<Conversation>> getConversations() async => const <Conversation>[];
@@ -63,6 +67,7 @@ class _FakeChatRepository implements ChatRepository {
     String? replyToId,
   }) async {
     sentTypes.add(type);
+    sentMediaIds.add(mediaId);
     if (text != null) sentTexts.add(text);
     return Message(
       id: 'm-sent-${sentTypes.length}',
@@ -70,6 +75,7 @@ class _FakeChatRepository implements ChatRepository {
       senderId: 'u1',
       type: type,
       text: text,
+      mediaId: mediaId,
       mediaUrl: mediaId,
       createdAt: DateTime(2026, 12, 3, 10, 0),
     );
@@ -150,12 +156,45 @@ class _FakeChatRepository implements ChatRepository {
     required List<int> bytes,
   }) =>
       throw UnimplementedError();
+  @override
+  Future<String> getMediaUrl(String mediaId) => throw UnimplementedError();
+
+  @override
+  Future<Conversation> setGroupAvatar({
+    required String conversationId,
+    required String mediaId,
+  }) =>
+      throw UnimplementedError();
+}
+
+/// Fake uploader (batch B): records uploads and returns a canned
+/// media id instead of touching the network.
+class _FakeUploader extends MediaUploader {
+  _FakeUploader() : super(Dio());
+
+  final List<String> uploadedPaths = <String>[];
+
+  @override
+  Future<MediaUploadResult> uploadFile(
+    File file, {
+    String? filename,
+    String? contentType,
+    bool compressImage = true,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    uploadedPaths.add(file.path);
+    return const MediaUploadResult(
+      mediaId: 'media-uploaded',
+      contentType: 'application/octet-stream',
+    );
+  }
 }
 
 Message _msg(
   String id, {
   MessageType type = MessageType.text,
   String? text,
+  String? mediaId,
   String? mediaUrl,
   int? durationSeconds,
 }) {
@@ -165,6 +204,7 @@ Message _msg(
     senderId: 'u2',
     type: type,
     text: text,
+    mediaId: mediaId,
     mediaUrl: mediaUrl,
     durationSeconds: durationSeconds,
     createdAt: DateTime(2026, 12, 3, 10, 0),
@@ -193,13 +233,16 @@ class _FakeConversationsNotifier extends ConversationsNotifier {
 void main() {
   group('ChatNotifier.forwardMessage (item 58)', () {
     late _FakeChatRepository repository;
+    late _FakeUploader uploader;
     late ProviderContainer container;
 
     setUp(() {
       repository = _FakeChatRepository();
+      uploader = _FakeUploader();
       container = ProviderContainer(
         overrides: <Override>[
           chatRepositoryProvider.overrideWithValue(repository),
+          mediaUploaderProvider.overrideWithValue(uploader),
           soundServiceProvider.overrideWithValue(
             AppSoundService(
               player: _NoopPlayer(),
@@ -284,9 +327,30 @@ void main() {
       );
       expect(ok, isTrue);
       expect(repository.sentTypes, <MessageType>[MessageType.voice]);
+      // Batch B: the local file is uploaded first, and the send
+      // carries the ready asset's id — never the local path.
+      expect(uploader.uploadedPaths, <String>[file.path]);
+      expect(repository.sentMediaIds, <String?>['media-uploaded']);
       final List<Message> state =
           container.read(messagesProvider('c1')).valueOrNull!;
       expect(state.last.forwarded, isTrue);
+    });
+
+    test('an image WITH a media id forwards by id, no re-upload', () async {
+      final ChatNotifier n = await notifier();
+      final bool ok = await n.forwardMessage(
+        _msg(
+          'm1',
+          type: MessageType.image,
+          mediaId: 'media-1',
+          mediaUrl: 'https://example.com/img.jpg',
+        ),
+        senderId: 'u1',
+      );
+      expect(ok, isTrue);
+      expect(repository.sentTypes, <MessageType>[MessageType.image]);
+      expect(repository.sentMediaIds, <String?>['media-1']);
+      expect(uploader.uploadedPaths, isEmpty);
     });
 
     test('an image without text is NOT forwarded', () async {

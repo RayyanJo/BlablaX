@@ -25,7 +25,8 @@ import type { Conversation, Participant } from '../conversations/conversations.s
 import type { Message, MessageReaction } from '../messages/messages.service';
 import type { SessionRecord } from '../auth/auth.service';
 import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
-import type { UserRepository, ConversationRepository, MessageRepository, MessageCursor, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice, StarredMessageRepository, StarredMessage } from './repositories';
+import type { UserRepository, ConversationRepository, MessageRepository, MessageCursor, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice, StarredMessageRepository, StarredMessage, StoryRepository } from './repositories';
+import type { Story } from '../stories/stories.service';
 import type { UsageStore, UsageRecord } from '../ai/usage.service';
 
 /* ---------- row mappers (snake_case -> camelCase) ---------- */
@@ -40,7 +41,7 @@ function toReport(row: any): ReportRecord {
   return { id: row.id, reporterId: row.reporter_id, targetUserId: row.target_user_id, reason: row.reason, createdAt: row.created_at, status: row.status };
 }
 function toConversation(row: any, participants: Participant[]): Conversation {
-  return { id: row.id, type: row.type, title: row.title ?? undefined, participants, createdBy: row.created_by, createdAt: row.created_at, disappearingSeconds: row.disappearing_seconds ?? null };
+  return { id: row.id, type: row.type, title: row.title ?? undefined, participants, createdBy: row.created_by, createdAt: row.created_at, disappearingSeconds: row.disappearing_seconds ?? null, avatarUrl: row.avatar_url ?? undefined };
 }
 function toMessage(row: any): Message {
   return { id: row.id, conversationId: row.conversation_id, senderId: row.sender_id, type: row.type, content: row.content ?? undefined, mediaId: row.media_id ?? undefined, replyToId: row.reply_to_id ?? undefined, createdAt: row.created_at, editedAt: row.edited_at ?? undefined, deletedAt: row.deleted_at ?? undefined, readBy: row.read_by ?? [], isE2eeEncrypted: row.is_e2ee_encrypted ?? false };
@@ -57,6 +58,9 @@ function toAttachment(row: any): Attachment {
 function toUsage(row: any): UsageRecord {
   const prompt = Number(row.prompt_tokens); const completion = Number(row.completion_tokens);
   return { id: row.id, userId: row.user_id, agentId: row.agent_id ?? null, conversationId: row.conversation_id ?? null, provider: row.provider, model: row.model, promptTokens: prompt, completionTokens: completion, totalTokens: prompt + completion, estimatedCostUsd: parseFloat(row.estimated_cost_usd ?? '0'), requestId: row.request_id ?? undefined, createdAt: row.created_at };
+}
+function toStory(row: any): Story {
+  return { id: row.id, userId: row.user_id, mediaAssetId: row.media_asset_id, mediaType: row.media_type, caption: row.caption ?? undefined, createdAt: row.created_at, expiresAt: row.expires_at };
 }
 
 async function withTx<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -86,6 +90,10 @@ export class PgUserRepository implements UserRepository {
   }
   async findById(id: string): Promise<UserRecord | undefined> {
     const { rows } = await this.pool.query('SELECT * FROM users WHERE id = $1', [id]);
+    return rows[0] ? toUser(rows[0]) : undefined;
+  }
+  async findByAvatarMediaId(mediaAssetId: string): Promise<UserRecord | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM users WHERE avatar_url = $1 LIMIT 1', [`media:${mediaAssetId}`]);
     return rows[0] ? toUser(rows[0]) : undefined;
   }
   async list(): Promise<UserRecord[]> {
@@ -204,6 +212,16 @@ export class PgConversationRepository implements ConversationRepository {
     );
     return this.get(id);
   }
+  async setAvatar(id: string, avatarUrl: string): Promise<Conversation | undefined> {
+    const { rows } = await this.pool.query('UPDATE conversations SET avatar_url = $1 WHERE id = $2 RETURNING *', [avatarUrl, id]);
+    if (!rows[0]) return undefined;
+    return toConversation(rows[0], await this.loadParticipants(id));
+  }
+  async findByAvatarMediaId(mediaAssetId: string): Promise<Conversation | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM conversations WHERE avatar_url = $1 LIMIT 1', [`media:${mediaAssetId}`]);
+    if (!rows[0]) return undefined;
+    return toConversation(rows[0], await this.loadParticipants(rows[0].id));
+  }
   async setDisappearingSeconds(id: string, seconds: number | null): Promise<Conversation | undefined> {
     const { rows } = await this.pool.query('UPDATE conversations SET disappearing_seconds = $1 WHERE id = $2 RETURNING *', [seconds, id]);
     if (!rows[0]) return undefined;
@@ -247,6 +265,10 @@ export class PgMessageRepository implements MessageRepository {
   }
   async findById(id: string): Promise<Message | undefined> {
     const { rows } = await this.pool.query('SELECT * FROM messages WHERE id = $1', [id]);
+    return rows[0] ? toMessage(rows[0]) : undefined;
+  }
+  async findByMediaId(mediaAssetId: string): Promise<Message | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM messages WHERE media_id = $1 ORDER BY created_at ASC LIMIT 1', [mediaAssetId]);
     return rows[0] ? toMessage(rows[0]) : undefined;
   }
   async list(conversationId: string, limit: number, before?: MessageCursor): Promise<Message[]> {
@@ -568,5 +590,37 @@ export class PgStarredMessageRepository implements StarredMessageRepository {
   }
   async removeStarsForMessage(messageId: string): Promise<void> {
     await this.pool.query('DELETE FROM starred_messages WHERE message_id = $1', [messageId]);
+  }
+}
+
+/** Postgres StoryRepository (migration 008). Expiry is filtered at read time (expires_at > now) — no sweeper. */
+export class PgStoryRepository implements StoryRepository {
+  constructor(private readonly pool: Pool) {}
+  async create(input: { userId: string; mediaAssetId: string; mediaType: Story['mediaType']; caption?: string; expiresAt: Date }): Promise<Story> {
+    const { rows } = await this.pool.query(
+      'INSERT INTO stories (user_id, media_asset_id, media_type, caption, expires_at) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      [input.userId, input.mediaAssetId, input.mediaType, input.caption ?? null, input.expiresAt],
+    );
+    return toStory(rows[0]);
+  }
+  async findById(id: string): Promise<Story | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM stories WHERE id = $1', [id]);
+    return rows[0] ? toStory(rows[0]) : undefined;
+  }
+  async findByMediaAssetId(mediaAssetId: string): Promise<Story | undefined> {
+    const { rows } = await this.pool.query('SELECT * FROM stories WHERE media_asset_id = $1 ORDER BY created_at DESC LIMIT 1', [mediaAssetId]);
+    return rows[0] ? toStory(rows[0]) : undefined;
+  }
+  async listUnexpired(now: Date): Promise<Story[]> {
+    const { rows } = await this.pool.query('SELECT * FROM stories WHERE expires_at > $1 ORDER BY created_at DESC', [now]);
+    return rows.map(toStory);
+  }
+  async listUnexpiredForUser(userId: string, now: Date): Promise<Story[]> {
+    const { rows } = await this.pool.query('SELECT * FROM stories WHERE user_id = $1 AND expires_at > $2 ORDER BY created_at DESC', [userId, now]);
+    return rows.map(toStory);
+  }
+  async delete(id: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query('DELETE FROM stories WHERE id = $1', [id]);
+    return (rowCount ?? 0) > 0;
   }
 }

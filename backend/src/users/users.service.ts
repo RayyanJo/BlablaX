@@ -1,6 +1,7 @@
-import { Inject, Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, BadRequestException, NotFoundException, Optional } from '@nestjs/common';
 import { USER_REPOSITORY, UserRepository } from '../database/repositories';
 import { isPlanName } from '../subscriptions/plans';
+import { MediaService } from '../media/media.service';
 export type UserRole = 'user' | 'moderator' | 'admin';
 export interface PrivacySettings { showLastSeen: boolean; allowAiInGroups: boolean; allowMessagesFromStrangers: boolean; }
 export interface UserRecord { id: string; email: string; displayName: string; bio?: string; avatarUrl?: string; role: UserRole; /** Null for Google-only accounts (no password). */ passwordHash: string | null; privacy: PrivacySettings; createdAt: Date; banned?: boolean; /** Subscription plan; 'free' when unset. Quota dimensions only — no prices (see src/subscriptions/plans.ts). */ plan?: string; /** Google `sub` for accounts created or linked via Google sign-in. */ googleId?: string; /** 'email' (default) or 'google'. */ provider?: string; }
@@ -13,7 +14,13 @@ export interface ReportRecord { id: string; reporterId: string; targetUserId: st
  */
 @Injectable()
 export class UsersService {
-  constructor(@Inject(USER_REPOSITORY) private readonly repo: UserRepository) {}
+  constructor(
+    @Inject(USER_REPOSITORY) private readonly repo: UserRepository,
+    // Optional so older unit tests keep working: avatar resolution needs
+    // MediaService; without it a `media:` avatar reference is omitted
+    // (never leaked raw) and plain https avatars pass through.
+    @Optional() private readonly media?: MediaService,
+  ) {}
   create(data: { email: string; displayName: string; passwordHash?: string | null; googleId?: string; provider?: string }): Promise<UserRecord> {
     return this.repo.create(data);
   }
@@ -30,6 +37,20 @@ export class UsersService {
   }
   async updateProfile(id: string, patch: Partial<Pick<UserRecord, 'displayName' | 'bio' | 'avatarUrl'>>): Promise<UserRecord> {
     const u = await this.repo.updateProfile(id, patch); if (!u) throw new NotFoundException('User not found'); return u;
+  }
+  /**
+   * Set the caller's avatar from a ready media asset they own (same
+   * gate as message media: exists + ready + owned, else 400). The
+   * avatar is stored as the `media:<assetId>` reference — never the
+   * presigned URL itself (those expire in 15 minutes) — and resolved
+   * to a fresh URL at serialization time (see publicViewResolved).
+   */
+  async setAvatar(id: string, mediaId: string): Promise<UserRecord> {
+    if (!this.media) throw new Error('Setting a media avatar requires MediaService (not wired).');
+    await this.media.requireReadyOwnedAsset(mediaId, id);
+    const u = await this.repo.updateProfile(id, { avatarUrl: MediaService.avatarRefFor(mediaId) });
+    if (!u) throw new NotFoundException('User not found');
+    return u;
   }
   async updatePrivacy(id: string, patch: Partial<PrivacySettings>): Promise<PrivacySettings> {
     const p = await this.repo.updatePrivacy(id, patch); if (!p) throw new NotFoundException('User not found'); return p;
@@ -53,23 +74,63 @@ export class UsersService {
   async resolveReport(id: string, status: 'reviewed' | 'actioned'): Promise<ReportRecord> {
     const r = await this.repo.resolveReport(id, status); if (!r) throw new NotFoundException('Report not found'); return r;
   }
-  publicView(u: UserRecord) { const { passwordHash: _h, ...rest } = u; return rest; }
+  /**
+   * Sync view (no password hash). A `media:<id>` avatar reference is
+   * NOT a usable URL, so it is omitted here rather than leaked raw;
+   * use publicViewResolved when a fresh presigned URL is needed.
+   * Plain https avatars pass through unchanged.
+   */
+  publicView(u: UserRecord) {
+    const { passwordHash: _h, avatarUrl, ...rest } = u;
+    if (avatarUrl !== undefined && !MediaService.isAvatarMediaRef(avatarUrl)) return { ...rest, avatarUrl };
+    return rest;
+  }
+  /**
+   * publicView with the avatar resolved: a `media:<id>` reference
+   * becomes a fresh presigned GET URL; an unresolvable reference is
+   * omitted (never leaked raw). Plain https avatars pass through.
+   * The sync publicView keeps returning the stored value, minus a
+   * media reference (admin views) — it must never leak the marker.
+   */
+  async publicViewResolved(u: UserRecord): Promise<Omit<UserRecord, 'passwordHash'>> {
+    const view = this.publicView(u);
+    if (u.avatarUrl === undefined) return view;
+    const resolved = await this.resolveAvatar(u.avatarUrl);
+    if (resolved === undefined) return view; // unresolvable media ref stays omitted (publicView already stripped it)
+    return { ...view, avatarUrl: resolved };
+  }
+  /** Resolve one stored avatar value (plain URL passes through; media ref -> fresh presigned URL or undefined). */
+  async resolveAvatar(stored?: string): Promise<string | undefined> {
+    if (!stored) return undefined;
+    if (!MediaService.isAvatarMediaRef(stored)) return stored;
+    return this.media ? this.media.resolveAvatarUrl(stored) : undefined;
+  }
   /**
    * The QR-safe public profile: ONLY id, displayName, bio, avatarUrl —
    * NEVER email, phone, role, plan or any other private field. bio /
    * avatarUrl are omitted entirely when the record has none (the app's
-   * QR scan shows just a name + optional bio/avatar). Used by
+   * QR scan shows just a name + optional bio/avatar). A `media:<id>`
+   * avatar reference is omitted here (it is not a URL); use
+   * safePublicViewResolved for the resolved URL. Used by
    * GET /users/:id/public.
    */
   safePublicView(u: UserRecord): { id: string; displayName: string; bio?: string; avatarUrl?: string } {
     const out: { id: string; displayName: string; bio?: string; avatarUrl?: string } = { id: u.id, displayName: u.displayName };
     if (u.bio !== undefined) out.bio = u.bio;
-    if (u.avatarUrl !== undefined) out.avatarUrl = u.avatarUrl;
+    if (u.avatarUrl !== undefined && !MediaService.isAvatarMediaRef(u.avatarUrl)) out.avatarUrl = u.avatarUrl;
     return out;
+  }
+  /** safePublicView with the avatar resolved to a fresh presigned GET URL (omitted when unresolvable). */
+  async safePublicViewResolved(u: UserRecord): Promise<{ id: string; displayName: string; bio?: string; avatarUrl?: string }> {
+    const view = this.safePublicView(u);
+    if (u.avatarUrl === undefined) return view;
+    const resolved = await this.resolveAvatar(u.avatarUrl);
+    if (resolved === undefined) return view;
+    return { ...view, avatarUrl: resolved };
   }
   /** Public profile for any user (QR scan / add-friend): 404 when unknown. */
   async getPublicProfile(id: string): Promise<{ id: string; displayName: string; bio?: string; avatarUrl?: string }> {
-    const u = await this.repo.findById(id); if (!u) throw new NotFoundException('User not found'); return this.safePublicView(u);
+    const u = await this.repo.findById(id); if (!u) throw new NotFoundException('User not found'); return this.safePublicViewResolved(u);
   }
   private async require(id: string): Promise<UserRecord> { const u = await this.repo.findById(id); if (!u) throw new NotFoundException('User not found'); return u; }
 }

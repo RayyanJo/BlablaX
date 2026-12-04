@@ -66,6 +66,14 @@ class _FakeAuthRepository implements AuthRepository {
     user = user.copyWith(displayName: displayName, bio: bio);
     return user;
   }
+
+  @override
+  Future<UserModel> setAvatar({required String mediaId}) async {
+    user = user.copyWith(
+      avatarUrl: 'https://example.com/avatar/$mediaId.jpg',
+    );
+    return user;
+  }
 }
 
 void main() {

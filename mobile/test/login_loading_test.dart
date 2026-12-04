@@ -64,6 +64,9 @@ class HangingAuthRepository implements AuthRepository {
   @override
   Future<UserModel> updateProfile({String? displayName, String? bio}) =>
       throw UnimplementedError();
+  @override
+  Future<UserModel> setAvatar({required String mediaId}) =>
+      throw UnimplementedError();
 }
 
 /// Session restore must complete for the test to start from the idle

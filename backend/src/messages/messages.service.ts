@@ -8,9 +8,10 @@ import { ConversationsService } from '../conversations/conversations.service';
 import { ConversationType } from '../conversations/dto';
 import { MetricsService } from '../common/observability/metrics.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { MediaService } from '../media/media.service';
 import { REALTIME_EMITTER } from '../realtime/realtime-emitter';
 import type { RealtimeEmitter } from '../realtime/realtime-emitter';
-export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; /** From messages.is_e2ee_encrypted (always false today — E2EE is design-only); when real E2EE lands, the push trigger uses it for the generic body. */ isE2eeEncrypted?: boolean; /** Whether the viewer starred this message (false when no starred store is wired). Attached by send/list/search/edit/markRead. */ starredByMe?: boolean; }
+export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; /** Fresh presigned GET URL for the message's media (list/send/search enrichment). Null when the asset is not ready (or S3 is unconfigured); absent when the message has no media. */ mediaUrl?: string | null; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; /** From messages.is_e2ee_encrypted (always false today — E2EE is design-only); when real E2EE lands, the push trigger uses it for the generic body. */ isE2eeEncrypted?: boolean; /** Whether the viewer starred this message (false when no starred store is wired). Attached by send/list/search/edit/markRead. */ starredByMe?: boolean; }
 /** One row of GET /starred: the message plus who sent it, where it lives, and when it was starred. */
 export interface StarredMessageItem { id: string; conversationId: string; conversationTitle?: string; senderId: string; senderDisplayName?: string; type: MessageType; content?: string; createdAt: Date; starredAt: Date; }
 /** One emoji group on a message: the emoji, how many users reacted, and who. */
@@ -103,6 +104,10 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     // listStarred throw a plain error when it is not wired, and
     // enrichment defaults starredByMe to false).
     @Optional() @Inject(STARRED_REPOSITORY) private readonly starred?: StarredMessageRepository,
+    // Media (optional so older unit tests keep working): validates
+    // mediaId on send and resolves mediaUrl on enrichment. The real
+    // module always wires it via MediaModule.
+    @Optional() private readonly media?: MediaService,
   ) {}
   onModuleInit() {
     // Disappearing-message sweeper: no separate service/process — a
@@ -115,6 +120,12 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
   }
   onModuleDestroy() { if (this.expiryTimer) clearInterval(this.expiryTimer); }
   async send(conversationId: string, senderId: string, type: MessageType, content?: string, mediaId?: string, replyToId?: string, participantIds?: string[]): Promise<Message> {
+    // Media gate (Phase 1 batch B): an image/video/voice/file message
+    // carrying a mediaId must reference a ready asset the sender owns
+    // (400 otherwise). Messages without a mediaId are unchanged.
+    if (mediaId && (type === MessageType.IMAGE || type === MessageType.VIDEO || type === MessageType.VOICE || type === MessageType.FILE)) {
+      await this.media?.requireReadyOwnedAsset(mediaId, senderId);
+    }
     const created = await this.repo.create({ conversationId, senderId, type, content, mediaId, replyToId });
     // Delivery rows for every other participant start as 'sent'.
     const recipients = (participantIds ?? []).filter((id) => id !== senderId);
@@ -392,10 +403,29 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
       starsById = await this.starred.starredIdsFor(viewerId, messages.map((m) => m.id)).catch(() => new Map<string, boolean>());
     }
     const quoteCache = new Map<string, Message | undefined>();
+    const mediaUrls = await this.resolveMediaUrls(messages);
     const out: Message[] = [];
     for (const m of messages) {
       const groups = reactionsById.get(m.id) ?? [];
-      out.push({ ...m, reactions: this.toViews(groups, viewerId), replyTo: await this.resolveReplyTo(m, quoteCache), starredByMe: starsById.get(m.id) ?? false });
+      out.push({ ...m, mediaUrl: mediaUrls.get(m.id), reactions: this.toViews(groups, viewerId), replyTo: await this.resolveReplyTo(m, quoteCache), starredByMe: starsById.get(m.id) ?? false });
+    }
+    return out;
+  }
+  /**
+   * Fresh presigned GET URL per message that carries a mediaId (the
+   * viewer is always a participant for list/send/search). Null when the
+   * asset is missing / not ready (or S3 is unconfigured — no fake URL);
+   * messages without a mediaId get no entry, so `mediaUrl` stays
+   * undefined for them. When no MediaService is wired (older unit
+   * tests) every media message resolves to null.
+   */
+  private async resolveMediaUrls(messages: Message[]): Promise<Map<string, string | null>> {
+    const out = new Map<string, string | null>();
+    for (const m of messages) {
+      if (!m.mediaId) continue;
+      if (!this.media) { out.set(m.id, null); continue; }
+      const asset = await this.media.findAssetById(m.mediaId).catch(() => undefined);
+      out.set(m.id, asset && asset.status === 'ready' ? await this.media.presignedGetUrl(asset) : null);
     }
     return out;
   }

@@ -149,6 +149,15 @@ class _PaginatingRepository implements ChatRepository {
   }) =>
       throw UnimplementedError();
   @override
+  Future<String> getMediaUrl(String mediaId) => throw UnimplementedError();
+
+  @override
+  Future<Conversation> setGroupAvatar({
+    required String conversationId,
+    required String mediaId,
+  }) =>
+      throw UnimplementedError();
+  @override
   Future<Message> sendMessage({
     required String conversationId,
     required MessageType type,

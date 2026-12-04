@@ -5,6 +5,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/network/live_dio.dart';
+import 'package:blablax/features/media/data/media_uploader.dart';
+import 'package:blablax/features/media/presentation/providers/media_providers.dart';
 import 'package:blablax/features/settings/data/sound_service.dart';
 import '../../data/models/message.dart';
 import '../../data/repositories/chat_repository.dart';
@@ -164,16 +166,49 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     final ChatRepository repository = ref.watch(chatRepositoryProvider);
     final List<Message> page = await repository.getMessages(arg);
     _hasMoreOlder = page.length >= _pageSize;
-    return page;
+    return _withResolvedMedia(page);
   }
 
   String get _conversationId => arg;
+
+  /// Resolves `mediaId`-only messages to display URLs
+  /// (`GET /media/:id/url`): the server may return a message with a
+  /// media id and no `mediaUrl`, and a bare id is not renderable.
+  /// Best-effort per message — an unresolvable message keeps its id
+  /// and the bubble shows the honest "unavailable" state.
+  Future<List<Message>> _withResolvedMedia(List<Message> messages) async {
+    return Future.wait(messages.map(_resolveOne));
+  }
+
+  Future<Message> _resolveOne(Message message) async {
+    if (message.mediaId == null || message.mediaId!.isEmpty) {
+      return message;
+    }
+    final String? url = message.mediaUrl;
+    if (url != null &&
+        (url.startsWith('http://') || url.startsWith('https://'))) {
+      return message;
+    }
+    // A local path (optimistic upload / voice draft) is already
+    // renderable — never resolve it against the server.
+    if (url != null && !url.startsWith('http')) return message;
+    try {
+      final String resolved = await ref
+          .read(chatRepositoryProvider)
+          .getMediaUrl(message.mediaId!);
+      return message.copyWith(mediaUrl: resolved);
+    } on AppException {
+      return message;
+    }
+  }
 
   Future<void> refresh() async {
     _hasMoreOlder = true;
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(
-      () => ref.read(chatRepositoryProvider).getMessages(_conversationId),
+      () async => _withResolvedMedia(
+        await ref.read(chatRepositoryProvider).getMessages(_conversationId),
+      ),
     );
     final List<Message>? loaded = state.valueOrNull;
     if (loaded != null) _hasMoreOlder = loaded.length >= _pageSize;
@@ -202,9 +237,10 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     // Re-emit so the screen rebuilds and shows the loading spinner.
     state = AsyncValue.data(<Message>[...current]);
     try {
-      final List<Message> page = await ref
+      final List<Message> rawPage = await ref
           .read(chatRepositoryProvider)
           .getMessages(_conversationId, before: oldest.id);
+      final List<Message> page = await _withResolvedMedia(rawPage);
       // Merge against the latest list (a realtime message may have
       // arrived while the page was in flight).
       final List<Message> latest = state.valueOrNull ?? current;
@@ -297,15 +333,87 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     }
   }
 
+  /// Sends a photo or video: uploads the file first (shared
+  /// [MediaUploader], presign → PUT → complete, with [onProgress] for
+  /// the composer's progress bar), then sends the message with the
+  /// ready asset's id and the optional [caption] as content. The
+  /// optimistic bubble shows the LOCAL file immediately (status
+  /// sending) so the sender sees their photo while it uploads; on
+  /// server confirm the local path is kept (instant rendering on this
+  /// device) while the server's media id is recorded for forwarding.
+  /// An upload failure marks the bubble failed and rethrows — the UI
+  /// reports it honestly instead of showing a sent photo that never
+  /// left the device.
+  Future<void> sendMedia({
+    required File file,
+    required MessageType type,
+    String? caption,
+    String? senderId,
+    String? replyToId,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    assert(type == MessageType.image || type == MessageType.video);
+    final String localId = 'local-${DateTime.now().microsecondsSinceEpoch}';
+    final Message optimistic = Message(
+      id: localId,
+      conversationId: _conversationId,
+      senderId: senderId ?? '',
+      type: type,
+      text: caption,
+      mediaUrl: file.path,
+      createdAt: DateTime.now(),
+      status: MessageStatus.sending,
+      replyToId: replyToId,
+    );
+    final List<Message> current = state.valueOrNull ?? <Message>[];
+    state = AsyncValue.data(<Message>[...current, optimistic]);
+    try {
+      final MediaUploadResult uploaded =
+          await ref.read(mediaUploaderProvider).uploadFile(
+                file,
+                onProgress: onProgress,
+              );
+      final Message sent =
+          await ref.read(chatRepositoryProvider).sendMessage(
+                conversationId: _conversationId,
+                type: type,
+                text: caption,
+                mediaId: uploaded.mediaId,
+                replyToId: replyToId,
+              );
+      final List<Message> updated = (state.valueOrNull ?? <Message>[])
+          .map(
+            (Message m) => m.id == localId
+                ? sent.copyWith(mediaUrl: file.path)
+                : m,
+          )
+          .toList();
+      state = AsyncValue.data(updated);
+      ref
+          .read(conversationsProvider.notifier)
+          .updateLastMessage(_conversationId, sent);
+      unawaited(ref.read(soundServiceProvider).playSend());
+    } on AppException {
+      final List<Message> updated = (state.valueOrNull ?? <Message>[])
+          .map(
+            (Message m) =>
+                m.id == localId ? m.copyWith(status: MessageStatus.failed) : m,
+          )
+          .toList();
+      state = AsyncValue.data(updated);
+      rethrow;
+    }
+  }
+
   /// Sends a voice note recorded on this device (Council proposal 3).
   ///
-  /// The audio file lives on the sender's device ([filePath] is a local
-  /// path) and is sent as the message's `mediaId`; the server stores the
-  /// reference, so playback works on this device. Cross-device playback
-  /// needs the S3 media-upload flow (`uploadMedia`), which is still a
-  /// TODO — the message is NOT presented as uploaded anywhere. The
-  /// optimistic bubble keeps the local path and duration even after the
-  /// server confirms, because the server round-trip does not return them.
+  /// Batch B: the audio is now UPLOADED via the shared uploader
+  /// before sending (type `voice` + the ready asset's id), so the note
+  /// plays on the other device from its `mediaUrl` — not just on the
+  /// recorder's phone. The optimistic bubble keeps the local path (and
+  /// duration) even after the server confirms, because the server
+  /// round-trip does not return them. An upload failure marks the
+  /// bubble failed and rethrows for the UI to report.
   Future<void> sendVoice({
     required String filePath,
     required int durationSeconds,
@@ -329,10 +437,19 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     final List<Message> current = state.valueOrNull ?? <Message>[];
     state = AsyncValue.data(<Message>[...current, optimistic]);
     try {
+      // The recorder writes AAC-LC in a .m4a container; the backend's
+      // allow-list has no audio/mp4, so the uploader sends it as
+      // application/octet-stream (see contentTypeForFile) rather than
+      // a mislabelled audio/mpeg.
+      final MediaUploadResult uploaded =
+          await ref.read(mediaUploaderProvider).uploadFile(
+                File(filePath),
+                compressImage: false,
+              );
       final Message sent = await repository.sendMessage(
         conversationId: _conversationId,
         type: MessageType.voice,
-        mediaId: filePath,
+        mediaId: uploaded.mediaId,
       );
       final List<Message> updated = (state.valueOrNull ?? <Message>[])
           .map(
@@ -421,11 +538,15 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
 
   /// Forwards [message] into this conversation (item 58): a normal
   /// send carrying the original content — text as text, a dolphin as
-  /// a dolphin, a voice note as a voice note when its audio file is
-  /// still on this device. Returns false when there is nothing honest
-  /// to forward (an image / video / file without text, or a voice note
-  /// whose file is gone) — the caller reports that instead of sending
-  /// a fake placeholder. No backend work: forwarding is a normal send.
+  /// a dolphin, an image / video / voice note by its media id when the
+  /// server knows it (batch B: the asset already lives in storage, so
+  /// forwarding reuses it instead of re-uploading). A voice note whose
+  /// file is still on this device but has no media id yet falls back
+  /// to re-uploading the local file. Returns false when there is
+  /// nothing honest to forward (an image / video / file without a
+  /// media id or a local file, or a voice note whose file is gone) —
+  /// the caller reports that instead of sending a fake placeholder.
+  /// No backend work: forwarding is a normal send.
   Future<bool> forwardMessage(
     Message message, {
     String senderId = '',
@@ -434,7 +555,22 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       await sendDolphin(senderId: senderId, forwarded: true);
       return true;
     }
+    if (message.type == MessageType.image ||
+        message.type == MessageType.video ||
+        message.type == MessageType.file) {
+      final String? mediaId = message.mediaId;
+      if (mediaId != null && mediaId.isNotEmpty) {
+        await _forwardByMediaId(message, mediaId, senderId: senderId);
+        return true;
+      }
+      return false;
+    }
     if (message.type == MessageType.voice) {
+      final String? mediaId = message.mediaId;
+      if (mediaId != null && mediaId.isNotEmpty) {
+        await _forwardByMediaId(message, mediaId, senderId: senderId);
+        return true;
+      }
       final String? path = message.mediaUrl;
       final int duration = message.durationSeconds ?? 0;
       if (path != null &&
@@ -460,7 +596,68 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     return false;
   }
 
-  /// Retries a failed optimistic message by re-sending its text and
+  /// Forwards a media message by its existing asset id: an optimistic
+  /// bubble with the original's (remote) URL, then the server send.
+  /// The file is never re-uploaded.
+  Future<void> _forwardByMediaId(
+    Message message,
+    String mediaId, {
+    String senderId = '',
+  }) async {
+    final ChatRepository repository = ref.read(chatRepositoryProvider);
+    final String localId = 'local-${DateTime.now().microsecondsSinceEpoch}';
+    final Message optimistic = Message(
+      id: localId,
+      conversationId: _conversationId,
+      senderId: senderId,
+      type: message.type,
+      text: message.text,
+      mediaId: mediaId,
+      mediaUrl: message.mediaUrl,
+      durationSeconds: message.durationSeconds,
+      createdAt: DateTime.now(),
+      status: MessageStatus.sending,
+      forwarded: true,
+    );
+    final List<Message> current = state.valueOrNull ?? <Message>[];
+    state = AsyncValue.data(<Message>[...current, optimistic]);
+    try {
+      final Message sent = await repository.sendMessage(
+        conversationId: _conversationId,
+        type: message.type,
+        text: message.text,
+        mediaId: mediaId,
+      );
+      final List<Message> updated = (state.valueOrNull ?? <Message>[])
+          .map(
+            (Message m) => m.id == localId
+                // The server returns a fresh mediaUrl for the forwarded
+                // asset; a response without one keeps the original's
+                // URL instead of a bare media id that cannot render.
+                ? (sent.mediaUrl == null
+                    ? sent.copyWith(mediaUrl: message.mediaUrl)
+                    : sent)
+                : m,
+          )
+          .toList();
+      state = AsyncValue.data(updated);
+      ref
+          .read(conversationsProvider.notifier)
+          .updateLastMessage(_conversationId, sent);
+      unawaited(ref.read(soundServiceProvider).playSend());
+    } on AppException {
+      final List<Message> updated = (state.valueOrNull ?? <Message>[])
+          .map(
+            (Message m) =>
+                m.id == localId ? m.copyWith(status: MessageStatus.failed) : m,
+          )
+          .toList();
+      state = AsyncValue.data(updated);
+      rethrow;
+    }
+  }
+
+  /// Retries a failed optimistic message by re-sending it and
   /// replacing the failed entry with the server-confirmed one.
   /// TODO: retry currently re-sends as a new message (the backend has no
   /// client-message-id / idempotency key yet); confirm with the backend
@@ -473,6 +670,50 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     );
     if (failed.type == MessageType.dolphin) {
       await sendDolphin(senderId: failed.senderId);
+      return;
+    }
+    // A failed media send retries from the LOCAL file it still holds
+    // (the optimistic bubble keeps the path): a photo/video re-uploads,
+    // a voice note re-uploads its audio. A failed forward whose asset
+    // already has a media id retries by id instead.
+    if (failed.type == MessageType.image ||
+        failed.type == MessageType.video) {
+      final String? mediaId = failed.mediaId;
+      final String? path = failed.mediaUrl;
+      if (mediaId != null && mediaId.isNotEmpty) {
+        await _forwardByMediaId(failed, mediaId, senderId: failed.senderId);
+        return;
+      }
+      if (path != null && path.isNotEmpty && File(path).existsSync()) {
+        await sendMedia(
+          file: File(path),
+          type: failed.type,
+          caption: failed.text,
+          senderId: failed.senderId,
+          replyToId: failed.replyToId,
+        );
+        return;
+      }
+      return;
+    }
+    if (failed.type == MessageType.voice) {
+      final String? mediaId = failed.mediaId;
+      if (mediaId != null && mediaId.isNotEmpty) {
+        await _forwardByMediaId(failed, mediaId, senderId: failed.senderId);
+        return;
+      }
+      final String? path = failed.mediaUrl;
+      if (path != null &&
+          path.isNotEmpty &&
+          File(path).existsSync() &&
+          (failed.durationSeconds ?? 0) >= 1) {
+        await sendVoice(
+          filePath: path,
+          durationSeconds: failed.durationSeconds ?? 0,
+          senderId: failed.senderId,
+        );
+        return;
+      }
       return;
     }
     await sendText(
@@ -608,7 +849,8 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
 
   /// Applies a realtime `message:new` event: inserts the message if it is
   /// not already in the list (e.g. the optimistic copy is replaced), and
-  /// updates the conversation preview.
+  /// updates the conversation preview. A media id without a URL is
+  /// resolved first (same as the page load) so the bubble renders.
   void applyRealtimeNew(Message message) {
     final List<Message> current = state.valueOrNull ?? <Message>[];
     if (current.any((Message m) => m.id == message.id)) {
@@ -619,6 +861,11 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     ref
         .read(conversationsProvider.notifier)
         .updateLastMessage(_conversationId, message);
+    unawaited(_resolveOne(message).then((Message resolved) {
+      if (resolved.mediaUrl != message.mediaUrl) {
+        _replaceMessage(resolved);
+      }
+    }));
   }
 
   /// Applies a realtime `message:edited` event.

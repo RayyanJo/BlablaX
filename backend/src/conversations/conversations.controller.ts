@@ -1,7 +1,7 @@
 import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { ConversationsService } from './conversations.service';
-import { AddParticipantDto, CreateConversationDto, CreateDmDto, SetArchivedDto, SetDisappearingDto } from './dto';
+import { AddParticipantDto, CreateConversationDto, CreateDmDto, SetArchivedDto, SetConversationAvatarDto, SetDisappearingDto } from './dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 @Controller('conversations') @UseGuards(JwtAuthGuard)
@@ -26,6 +26,10 @@ export class ConversationsController {
   /** Archive / unarchive a conversation for the caller only. Any participant may archive for themselves. */
   @Patch(':id/archive') async setArchived(@Param('id') id: string, @CurrentUser('sub') userId: string, @Body() dto: SetArchivedDto) {
     return this.convs.setArchived(id, userId, dto.archived);
+  }
+  /** Set the group picture from a ready media asset the caller owns (owner/admin only; members get 403). */
+  @Post(':id/avatar') async setAvatar(@Param('id') id: string, @CurrentUser('sub') userId: string, @Body() dto: SetConversationAvatarDto) {
+    return this.convs.setAvatar(id, userId, dto.mediaId);
   }
   /** Set the disappearing-message timer (null = off). Any participant may set it. */
   @Patch(':id/disappearing') async setDisappearing(@Param('id') id: string, @CurrentUser('sub') userId: string, @Body() dto: SetDisappearingDto) {

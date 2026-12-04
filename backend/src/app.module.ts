@@ -8,6 +8,7 @@ import { UsersModule } from './users/users.module';
 import { ConversationsModule } from './conversations/conversations.module';
 import { MessagesModule } from './messages/messages.module';
 import { MediaModule } from './media/media.module';
+import { StoriesModule } from './stories/stories.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { AiModule } from './ai/ai.module';
 import { AdminModule } from './admin/admin.module';
@@ -18,6 +19,6 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { ObservabilityModule } from './common/observability/observability.module';
 import { SecurityModule } from './common/security/security.module';
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true, load: [configuration] }), DatabaseModule, HealthModule, AuthModule, UsersModule, ConversationsModule, MessagesModule, MediaModule, RealtimeModule, AiModule, AdminModule, CommunitiesModule, E2eeModule, CallsModule, NotificationsModule, ObservabilityModule, SecurityModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true, load: [configuration] }), DatabaseModule, HealthModule, AuthModule, UsersModule, ConversationsModule, MessagesModule, MediaModule, StoriesModule, RealtimeModule, AiModule, AdminModule, CommunitiesModule, E2eeModule, CallsModule, NotificationsModule, ObservabilityModule, SecurityModule],
 })
 export class AppModule {}

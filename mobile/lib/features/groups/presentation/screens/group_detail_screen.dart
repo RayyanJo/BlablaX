@@ -1,7 +1,15 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
+import 'package:blablax/core/theme/design_tokens.dart';
+import 'package:blablax/features/media/presentation/providers/media_providers.dart';
+import 'package:blablax/features/media/presentation/widgets/media_pick_sheet.dart';
+import 'package:blablax/l10n/gen/app_localizations.dart';
+import 'package:blablax/shared/widgets/premium_widgets.dart';
 import '../../../chat/data/models/message.dart';
 import '../../../chat/presentation/providers/chat_provider.dart';
 
@@ -25,6 +33,64 @@ class GroupDetailScreen extends ConsumerStatefulWidget {
 
 class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
   bool _isMuted = false;
+  bool _uploadingPhoto = false;
+
+  /// Changes the group picture (batch B): gallery or camera pick,
+  /// upload via the shared uploader, `POST /conversations/:id/avatar`,
+  /// then a conversation-list refresh so the new picture shows
+  /// everywhere. NOTE: the avatar endpoint path is the batch-B
+  /// contract assumption (see ChatRepository.setGroupAvatar) — if the
+  /// backend ships a different path this 404s and must be corrected
+  /// at integration.
+  Future<void> _changeGroupPhoto() async {
+    if (_uploadingPhoto) return;
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final PhotoChoice? choice = await showPhotoSheet(context);
+    if (choice == null || !mounted) return;
+    XFile? picked;
+    try {
+      picked = await ImagePicker().pickImage(
+        source: choice == PhotoChoice.camera
+            ? ImageSource.camera
+            : ImageSource.gallery,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.pickFailed)),
+      );
+      return;
+    }
+    if (picked == null || !mounted) return;
+    setState(() => _uploadingPhoto = true);
+    try {
+      final String mediaId = (await ref
+              .read(mediaUploaderProvider)
+              .uploadFile(File(picked.path)))
+          .mediaId;
+      await ref.read(chatRepositoryProvider).setGroupAvatar(
+            conversationId: widget.groupId,
+            mediaId: mediaId,
+          );
+      await ref.read(conversationsProvider.notifier).refresh();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.groupPhotoUpdated)),
+      );
+    } on AppException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.photoUpdateFailed)),
+      );
+    } finally {
+      if (mounted) setState(() => _uploadingPhoto = false);
+    }
+  }
 
   Future<void> _addMember() async {
     final TextEditingController controller = TextEditingController();
@@ -143,11 +209,47 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
           return ListView(
             children: <Widget>[
               ListTile(
-                leading: CircleAvatar(
-                  child: Text(
-                    (group.title.isEmpty ? 'G' : group.title[0])
-                        .toUpperCase(),
-                  ),
+                leading: Stack(
+                  clipBehavior: Clip.none,
+                  children: <Widget>[
+                    PremiumAvatar(
+                      label: group.title,
+                      imageUrl: group.avatarUrl,
+                      radius: 24,
+                    ),
+                    PositionedDirectional(
+                      end: -4,
+                      bottom: -4,
+                      child: Material(
+                        color: BlablaXColors.blue,
+                        shape: const CircleBorder(),
+                        elevation: 2,
+                        child: InkWell(
+                          key: const Key('groupPhotoButton'),
+                          customBorder: const CircleBorder(),
+                          onTap:
+                              _uploadingPhoto ? null : _changeGroupPhoto,
+                          child: Padding(
+                            padding: const EdgeInsets.all(5),
+                            child: _uploadingPhoto
+                                ? const SizedBox(
+                                    width: 12,
+                                    height: 12,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.camera_alt,
+                                    size: 12,
+                                    color: Colors.white,
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 title: Text(group.title.isEmpty ? 'Group' : group.title),
                 subtitle: Text('${members.length} members'),

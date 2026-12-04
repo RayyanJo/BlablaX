@@ -200,6 +200,15 @@ class _FakeChatRepository implements ChatRepository {
     required List<int> bytes,
   }) =>
       throw UnimplementedError();
+  @override
+  Future<String> getMediaUrl(String mediaId) => throw UnimplementedError();
+
+  @override
+  Future<Conversation> setGroupAvatar({
+    required String conversationId,
+    required String mediaId,
+  }) =>
+      throw UnimplementedError();
 }
 
 /// Records socket emits instead of talking to a server.
@@ -273,6 +282,9 @@ class _FakeAuthRepository implements AuthRepository {
 
   @override
   Future<UserModel> updateProfile({String? displayName, String? bio}) =>
+      throw UnimplementedError();
+  @override
+  Future<UserModel> setAvatar({required String mediaId}) =>
       throw UnimplementedError();
 }
 

@@ -19,6 +19,7 @@ import type { MessageType } from '../messages/dto';
 import type { ConversationType } from '../conversations/dto';
 import type { SessionRecord } from '../auth/auth.service';
 import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
+import type { Story, StoryMediaType } from '../stories/stories.service';
 import type { PushPlatform, PushProviderName } from '../notifications/notifications.service';
 
 export const USER_REPOSITORY = 'USER_REPOSITORY';
@@ -26,6 +27,8 @@ export const CONVERSATION_REPOSITORY = 'CONVERSATION_REPOSITORY';
 export const MESSAGE_REPOSITORY = 'MESSAGE_REPOSITORY';
 export const SESSION_REPOSITORY = 'SESSION_REPOSITORY';
 export const MEDIA_REPOSITORY = 'MEDIA_REPOSITORY';
+/** Stories (Phase 1 batch B, migration 008): 24h ephemeral stories. */
+export const STORY_REPOSITORY = 'STORY_REPOSITORY';
 /** Push devices (Step 4 follow-up): registered FCM/APNs device tokens. */
 export const PUSH_DEVICE_REPOSITORY = 'PUSH_DEVICE_REPOSITORY';
 /** Starred messages (2026-12-03): one row per (user, message). */
@@ -47,6 +50,14 @@ export interface UserRepository {
   search(query: string): Promise<UserRecord[]>;
   updateProfile(id: string, patch: Partial<Pick<UserRecord, 'displayName' | 'bio' | 'avatarUrl'>>): Promise<UserRecord | undefined>;
   updatePrivacy(id: string, patch: Partial<PrivacySettings>): Promise<PrivacySettings | undefined>;
+  /**
+   * The user whose stored avatar references this media asset
+   * (`avatar_url = 'media:<assetId>'` — see MediaService.AVATAR_MEDIA_PREFIX).
+   * Used by GET /media/:id/url: any authenticated user may view an avatar,
+   * so a referenced asset is downloadable by anyone. Undefined when no
+   * user references the asset.
+   */
+  findByAvatarMediaId(mediaAssetId: string): Promise<UserRecord | undefined>;
   setRole(id: string, role: UserRole): Promise<UserRecord | undefined>;
   setBanned(id: string, banned: boolean): Promise<UserRecord | undefined>;
   /** Subscription plan (free/plus/pro/business/enterprise); unknown names are rejected by the service. */
@@ -72,6 +83,10 @@ export interface ConversationRepository {
   listForUser(userId: string): Promise<Conversation[]>;
   isParticipant(id: string, userId: string): Promise<boolean>;
   addParticipant(id: string, userId: string, role: Participant['role']): Promise<Conversation | undefined>;
+  /** Set the conversation (group) picture reference (`avatar_url`, same `media:<id>` convention as users). Undefined when the conversation does not exist. */
+  setAvatar(id: string, avatarUrl: string): Promise<Conversation | undefined>;
+  /** The conversation whose stored avatar references this media asset (see findByAvatarMediaId on UserRepository). */
+  findByAvatarMediaId(mediaAssetId: string): Promise<Conversation | undefined>;
   /** Set the disappearing-message timer (null = off). Undefined when the conversation does not exist. */
   setDisappearingSeconds(id: string, seconds: number | null): Promise<Conversation | undefined>;
   /** All conversations with a timer switched on (for the expiry sweeper). */
@@ -107,6 +122,13 @@ export interface MessageCursor { id: string; createdAt: Date; }
 export interface MessageRepository {
   create(input: { conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; replyToId?: string }): Promise<Message>;
   findById(id: string): Promise<Message | undefined>;
+  /**
+   * The (first) message carrying this media asset, if any. Used by
+   * GET /media/:id/url: a caller who participates in that message's
+   * conversation may download the asset. Undefined when no message
+   * references the asset (e.g. an unattached upload).
+   */
+  findByMediaId(mediaAssetId: string): Promise<Message | undefined>;
   /**
    * Message history, latest-first paging (fix #5 — the old oldest-first
    * `ORDER BY created_at ASC LIMIT N` hid every message past the first
@@ -207,6 +229,20 @@ export interface PushDeviceRepository {
 export interface StarredMessage {
   message: Message;
   starredAt: Date;
+}
+
+/** Stories (Phase 1 batch B, migration 008): 24h ephemeral stories. */
+export interface StoryRepository {
+  create(input: { userId: string; mediaAssetId: string; mediaType: StoryMediaType; caption?: string; expiresAt: Date }): Promise<Story>;
+  findById(id: string): Promise<Story | undefined>;
+  /** The story using this media asset, if any (used by GET /media/:id/url). */
+  findByMediaAssetId(mediaAssetId: string): Promise<Story | undefined>;
+  /** All unexpired stories (expires_at > now), newest first. */
+  listUnexpired(now: Date): Promise<Story[]>;
+  /** The user's unexpired stories, newest first. */
+  listUnexpiredForUser(userId: string, now: Date): Promise<Story[]>;
+  /** Hard delete (the media asset itself stays). False when the story does not exist. */
+  delete(id: string): Promise<boolean>;
 }
 
 export interface StarredMessageRepository {
