@@ -321,7 +321,10 @@ class _MyBlablaXScreenState extends ConsumerState<MyBlablaXScreen> {
                       ),
                       itemCount: media.length,
                       itemBuilder: (BuildContext context, int index) {
-                        return _MyMediaTile(asset: media[index]);
+                        return _MyMediaTile(
+                          key: ValueKey(media[index].id),
+                          asset: media[index],
+                        );
                       },
                     ),
                   );
@@ -405,7 +408,7 @@ String _formatBytes(int? bytes) {
 /// full-screen image viewer for photos, an inline player page for
 /// videos, and a details sheet for audio/files (no fake playback).
 class _MyMediaTile extends ConsumerStatefulWidget {
-  const _MyMediaTile({required this.asset});
+  const _MyMediaTile({super.key, required this.asset});
 
   final MyMediaAsset asset;
 
@@ -505,6 +508,12 @@ class _MyMediaTileState extends ConsumerState<_MyMediaTile> {
             ? Image.network(
                 url,
                 fit: BoxFit.cover,
+                // Downsample: the grid tile is ~130 logical px wide, so
+                // 400px (x dpr 3) is plenty. Without this, an
+                // original-quality photo is decoded at full resolution
+                // per tile and can black out the whole Flutter surface.
+                cacheWidth: 400,
+                cacheHeight: 400,
                 errorBuilder: (BuildContext context, Object error,
                         StackTrace? stackTrace) =>
                     const Center(child: Icon(Icons.broken_image_outlined)),

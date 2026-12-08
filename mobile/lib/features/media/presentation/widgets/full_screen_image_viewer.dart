@@ -40,6 +40,17 @@ class FullScreenImageViewer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
+    // Downsample to the screen width (capped): an original-quality
+    // phone photo (e.g. 4032x3024) decoded at full resolution exhausts
+    // texture/memory headroom and blacks out the whole Flutter surface
+    // on the phone — photo shows briefly, then black, Back dead.
+    // 1440px is the most this viewer can ever display (screen width x
+    // device pixel ratio). memCacheWidth caps the decoded image in
+    // memory; maxWidthDiskCache caps what is stored on disk.
+    final int maxWidth = (MediaQuery.of(context).size.width *
+            MediaQuery.of(context).devicePixelRatio)
+        .round()
+        .clamp(1, 1440);
     final Widget image = _isLocal
         ? Image.file(
             File(imageUrl),
@@ -52,6 +63,8 @@ class FullScreenImageViewer extends StatelessWidget {
         : CachedNetworkImage(
             imageUrl: imageUrl,
             fit: BoxFit.contain,
+            memCacheWidth: maxWidth,
+            maxWidthDiskCache: maxWidth,
             placeholder: (BuildContext context, String url) =>
                 const Center(child: CircularProgressIndicator()),
             errorWidget: (BuildContext context, String url, Object error) =>

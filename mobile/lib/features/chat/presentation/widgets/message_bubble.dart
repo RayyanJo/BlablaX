@@ -267,6 +267,13 @@ class MessageBubble extends StatelessWidget {
                 imageUrl: url,
                 width: 200,
                 fit: BoxFit.cover,
+                // Downsample: the bubble is 200 logical px wide, so 600px
+                // (x dpr 3) is plenty. Without this, an original-quality
+                // photo is decoded at full resolution here AND again in
+                // the full-screen viewer — enough to black out the
+                // whole Flutter surface on the phone.
+                memCacheWidth: 600,
+                maxWidthDiskCache: 600,
                 placeholder: (BuildContext context, String url) =>
                     const SizedBox(
                   width: 200,
