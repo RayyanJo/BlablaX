@@ -1169,6 +1169,42 @@ abstract class AppLocalizations {
   /// **'Could not pick that file. Please try again.'**
   String get pickFailed;
 
+  /// No description provided for @imageQualityTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Photo quality'**
+  String get imageQualityTitle;
+
+  /// No description provided for @imageQualityOriginal.
+  ///
+  /// In en, this message translates to:
+  /// **'Original — {size}'**
+  String imageQualityOriginal(String size);
+
+  /// No description provided for @imageQualityOriginalHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Full resolution, larger file'**
+  String get imageQualityOriginalHint;
+
+  /// No description provided for @imageQualityCompressed.
+  ///
+  /// In en, this message translates to:
+  /// **'Compressed'**
+  String get imageQualityCompressed;
+
+  /// No description provided for @imageQualityCompressedHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Smaller file, faster to send'**
+  String get imageQualityCompressedHint;
+
+  /// No description provided for @imageQualityDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Default'**
+  String get imageQualityDefault;
+
   /// No description provided for @photoUpdated.
   ///
   /// In en, this message translates to:
@@ -1300,6 +1336,126 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'less than a minute left'**
   String get storyLessThanMinute;
+
+  /// No description provided for @emoji.
+  ///
+  /// In en, this message translates to:
+  /// **'Emoji'**
+  String get emoji;
+
+  /// No description provided for @imageQuality.
+  ///
+  /// In en, this message translates to:
+  /// **'Image quality'**
+  String get imageQuality;
+
+  /// No description provided for @imageQualityOriginalLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Original'**
+  String get imageQualityOriginalLabel;
+
+  /// No description provided for @imageQualityHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Original sends photos at full quality and uses more data.'**
+  String get imageQualityHint;
+
+  /// No description provided for @removeContact.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove contact'**
+  String get removeContact;
+
+  /// No description provided for @removeContactConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove {name} from your contacts?'**
+  String removeContactConfirm(String name);
+
+  /// No description provided for @contactRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'Contact removed'**
+  String get contactRemoved;
+
+  /// No description provided for @councilRooms.
+  ///
+  /// In en, this message translates to:
+  /// **'Council rooms'**
+  String get councilRooms;
+
+  /// No description provided for @newCouncil.
+  ///
+  /// In en, this message translates to:
+  /// **'New council'**
+  String get newCouncil;
+
+  /// No description provided for @councilTopicLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'What should the agents debate?'**
+  String get councilTopicLabel;
+
+  /// No description provided for @noCouncilsYet.
+  ///
+  /// In en, this message translates to:
+  /// **'No council rooms yet — start one and the agents will debate the topic.'**
+  String get noCouncilsYet;
+
+  /// No description provided for @twoFactorNoSession.
+  ///
+  /// In en, this message translates to:
+  /// **'Your sign-in expired. Please sign in again.'**
+  String get twoFactorNoSession;
+
+  /// No description provided for @twoFactorCodeHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Codes refresh every 30 seconds — use the current code from your authenticator app.'**
+  String get twoFactorCodeHint;
+
+  /// No description provided for @pushNotificationsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn off to stop all push notifications on this device.'**
+  String get pushNotificationsHint;
+
+  /// No description provided for @messageNotificationsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn off to stop push notifications for new messages.'**
+  String get messageNotificationsHint;
+
+  /// No description provided for @verificationCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Verification code'**
+  String get verificationCode;
+
+  /// No description provided for @enterSixDigitCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the 6-digit code.'**
+  String get enterSixDigitCode;
+
+  /// No description provided for @signIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in'**
+  String get signIn;
+
+  /// No description provided for @backToSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to sign in'**
+  String get backToSignIn;
+
+  /// No description provided for @create.
+  ///
+  /// In en, this message translates to:
+  /// **'Create'**
+  String get create;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

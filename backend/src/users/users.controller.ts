@@ -28,9 +28,16 @@ export class UsersController {
    * online and null when the user has never been seen online.
    */
   @Get(':id/presence') async presenceFor(@Param('id') id: string) {
-    const online = await this.presence.isOnline(id);
-    const lastSeen = online ? null : await this.presence.lastSeenAt(id);
-    return { userId: id, online, lastSeenAt: lastSeen ? lastSeen.toISOString() : null };
+    // Presence must never 500: while Redis is down the store degrades
+    // to offline/unknown, and this catch is the last line of defence
+    // (e.g. a store implementation that still throws).
+    try {
+      const online = await this.presence.isOnline(id);
+      const lastSeen = online ? null : await this.presence.lastSeenAt(id);
+      return { userId: id, online, lastSeenAt: lastSeen ? lastSeen.toISOString() : null };
+    } catch {
+      return { userId: id, online: false, lastSeenAt: null };
+    }
   }
   @Get(':id/public') async publicProfile(@Param('id') id: string) { return this.users.getPublicProfile(id); }
   @Get(':id') async get(@Param('id') id: string) { const u = await this.users.findById(id); return u ? this.users.publicViewResolved(u) : { error: 'not found' }; }

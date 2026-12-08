@@ -68,6 +68,14 @@ class _FakeAuthRepository implements AuthRepository {
       throw UnimplementedError();
 
   @override
+  Future<AuthSession> verifyTwoFactorLogin({
+    required String email,
+    required String password,
+    required String code,
+  }) =>
+      throw UnimplementedError();
+
+  @override
   Future<UserModel> getCurrentUser() async => UserModel(
         id: 'u1',
         displayName: 'Test User',

@@ -1,11 +1,26 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:blablax/l10n/gen/app_localizations.dart';
 import '../providers/auth_provider.dart';
 
+/// Two-factor login screen (`/2fa`).
+///
+/// Reached after a login answered 401 `TWO_FACTOR_REQUIRED`: the
+/// backend issued NO tokens, so this screen has no session — the
+/// email + password from that login are retained in [AuthNotifier]
+/// ([AuthNotifier.hasPendingTwoFactor]) and sent with the code to
+/// `POST /auth/2fa/verify {email, password, code}`.
+///
+/// There is deliberately NO "Resend code" button: 2FA is TOTP from the
+/// user's authenticator app (`backend/src/auth/two-factor.service.ts`)
+/// and the backend has NO resend endpoint — codes refresh every 30 s
+/// in the authenticator app itself, so there is nothing to resend.
+/// Re-issuing setup (`POST /auth/2fa/setup`) is JWT-guarded and a
+/// challenged login has no token yet, so it cannot run from here
+/// either. A deep link straight to `/2fa` (no pending challenge)
+/// shows an honest "sign in again" state instead of a dead form.
 class TwoFactorScreen extends ConsumerStatefulWidget {
   const TwoFactorScreen({super.key});
 
@@ -16,58 +31,11 @@ class TwoFactorScreen extends ConsumerStatefulWidget {
 class _TwoFactorScreenState extends ConsumerState<TwoFactorScreen> {
   final _formKey = GlobalKey<FormState>();
   final _codeController = TextEditingController();
-  Timer? _resendTimer;
-  int _resendCooldownSeconds = 0;
-
-  static const int _resendCooldown = 30;
 
   @override
   void dispose() {
-    _resendTimer?.cancel();
     _codeController.dispose();
     super.dispose();
-  }
-
-  void _startResendCooldown() {
-    _resendTimer?.cancel();
-    setState(() => _resendCooldownSeconds = _resendCooldown);
-    _resendTimer = Timer.periodic(const Duration(seconds: 1), (Timer timer) {
-      if (!mounted) {
-        timer.cancel();
-        return;
-      }
-      if (_resendCooldownSeconds <= 1) {
-        timer.cancel();
-        setState(() => _resendCooldownSeconds = 0);
-      } else {
-        setState(() => _resendCooldownSeconds -= 1);
-      }
-    });
-  }
-
-  Future<void> _resend() async {
-    if (_resendCooldownSeconds > 0) return;
-    // TODO: backend endpoint `POST /auth/2fa/setup` is a Phase 1 stub that
-    // throws NotImplementedException — resending does not deliver a code yet.
-    // The provider surfaces the backend error instead of pretending a code
-    // was sent.
-    try {
-      await ref.read(authProvider.notifier).requestTwoFactor();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('A new code was sent.')),
-      );
-      _startResendCooldown();
-    } on Object {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Could not resend the code. Two-factor setup is not available yet.',
-          ),
-        ),
-      );
-    }
   }
 
   Future<void> _submit() async {
@@ -85,13 +53,15 @@ class _TwoFactorScreenState extends ConsumerState<TwoFactorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final AuthState authState = ref.watch(authProvider);
     final bool isLoading = authState.isLoading;
     final String? error = authState.error;
-    final bool canResend = _resendCooldownSeconds == 0 && !isLoading;
+    final bool hasPendingChallenge =
+        ref.read(authProvider.notifier).hasPendingTwoFactor;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Two-factor authentication')),
+      appBar: AppBar(title: Text(l10n.twoFactorTitle)),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -102,38 +72,13 @@ class _TwoFactorScreenState extends ConsumerState<TwoFactorScreen> {
               children: <Widget>[
                 const SizedBox(height: 16),
                 Text(
-                  'Enter your 6-digit code',
+                  l10n.twoFactorHint,
                   style: Theme.of(context).textTheme.headlineMedium,
                 ),
                 const SizedBox(height: 8),
-                const Text(
-                  'We sent a verification code to your authenticator app.',
-                ),
+                Text(l10n.twoFactorCodeHint),
                 const SizedBox(height: 32),
-                TextFormField(
-                  controller: _codeController,
-                  keyboardType: TextInputType.number,
-                  textInputAction: TextInputAction.done,
-                  maxLength: 6,
-                  inputFormatters: <TextInputFormatter>[
-                    FilteringTextInputFormatter.digitsOnly,
-                  ],
-                  onFieldSubmitted: (_) => _submit(),
-                  decoration: const InputDecoration(
-                    labelText: 'Verification code',
-                    prefixIcon: Icon(Icons.security_outlined),
-                    counterText: '',
-                  ),
-                  validator: (String? value) {
-                    final String code = (value ?? '').trim();
-                    if (code.length != 6) {
-                      return 'Enter the 6-digit code.';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 16),
-                if (error != null)
+                if (!hasPendingChallenge) ...<Widget>[
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
@@ -142,35 +87,76 @@ class _TwoFactorScreenState extends ConsumerState<TwoFactorScreen> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
-                      error,
+                      l10n.twoFactorNoSession,
                       style: TextStyle(
-                        color: Theme.of(context).colorScheme.onErrorContainer,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onErrorContainer,
                       ),
                     ),
                   ),
-                const SizedBox(height: 24),
-                FilledButton(
-                  onPressed: isLoading ? null : _submit,
-                  child: isLoading
-                      ? const SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Verify'),
-                ),
+                  const SizedBox(height: 24),
+                  FilledButton(
+                    onPressed: () => context.go('/login'),
+                    child: Text(l10n.signIn),
+                  ),
+                ] else ...<Widget>[
+                  TextFormField(
+                    controller: _codeController,
+                    keyboardType: TextInputType.number,
+                    textInputAction: TextInputAction.done,
+                    maxLength: 6,
+                    inputFormatters: <TextInputFormatter>[
+                      FilteringTextInputFormatter.digitsOnly,
+                    ],
+                    onFieldSubmitted: (_) => _submit(),
+                    decoration: InputDecoration(
+                      labelText: l10n.verificationCode,
+                      prefixIcon: const Icon(Icons.security_outlined),
+                      counterText: '',
+                    ),
+                    validator: (String? value) {
+                      final String code = (value ?? '').trim();
+                      if (code.length != 6) {
+                        return l10n.enterSixDigitCode;
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  if (error != null)
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color:
+                            Theme.of(context).colorScheme.errorContainer,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        error,
+                        style: TextStyle(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onErrorContainer,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 24),
+                  FilledButton(
+                    onPressed: isLoading ? null : _submit,
+                    child: isLoading
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(l10n.verify),
+                  ),
+                ],
                 const SizedBox(height: 16),
                 TextButton(
-                  onPressed: canResend ? _resend : null,
-                  child: Text(
-                    _resendCooldownSeconds > 0
-                        ? 'Resend code in $_resendCooldownSeconds s'
-                        : 'Resend code',
-                  ),
-                ),
-                TextButton(
                   onPressed: isLoading ? null : () => context.go('/login'),
-                  child: const Text('Back to sign in'),
+                  child: Text(l10n.backToSignIn),
                 ),
               ],
             ),

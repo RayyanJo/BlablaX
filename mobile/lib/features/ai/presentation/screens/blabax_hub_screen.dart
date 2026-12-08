@@ -1,13 +1,13 @@
 // BlablaX — BlabaX hub (the AI tab of the 6-tab nav).
 //
-// Home for everything AI: the AI chat and the agents group are real and
-// open their existing screens. Everything else the plan puts here that
-// is NOT built yet (Agent Council room picker, group catch-up /
-// summaries, semantic "Ask your chats", task assistant, AI image
-// generation, Ask-AI-about-starred, smart replies, translation, the AI
-// off-switch) is shown ONLY as a clearly-marked "coming soon" row —
-// tapping it shows an honest message, never a fake feature or dead
-// button. When in doubt a row is omitted rather than faked.
+// Home for everything AI: the AI chat, the agents group, the Agent
+// Council rooms and AI image generation are real and open their
+// existing screens. Everything else the plan puts here that is NOT
+// built yet (group catch-up / summaries, semantic "Ask your chats",
+// task assistant, Ask-AI-about-starred, smart replies, translation,
+// the AI off-switch) is shown ONLY as a clearly-marked "coming soon"
+// row — tapping it shows an honest message, never a fake feature or
+// dead button. When in doubt a row is omitted rather than faked.
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -77,6 +77,28 @@ class BlabaxHubScreen extends StatelessWidget {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => context.push('/agents'),
                 ),
+                ListTile(
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  leading: const Icon(
+                    Icons.forum_outlined,
+                    color: BlablaXColors.blue,
+                  ),
+                  title: Text(l10n.agentCouncil),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/council'),
+                ),
+                ListTile(
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  leading: const Icon(
+                    Icons.image_outlined,
+                    color: BlablaXColors.blue,
+                  ),
+                  title: Text(l10n.imageGeneration),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/ai-image'),
+                ),
               ],
             ),
           ),
@@ -89,11 +111,9 @@ class BlabaxHubScreen extends StatelessWidget {
             child: Column(
               children: <Widget>[
                 for (final (String title, String message) in <(String, String)>[
-                  (l10n.agentCouncil, l10n.councilComingSoon),
                   (l10n.groupSummaries, l10n.comingSoonMessage),
                   (l10n.semanticSearch, l10n.comingSoonMessage),
                   (l10n.taskAssistant, l10n.comingSoonMessage),
-                  (l10n.imageGeneration, l10n.comingSoonMessage),
                   (l10n.askAiAboutStarred, l10n.comingSoonMessage),
                   (l10n.smartReplies, l10n.comingSoonMessage),
                   (l10n.translation, l10n.comingSoonMessage),

@@ -50,6 +50,13 @@ class _FakeAiRepository implements AiRepository {
 
   @override
   Future<AiUsage> getUsage() => throw UnimplementedError();
+
+  @override
+  Future<GeneratedImage> generateImage({
+    required String prompt,
+    required AiImageSize size,
+  }) =>
+      throw UnimplementedError();
 }
 
 AiChatMessage _message(String id, AiMessageRole role, String content) {

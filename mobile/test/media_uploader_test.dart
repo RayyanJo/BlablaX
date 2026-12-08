@@ -12,6 +12,10 @@ import 'package:blablax/features/media/data/media_uploader.dart';
 class _CapturingAdapter implements HttpClientAdapter {
   final List<RequestOptions> requests = <RequestOptions>[];
 
+  /// Raw bodies of the presigned PUTs, in order — lets a test assert
+  /// the exact bytes that left the device.
+  final List<List<int>> putBodies = <List<int>>[];
+
   /// The presigned URL the fake presign returns. It carries the
   /// checksum as a QUERY param (as B2 does) — the header must NOT
   /// be sent even though the query param is present.
@@ -35,12 +39,19 @@ class _CapturingAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests.add(options);
-    if (requestStream != null) {
-      await for (final Uint8List _ in requestStream) {}
-    }
     final Uri uri = options.uri;
     if (uri.host == 'b2.example.com') {
+      final List<int> body = <int>[];
+      if (requestStream != null) {
+        await for (final Uint8List chunk in requestStream) {
+          body.addAll(chunk);
+        }
+      }
+      putBodies.add(body);
       return ResponseBody.fromString('', putStatus);
+    }
+    if (requestStream != null) {
+      await for (final Uint8List _ in requestStream) {}
     }
     if (options.path == '/media/presign' && options.method == 'POST') {
       return _json(<String, dynamic>{
@@ -173,6 +184,26 @@ void main() {
 
       expect(result.mediaId, 'media-1');
       expect(result.contentType, 'image/jpeg');
+    });
+
+    test('uploadFile with compressImage:false uploads the ORIGINAL '
+        'bytes unchanged (Original quality skips compression)', () async {
+      final _CapturingAdapter adapter = _CapturingAdapter();
+      final MediaUploader uploader = _uploader(adapter);
+      final File file = File(
+        '${Directory.systemTemp.path}/blablax_uploader_original.jpg',
+      );
+      const List<int> original = <int>[10, 20, 30, 40, 50];
+      await file.writeAsBytes(original);
+      addTearDown(() async {
+        if (await file.exists()) await file.delete();
+      });
+
+      final MediaUploadResult result =
+          await uploader.uploadFile(file, compressImage: false);
+
+      expect(result.mediaId, 'media-1');
+      expect(adapter.putBodies, <List<int>>[original]);
     });
 
     test('resolveUrl returns the fresh presigned URL for a bare id',

@@ -550,6 +550,26 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pickFailed => 'تعذّر اختيار ذلك الملف. حاول مجدداً.';
 
   @override
+  String get imageQualityTitle => 'جودة الصورة';
+
+  @override
+  String imageQualityOriginal(String size) {
+    return 'الأصلية — $size';
+  }
+
+  @override
+  String get imageQualityOriginalHint => 'الدقة الكاملة، ملف أكبر';
+
+  @override
+  String get imageQualityCompressed => 'مضغوطة';
+
+  @override
+  String get imageQualityCompressedHint => 'ملف أصغر وإرسال أسرع';
+
+  @override
+  String get imageQualityDefault => 'افتراضي';
+
+  @override
   String get photoUpdated => 'تم تحديث الصورة الشخصية';
 
   @override
@@ -618,4 +638,66 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get storyLessThanMinute => 'أقل من دقيقة متبقية';
+
+  @override
+  String get emoji => 'إيموجي';
+
+  @override
+  String get imageQuality => 'جودة الصورة';
+
+  @override
+  String get imageQualityOriginalLabel => 'أصلية';
+
+  @override
+  String get imageQualityHint => 'الجودة الأصلية ترسل الصور بجودتها الكاملة وتستهلك بيانات أكثر.';
+
+  @override
+  String get removeContact => 'إزالة جهة الاتصال';
+
+  @override
+  String removeContactConfirm(String name) {
+    return 'إزالة $name من جهات الاتصال؟';
+  }
+
+  @override
+  String get contactRemoved => 'تمت إزالة جهة الاتصال';
+
+  @override
+  String get councilRooms => 'غرف المجلس';
+
+  @override
+  String get newCouncil => 'مجلس جديد';
+
+  @override
+  String get councilTopicLabel => 'ما الموضوع الذي سيناقشه الوكلاء؟';
+
+  @override
+  String get noCouncilsYet => 'لا توجد غرف بعد — ابدأ غرفة وسيتناقش الوكلاء حول الموضوع.';
+
+  @override
+  String get twoFactorNoSession => 'انتهت صلاحية تسجيل الدخول. سجّل الدخول مجدداً.';
+
+  @override
+  String get twoFactorCodeHint => 'تتجدد الرموز كل 30 ثانية — استخدم الرمز الحالي من تطبيق المصادقة.';
+
+  @override
+  String get pushNotificationsHint => 'أوقفها لإيقاف كل الإشعارات الفورية على هذا الجهاز.';
+
+  @override
+  String get messageNotificationsHint => 'أوقفها لإيقاف الإشعارات الفورية للرسائل الجديدة.';
+
+  @override
+  String get verificationCode => 'رمز التحقق';
+
+  @override
+  String get enterSixDigitCode => 'أدخل الرمز المكوّن من 6 أرقام.';
+
+  @override
+  String get signIn => 'تسجيل الدخول';
+
+  @override
+  String get backToSignIn => 'العودة لتسجيل الدخول';
+
+  @override
+  String get create => 'إنشاء';
 }

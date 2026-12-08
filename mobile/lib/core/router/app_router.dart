@@ -8,7 +8,10 @@ import '../../features/admin/presentation/screens/admin_screen.dart';
 import '../../features/ai/presentation/screens/agent_detail_screen.dart';
 import '../../features/ai/presentation/screens/agent_list_screen.dart';
 import '../../features/ai/presentation/screens/ai_chat_screen.dart';
+import '../../features/ai/presentation/screens/ai_image_screen.dart';
 import '../../features/ai/presentation/screens/blabax_hub_screen.dart';
+import '../../features/ai/presentation/screens/council_list_screen.dart';
+import '../../features/ai/presentation/screens/council_screen.dart';
 import '../../features/auth/presentation/screens/login_screen.dart';
 import '../../features/auth/presentation/screens/register_screen.dart';
 import '../../features/auth/presentation/screens/splash_screen.dart';
@@ -109,8 +112,23 @@ final GoRouter appRouter = GoRouter(
       builder: (context, state) => const AiChatScreen(),
     ),
     GoRoute(
+      path: '/ai-image',
+      builder: (context, state) => const AiImageScreen(),
+    ),
+    GoRoute(
       path: '/agents',
       builder: (context, state) => const AgentListScreen(),
+    ),
+    GoRoute(
+      path: '/council',
+      builder: (context, state) => const CouncilListScreen(),
+    ),
+    GoRoute(
+      path: '/council/:councilId',
+      builder: (context, state) {
+        final id = state.pathParameters['councilId']!;
+        return CouncilScreen(councilId: id);
+      },
     ),
     GoRoute(
       path: '/agents/:agentId',

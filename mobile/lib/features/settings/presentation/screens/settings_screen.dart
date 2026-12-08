@@ -13,8 +13,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:blablax/core/errors/app_exceptions.dart';
+import 'package:blablax/core/notifications/push_notification_service.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
+import 'package:blablax/features/settings/data/notification_preferences.dart';
 import 'package:blablax/features/settings/data/sound_service.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
@@ -30,9 +33,9 @@ import '../transcription_settings.dart';
 //
 // Default is light (BLUE rebrand, decided 2026-12-03 21:58,
 // confirmed 22:00): the primary BlablaX look is the blue light
-// theme; dark stays available via the Appearance setting. There is
-// no persisted theme yet — the choice is session-only — so this
-// default is what every fresh launch shows.
+// theme; dark stays available via the Appearance setting. The choice
+// is persisted ([persistThemeMode] / [loadSavedThemeMode], loaded in
+// main.dart) so it survives restarts.
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.light);
 
 /// App language override, watched by [BlablaXApp] in app.dart.
@@ -58,6 +61,53 @@ Future<Locale?> loadSavedLocale() async {
   return null;
 }
 
+const String _themeModePrefsKey = 'blablax_theme_mode';
+
+/// Persist the theme choice so it survives restarts (it used to reset
+/// to Light on every launch).
+Future<void> persistThemeMode(ThemeMode mode) async {
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  await prefs.setString(_themeModePrefsKey, mode.name);
+}
+
+/// Load the saved theme choice (Light = the default when nothing was
+/// saved yet).
+Future<ThemeMode> loadSavedThemeMode() async {
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  switch (prefs.getString(_themeModePrefsKey)) {
+    case 'dark':
+      return ThemeMode.dark;
+    case 'system':
+      return ThemeMode.system;
+    default:
+      return ThemeMode.light;
+  }
+}
+
+/// Image-quality choice for photo sending — the contract with the
+/// original-quality worker, which reads this exact key: `'compressed'`
+/// (default) or `'original'`. Owned here: UI + persistence only.
+const String imageQualityPrefsKey = 'blablax_image_quality';
+
+/// `'compressed'` (default) or `'original'`, watched by the Settings
+/// screen. Loaded in `main.dart` before the first frame.
+final imageQualityProvider = StateProvider<String>((ref) => 'compressed');
+
+/// Persist the image-quality choice.
+Future<void> persistImageQuality(String value) async {
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  await prefs.setString(imageQualityPrefsKey, value);
+}
+
+/// Load the saved image-quality choice (`'compressed'` when nothing
+/// was saved yet, or when a stale value is stored).
+Future<String> loadSavedImageQuality() async {
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  final String? value = prefs.getString(imageQualityPrefsKey);
+  if (value == 'original') return 'original';
+  return 'compressed';
+}
+
 class SettingsScreen extends ConsumerStatefulWidget {
   /// When the Settings tab is hosted inside the 6-tab home shell, the
   /// profile card switches to the Profile tab instead of pushing a
@@ -72,10 +122,95 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
-  // Notification toggles are local state only.
-  // TODO(backend): sync notification preferences with the backend.
+  // Notification toggles — REAL, not local-only (round 1, item 10):
+  // loaded from GET /notifications/preferences + the local push-device
+  // flag, and every change hits the backend (PATCH /notifications/
+  // preferences for messages; device register/unregister for the
+  // master push switch). A failed save reverts the toggle and shows
+  // an honest error instead of a silent lie.
   bool _pushNotifications = true;
   bool _messageNotifications = true;
+
+  static const String _pushEnabledPrefsKey = 'blablax_push_enabled';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadNotificationSettings();
+  }
+
+  Future<void> _loadNotificationSettings() async {
+    bool pushEnabled = true;
+    bool messagesEnabled = true;
+    try {
+      final SharedPreferences prefs =
+          await SharedPreferences.getInstance();
+      pushEnabled = prefs.getBool(_pushEnabledPrefsKey) ?? true;
+    } catch (_) {
+      // Local flag unreadable — defaults stand.
+    }
+    try {
+      final NotificationPreferences prefs = await ref
+          .read(notificationPreferencesRepositoryProvider)
+          .getPreferences();
+      // The single message toggle drives both `messages` (DMs) and
+      // `groups`; show ON only when both are on.
+      messagesEnabled = prefs.messages && prefs.groups;
+    } catch (_) {
+      // Backend unreachable — defaults stand; toggling will surface
+      // the error then.
+    }
+    if (!mounted) return;
+    setState(() {
+      _pushNotifications = pushEnabled;
+      _messageNotifications = messagesEnabled;
+    });
+  }
+
+  Future<void> _setPushNotifications(bool value) async {
+    setState(() => _pushNotifications = value);
+    try {
+      final SharedPreferences prefs =
+          await SharedPreferences.getInstance();
+      await prefs.setBool(_pushEnabledPrefsKey, value);
+    } catch (_) {
+      // Local persistence failing must not block the real switch.
+    }
+    if (value) {
+      // Re-register this install's FCM token so pushes flow again.
+      await PushNotificationService.registerCurrentToken();
+    } else {
+      // Unregister the device server-side: with no token stored, no
+      // push is ever sent to this device — OFF really stops them.
+      await PushNotificationService.unregisterCurrentDevice();
+    }
+    // register/unregister are best-effort by design and never throw;
+    // there is nothing to revert here. (If Firebase is unavailable
+    // the toggle still records the intent and the next launch retries
+    // registration when the switch is ON.)
+  }
+
+  Future<void> _setMessageNotifications(bool value) async {
+    final bool previous = _messageNotifications;
+    setState(() => _messageNotifications = value);
+    try {
+      await ref
+          .read(notificationPreferencesRepositoryProvider)
+          .updateMessagePreferences(enabled: value);
+    } on AppException catch (e) {
+      if (!mounted) return;
+      setState(() => _messageNotifications = previous);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _messageNotifications = previous);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context).error)),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -199,6 +334,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onChanged: (value) {
                   if (value != null) {
                     ref.read(themeModeProvider.notifier).state = value;
+                    persistThemeMode(value);
                   }
                 },
               ),
@@ -211,6 +347,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onChanged: (value) {
                   if (value != null) {
                     ref.read(themeModeProvider.notifier).state = value;
+                    persistThemeMode(value);
                   }
                 },
               ),
@@ -223,6 +360,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 onChanged: (value) {
                   if (value != null) {
                     ref.read(themeModeProvider.notifier).state = value;
+                    persistThemeMode(value);
                   }
                 },
               ),
@@ -263,7 +401,56 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
 
-          // ---- (3) Notifications (local state only) ----
+          // ---- Image quality (round 1 contract): Compressed is the
+          // default; Original sends photos at full quality. Persisted
+          // under the exact key `blablax_image_quality` — the
+          // original-quality send path reads that key.
+          _SettingsCard(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      l10n.imageQuality,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    Text(
+                      l10n.imageQualityHint,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              RadioListTile<String>(
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                title: Text(l10n.imageQualityCompressed),
+                value: 'compressed',
+                groupValue: ref.watch(imageQualityProvider),
+                onChanged: (value) {
+                  if (value == null) return;
+                  ref.read(imageQualityProvider.notifier).state = value;
+                  persistImageQuality(value);
+                },
+              ),
+              RadioListTile<String>(
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                title: Text(l10n.imageQualityOriginalLabel),
+                value: 'original',
+                groupValue: ref.watch(imageQualityProvider),
+                onChanged: (value) {
+                  if (value == null) return;
+                  ref.read(imageQualityProvider.notifier).state = value;
+                  persistImageQuality(value);
+                },
+              ),
+            ],
+          ),
+
+          // ---- (3) Notifications — real backend wiring (round 1) ----
           SectionHeader(title: l10n.notifications),
           _SettingsCard(
             children: <Widget>[
@@ -271,17 +458,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 dense: true,
                 visualDensity: VisualDensity.compact,
                 title: Text(l10n.pushNotifications),
+                subtitle: Text(l10n.pushNotificationsHint),
                 value: _pushNotifications,
-                onChanged: (value) =>
-                    setState(() => _pushNotifications = value),
+                onChanged: _setPushNotifications,
               ),
               SwitchListTile(
                 dense: true,
                 visualDensity: VisualDensity.compact,
                 title: Text(l10n.messageNotifications),
+                subtitle: Text(l10n.messageNotificationsHint),
                 value: _messageNotifications,
-                onChanged: (value) =>
-                    setState(() => _messageNotifications = value),
+                onChanged: _setMessageNotifications,
               ),
             ],
           ),
@@ -427,7 +614,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     color: Theme.of(context).colorScheme.error,
                   ),
                 ),
-                onTap: () => _logout(context),
+                onTap: _logout,
               ),
             ),
           ),
@@ -436,16 +623,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  Future<void> _logout(BuildContext context) async {
-    // TODO(auth): call the auth logout provider if available and navigate
-    // to /login ONLY after the provider confirms logout. Do NOT fake
-    // logout success.
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Log out: Not implemented yet')),
-    );
-    // Intentionally no navigation here: navigation to /login happens only
-    // after the auth provider confirms logout.
-    // TODO(auth): logout then context.go('/login').
+  Future<void> _logout() async {
+    // Real logout: POST /auth/logout + clear stored tokens (best
+    // effort server-side — the local session is cleared regardless),
+    // then /login. The router redirect would send the user to /login
+    // anyway once authState flips, but navigate explicitly so the
+    // screen leaves immediately after the provider confirms.
+    await ref.read(authProvider.notifier).logout();
+    if (!mounted) return;
+    context.go('/login');
   }
 }
 

@@ -4,12 +4,12 @@ import 'package:blablax/core/network/retry_interceptor.dart';
 import '../models/auth_models.dart';
 
 /// Result of a login that may require a second factor.
-/// The backend does not yet expose a 2FA verify endpoint (see
-/// `backend/src/auth/auth.service.ts`: `setupTwoFactor` / `verifyTwoFactor`
-/// throw `NotImplementedException` in Phase 1, and only `POST /auth/2fa/setup`
-/// exists). Until the backend ships it, [requiresTwoFactor] is driven by a
-/// `requiresTwoFactor` / `twoFactorRequired` flag in the login response if
-/// present, and defaults to `false`.
+/// The backend throws 401 with code `TWO_FACTOR_REQUIRED` (and issues
+/// NO tokens) when the account has 2FA enabled — see
+/// `backend/src/auth/auth.service.ts` — so [requiresTwoFactor] is set
+/// when [AuthRepositoryImpl.login] catches that challenge. The client
+/// then completes the login with [verifyTwoFactorLogin]
+/// (`POST /auth/2fa/verify {email, password, code}`).
 class LoginResult {
   const LoginResult({this.session, this.requiresTwoFactor = false});
 
@@ -41,16 +41,36 @@ abstract class AuthRepository {
     UserModel? currentUser,
   });
 
-  /// Starts 2FA setup for the signed-in user.
-  /// TODO: backend endpoint is `POST /auth/2fa/setup` today and it is a
-  /// Phase 1 stub that throws `NotImplementedException` — do not treat a
-  /// success here as a working 2FA flow until the backend implements it.
+  /// Starts 2FA setup for the signed-in user (`POST /auth/2fa/setup`,
+  /// JWT-guarded — only for a user who is already signed in). Returns
+  /// the TOTP secret + otpauth URI + recovery codes; the user proves
+  /// possession with `POST /auth/2fa/confirm`. This is NOT the login
+  /// resend path: a user at the `/2fa` screen has no token yet, and
+  /// TOTP codes come from their authenticator app (they refresh every
+  /// 30 s), so there is nothing to resend — see TwoFactorScreen.
   Future<void> requestTwoFactor();
 
-  /// Verifies a 6-digit 2FA code.
-  /// TODO: no backend endpoint exists for this yet (`POST /auth/2fa/verify`
-  /// is planned, not implemented). This method throws [AppException] until
-  /// the backend spec lands; the UI surfaces that instead of fake success.
+  /// Completes a login that returned 401 `TWO_FACTOR_REQUIRED`:
+  /// `POST /auth/2fa/verify {email, password, code}` (public — no
+  /// token yet, the login issued none). Returns the normal session.
+  /// Kept separate from [verifyTwoFactor] (the old code-only shape)
+  /// so the existing test fakes implementing that shape keep
+  /// compiling; the new method has a default throwing implementation
+  /// here for the same reason.
+  Future<AuthSession> verifyTwoFactorLogin({
+    required String email,
+    required String password,
+    required String code,
+  }) {
+    throw const AppException(
+      'Two-factor verification is not available yet.',
+    );
+  }
+
+  /// Verifies a 6-digit 2FA code for an already-signed-in user.
+  /// Kept for the test fakes and the setup flow; the login flow uses
+  /// [verifyTwoFactorLogin] instead (it needs the email + password,
+  /// which this shape never carried).
   Future<AuthSession> verifyTwoFactor({required String code});
 
   /// Returns the signed-in user.
@@ -109,7 +129,16 @@ class AuthRepositoryImpl implements AuthRepository {
       }
       return LoginResult(session: AuthSession.fromJson(data));
     } on DioException catch (e) {
-      throw _mapError(e);
+      // A 401 carrying the 2FA challenge is NOT a failed login: the
+      // backend issued no tokens and the client must complete the login
+      // via POST /auth/2fa/verify. Map it to the challenge result
+      // instead of throwing "wrong password".
+      final AppException mapped = _mapError(e);
+      if (mapped is UnauthorizedException &&
+          mapped.code == 'TWO_FACTOR_REQUIRED') {
+        return const LoginResult(requiresTwoFactor: true);
+      }
+      throw mapped;
     }
   }
 
@@ -216,9 +245,33 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
+  Future<AuthSession> verifyTwoFactorLogin({
+    required String email,
+    required String password,
+    required String code,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.post<Map<String, dynamic>>(
+        '/auth/2fa/verify',
+        data: <String, dynamic>{
+          'email': email,
+          'password': password,
+          'code': code,
+        },
+        options: _authOptions,
+      );
+      return AuthSession.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
   Future<AuthSession> verifyTwoFactor({required String code}) async {
-    // TODO: backend endpoint `POST /auth/2fa/verify` does not exist yet —
-    // the backend 2FA methods are Phase 1 stubs. Do not fake a session.
+    // No credentials travel with this shape, so it cannot complete a
+    // login — the login flow uses [verifyTwoFactorLogin]. Do not fake
+    // a session.
     throw const AppException('Two-factor verification is not available yet.');
   }
 
@@ -299,12 +352,14 @@ class AuthRepositoryImpl implements AuthRepository {
       case DioExceptionType.receiveTimeout:
         return const AppException('السيرفر تأخر بالرد. حاول مجدداً.');
       case DioExceptionType.badResponse:
-        // A 401 carrying the 2FA challenge keeps the server message so
-        // the two-factor flow still surfaces instead of "wrong password".
+        // A 401 carrying the 2FA challenge keeps the server message AND
+        // its code, so the login flow can map it to the two-factor
+        // screen instead of "wrong password".
         if (status == 401 || status == 403) {
           if (serverCode == 'TWO_FACTOR_REQUIRED') {
             return UnauthorizedException(
               serverMessage ?? 'Two-factor authentication is required.',
+              code: 'TWO_FACTOR_REQUIRED',
             );
           }
           return const UnauthorizedException(

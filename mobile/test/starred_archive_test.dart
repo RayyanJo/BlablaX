@@ -278,6 +278,14 @@ class _FakeAuthRepository implements AuthRepository {
       throw UnimplementedError();
 
   @override
+  Future<AuthSession> verifyTwoFactorLogin({
+    required String email,
+    required String password,
+    required String code,
+  }) =>
+      throw UnimplementedError();
+
+  @override
   Future<UserModel> getCurrentUser() => throw UnimplementedError();
 
   @override
@@ -328,6 +336,13 @@ class _FakeAiRepository implements AiRepository {
 
   @override
   Future<AiUsage> getUsage() => throw UnimplementedError();
+
+  @override
+  Future<GeneratedImage> generateImage({
+    required String prompt,
+    required AiImageSize size,
+  }) =>
+      throw UnimplementedError();
 }
 
 Conversation _conversation(String id, String title) => Conversation(

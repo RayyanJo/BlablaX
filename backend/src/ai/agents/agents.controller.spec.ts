@@ -35,10 +35,14 @@ describe('AgentsController (HTTP)', () => {
   afterEach(async () => { await closeTestApp(t); });
 
   it('requires auth and runs full owner-scoped CRUD', async () => {
-    await http(t).get('/api/v1/agents').expect(401);
+    await http(t).get('/api/v1/ai/agents').expect(401);
+
+    // The old bare prefix is gone (Round 1 rename): it must 404, not
+    // silently serve the agents API under the wrong path.
+    await http(t).get('/api/v1/agents').set('Authorization', `Bearer ${owner.token}`).expect(404);
 
     const created = await http(t)
-      .post('/api/v1/agents')
+      .post('/api/v1/ai/agents')
       .set('Authorization', `Bearer ${owner.token}`)
       .send(CREATE_BODY)
       .expect(201);
@@ -46,19 +50,19 @@ describe('AgentsController (HTTP)', () => {
     expect(created.body.ownerId).toBe(owner.userId);
     expect(created.body.enabled).toBe(true);
 
-    const listed = await http(t).get('/api/v1/agents').set('Authorization', `Bearer ${owner.token}`).expect(200);
+    const listed = await http(t).get('/api/v1/ai/agents').set('Authorization', `Bearer ${owner.token}`).expect(200);
     expect(listed.body).toHaveLength(1);
 
     // Another user sees nothing: 404, not the agent.
-    await http(t).get(`/api/v1/agents/${id}`).set('Authorization', `Bearer ${other.token}`).expect(404);
-    await http(t).get('/api/v1/agents').set('Authorization', `Bearer ${other.token}`).expect(200)
+    await http(t).get(`/api/v1/ai/agents/${id}`).set('Authorization', `Bearer ${other.token}`).expect(404);
+    await http(t).get('/api/v1/ai/agents').set('Authorization', `Bearer ${other.token}`).expect(200)
       .then((res) => expect(res.body).toHaveLength(0));
 
-    const fetched = await http(t).get(`/api/v1/agents/${id}`).set('Authorization', `Bearer ${owner.token}`).expect(200);
+    const fetched = await http(t).get(`/api/v1/ai/agents/${id}`).set('Authorization', `Bearer ${owner.token}`).expect(200);
     expect(fetched.body.displayName).toBe('Helper');
 
     const updated = await http(t)
-      .patch(`/api/v1/agents/${id}`)
+      .patch(`/api/v1/ai/agents/${id}`)
       .set('Authorization', `Bearer ${owner.token}`)
       .send({ displayName: 'Helper v2' })
       .expect(200);
@@ -66,16 +70,16 @@ describe('AgentsController (HTTP)', () => {
 
     // Run in a disallowed conversation → refused.
     const refused = await http(t)
-      .post(`/api/v1/agents/${id}/run`)
+      .post(`/api/v1/ai/agents/${id}/run`)
       .set('Authorization', `Bearer ${owner.token}`)
       .send({ conversationId: 'conv-other', userMessage: 'hi' })
       .expect(201);
     expect(refused.body.status).toBe('refused');
 
     // Disable → run refuses even in an allowed conversation.
-    await http(t).post(`/api/v1/agents/${id}/disable`).set('Authorization', `Bearer ${owner.token}`).expect(201);
+    await http(t).post(`/api/v1/ai/agents/${id}/disable`).set('Authorization', `Bearer ${owner.token}`).expect(201);
     const refusedDisabled = await http(t)
-      .post(`/api/v1/agents/${id}/run`)
+      .post(`/api/v1/ai/agents/${id}/run`)
       .set('Authorization', `Bearer ${owner.token}`)
       .send({ conversationId: 'conv1', userMessage: 'hi' })
       .expect(201);
@@ -84,9 +88,9 @@ describe('AgentsController (HTTP)', () => {
 
     // Re-enable → run proceeds to the gateway, which fails honestly
     // with no provider key (status 'failed', real reason, no fake reply).
-    await http(t).post(`/api/v1/agents/${id}/enable`).set('Authorization', `Bearer ${owner.token}`).expect(201);
+    await http(t).post(`/api/v1/ai/agents/${id}/enable`).set('Authorization', `Bearer ${owner.token}`).expect(201);
     const failed = await http(t)
-      .post(`/api/v1/agents/${id}/run`)
+      .post(`/api/v1/ai/agents/${id}/run`)
       .set('Authorization', `Bearer ${owner.token}`)
       .send({ conversationId: 'conv1', userMessage: 'hi' })
       .expect(201);
@@ -94,17 +98,17 @@ describe('AgentsController (HTTP)', () => {
     expect(failed.body.reason).toMatch(/not configured|missing/i);
 
     // Audit log has the run entries.
-    const audit = await http(t).get(`/api/v1/agents/${id}/audit`).set('Authorization', `Bearer ${owner.token}`).expect(200);
+    const audit = await http(t).get(`/api/v1/ai/agents/${id}/audit`).set('Authorization', `Bearer ${owner.token}`).expect(200);
     expect(audit.body.length).toBeGreaterThan(0);
 
     // Delete → gone.
-    await http(t).delete(`/api/v1/agents/${id}`).set('Authorization', `Bearer ${owner.token}`).expect(200);
-    await http(t).get(`/api/v1/agents/${id}`).set('Authorization', `Bearer ${owner.token}`).expect(404);
+    await http(t).delete(`/api/v1/ai/agents/${id}`).set('Authorization', `Bearer ${owner.token}`).expect(200);
+    await http(t).get(`/api/v1/ai/agents/${id}`).set('Authorization', `Bearer ${owner.token}`).expect(404);
   });
 
   it('rejects unknown tools at creation', async () => {
     const res = await http(t)
-      .post('/api/v1/agents')
+      .post('/api/v1/ai/agents')
       .set('Authorization', `Bearer ${owner.token}`)
       .send({ ...CREATE_BODY, name: 'bad', allowedTools: ['teleport'] })
       .expect(400);

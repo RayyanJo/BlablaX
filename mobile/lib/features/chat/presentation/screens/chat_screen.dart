@@ -13,6 +13,7 @@ import 'package:blablax/core/storage/forwarded_message_store.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/text_direction.dart';
 import 'package:blablax/core/utils/time_format.dart';
+import 'package:blablax/features/media/data/image_quality.dart';
 import 'package:blablax/features/media/data/media_uploader.dart';
 import 'package:blablax/features/media/presentation/widgets/media_pick_sheet.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
@@ -273,6 +274,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     if (focusComposer) _composerFocusNode.requestFocus();
   }
 
+  /// Emoji button in the composer (round 1): opens the picker panel
+  /// below the composer (hiding the keyboard first — the two never
+  /// share the space above the composer); tapping again closes the
+  /// panel and brings the keyboard back.
+  void _toggleEmojiPicker() {
+    if (_emojiPickerVisible) {
+      _closeEmojiPicker();
+      return;
+    }
+    _composerFocusNode.unfocus();
+    setState(() => _emojiPickerVisible = true);
+  }
+
   @override
   void didChangeMetrics() {
     super.didChangeMetrics();
@@ -512,6 +526,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
     final bool isVideo = choice == AttachChoice.galleryVideo ||
         choice == AttachChoice.cameraVideo;
+    // Photo quality (Round 1): a picked PHOTO offers Original vs
+    // Compressed before the upload starts; the sheet pre-marks the
+    // persisted default (`blablax_image_quality`, compressed when
+    // absent). Dismissing the sheet cancels the send. Video gets no
+    // sheet — video is never compressed, so there is no choice.
+    ImageQuality quality = ImageQuality.compressed;
+    if (!isVideo) {
+      final ImageQuality defaultQuality = await loadDefaultImageQuality();
+      if (!mounted) return;
+      final ImageQuality? pickedQuality = await showImageQualitySheet(
+        context,
+        fileSizeBytes: size,
+        defaultQuality: defaultQuality,
+      );
+      if (pickedQuality == null || !mounted) return;
+      quality = pickedQuality;
+    }
     final String caption = _messageController.text.trim();
     final String currentUserId = ref.read(authProvider).user?.id ?? '';
     setState(() {
@@ -525,6 +556,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             caption: caption.isEmpty ? null : caption,
             senderId: currentUserId,
             replyToId: _replyTo?.id,
+            // Original skips the client-side compression entirely;
+            // compressed is the default.
+            compressImage: quality == ImageQuality.compressed,
             onProgress: (int sent, int total) {
               if (!mounted) return;
               setState(() {
@@ -890,6 +924,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     });
                   },
                 ),
+              ],
+              // Delete covers the user's own messages of ANY type
+              // (text, image, video, voice, dolphin — round 1): the
+              // backend silent-deletes them all the same way. Edit
+              // stays text-only above.
+              if (isMine)
                 ListTile(
                   leading: Icon(
                     Icons.delete_outline,
@@ -906,7 +946,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     _confirmDelete(message);
                   },
                 ),
-              ],
             ],
           ),
         );
@@ -1541,6 +1580,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     focusNode: _composerFocusNode,
                     isRecording: _isRecording,
                     recordSeconds: _recordSeconds,
+                    onToggleEmoji: _toggleEmojiPicker,
+                    emojiPickerOpen: _emojiPickerVisible,
                     onSend: _send,
                     // While editing a message the button must stay Send
                     // (confirming the edit); otherwise an empty composer
@@ -1841,11 +1882,12 @@ class _ComposerPreview extends StatelessWidget {
 /// would otherwise mirror + to the right); the text field keeps its
 /// own per-content direction.
 ///
-/// The mockup has NO emoji button and NO camera button in the bar, so
-/// both left the bar (flagged for Ibrahim's confirmation): the emoji
-/// picker panel code stays wired below for a one-line restoration, and
-/// the camera returns via attach (batch B: the attach sheet offers
-/// camera photo / camera video).
+/// The mockup has NO camera button in the bar, so it left the bar
+/// (flagged for Ibrahim's confirmation): the camera returns via attach
+/// (batch B: the attach sheet offers camera photo / camera video). The
+/// emoji button is BACK (round 1): it sits inside the pill between the
+/// text field and the paperclip, and opens the existing picker panel
+/// below the composer.
 /// The pill keeps a FIXED 28 px radius ([BlablaXRadius.composerRadius])
 /// at every height with [Clip.antiAlias] — a height-growing stadium
 /// radius made the text block's corners sit at a different distance
@@ -1856,6 +1898,8 @@ class _InputBar extends StatefulWidget {
     required this.focusNode,
     required this.isRecording,
     required this.recordSeconds,
+    required this.onToggleEmoji,
+    required this.emojiPickerOpen,
     required this.onSend,
     required this.onSendDolphin,
     required this.onAttach,
@@ -1869,6 +1913,13 @@ class _InputBar extends StatefulWidget {
   final FocusNode focusNode;
   final bool isRecording;
   final int recordSeconds;
+
+  /// Opens/closes the emoji picker panel below the composer.
+  final VoidCallback onToggleEmoji;
+
+  /// True while the picker panel is open (the button shows the
+  /// keyboard icon then, so tapping it again brings the keyboard back).
+  final bool emojiPickerOpen;
 
   final VoidCallback onSend;
 
@@ -1988,6 +2039,19 @@ class _InputBarState extends State<_InputBar> {
                   ),
                 ),
               ),
+              // Emoji button (round 1 restore): inside the pill
+              // between the field and the paperclip — the least
+              // disruptive spot; "+" stays left, mic/send stay right.
+              // Open state shows the keyboard icon, so the same button
+              // closes the panel and brings the keyboard back.
+              _ComposerIconButton(
+                key: const Key('composerEmojiButton'),
+                icon: widget.emojiPickerOpen
+                    ? Icons.keyboard_outlined
+                    : Icons.emoji_emotions_outlined,
+                tooltip: l10n.emoji,
+                onPressed: widget.onToggleEmoji,
+              ),
               // Paperclip: the same attach action as "+" (mockup
               // shows both; neither is dead).
               _ComposerIconButton(
@@ -2045,6 +2109,7 @@ class _ComposerIconButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.color,
+    super.key,
   });
 
   final IconData icon;

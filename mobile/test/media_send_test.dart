@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/features/chat/data/models/message.dart';
 import 'package:blablax/features/chat/data/models/starred_message.dart';
@@ -23,6 +24,7 @@ class _FakeUploader extends MediaUploader {
   _FakeUploader() : super(Dio());
 
   final List<String> uploadedPaths = <String>[];
+  final List<bool> compressImageFlags = <bool>[];
   bool failUpload = false;
 
   @override
@@ -34,6 +36,7 @@ class _FakeUploader extends MediaUploader {
     void Function(int sent, int total)? onProgress,
   }) async {
     uploadedPaths.add(file.path);
+    compressImageFlags.add(compressImage);
     if (failUpload) {
       throw const AppException('Upload failed. Please try again.');
     }
@@ -200,6 +203,9 @@ void main() {
     late ProviderContainer container;
 
     setUp(() {
+      // Retry of a failed media send re-reads the persisted quality
+      // default; no default stored here, so retries compress.
+      SharedPreferences.setMockInitialValues(<String, Object>{});
       repository = _FakeChatRepository();
       uploader = _FakeUploader();
       container = ProviderContainer(
@@ -271,6 +277,36 @@ void main() {
       );
 
       expect(repository.sentTypes, <MessageType>[MessageType.video]);
+      expect(repository.sentMediaIds, <String?>['media-uploaded']);
+    });
+
+    test('sendMedia compresses by default (original quality NOT chosen)',
+        () async {
+      final ChatNotifier n = await notifier();
+      final File file = await tempFile('blablax_send3.jpg', <int>[1, 2, 3]);
+
+      await n.sendMedia(
+        file: file,
+        type: MessageType.image,
+        senderId: 'u1',
+      );
+
+      expect(uploader.compressImageFlags, <bool>[true]);
+    });
+
+    test('sendMedia with compressImage:false skips compression '
+        '(Original quality)', () async {
+      final ChatNotifier n = await notifier();
+      final File file = await tempFile('blablax_send4.jpg', <int>[1, 2, 3]);
+
+      await n.sendMedia(
+        file: file,
+        type: MessageType.image,
+        senderId: 'u1',
+        compressImage: false,
+      );
+
+      expect(uploader.compressImageFlags, <bool>[false]);
       expect(repository.sentMediaIds, <String?>['media-uploaded']);
     });
 

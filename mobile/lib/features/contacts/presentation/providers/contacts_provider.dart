@@ -36,6 +36,7 @@ class ContactEntry {
     required this.displayName,
     this.avatarUrl,
     this.conversationId,
+    this.isAdded = false,
   });
 
   /// The other user's BlablaX id.
@@ -50,6 +51,12 @@ class ContactEntry {
   /// when the contact was added but has no conversation yet (tapping
   /// creates the DM via `POST /conversations/dm`).
   final String? conversationId;
+
+  /// True when this row comes from [AddedContactsStore] (added by QR
+  /// scan or by BlablaX ID) rather than from a DM. Only added contacts
+  /// can be removed — a DM-derived row would reappear from the
+  /// conversation list, so it offers no remove action.
+  final bool isAdded;
 }
 
 /// The Contacts list: 1:1 chats merged with explicitly added contacts.
@@ -116,6 +123,7 @@ final contactsProvider = FutureProvider<List<ContactEntry>>((ref) async {
         displayName:
             profile.displayName.isEmpty ? 'BlablaX' : profile.displayName,
         avatarUrl: profile.avatarUrl,
+        isAdded: true,
       );
     } on ContactNotFoundException {
       // The user is gone — prune the stale id so it stops reappearing.
@@ -128,6 +136,7 @@ final contactsProvider = FutureProvider<List<ContactEntry>>((ref) async {
       byUserId[addedId] = ContactEntry(
         userId: addedId,
         displayName: 'BlablaX',
+        isAdded: true,
       );
     }
   }

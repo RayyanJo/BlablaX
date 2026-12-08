@@ -234,6 +234,14 @@ class _FakeAuthRepository implements AuthRepository {
       throw UnimplementedError();
 
   @override
+  Future<AuthSession> verifyTwoFactorLogin({
+    required String email,
+    required String password,
+    required String code,
+  }) =>
+      throw UnimplementedError();
+
+  @override
   Future<UserModel> getCurrentUser() => throw UnimplementedError();
 
   @override
@@ -336,10 +344,12 @@ void main() {
     );
 
     // One single pill holds everything: no icon buttons outside it,
-    // no emoji button, no camera button in the bar (both left the bar
-    // with the mockup rebuild — see the composer doc in chat_screen).
+    // no camera button in the bar (it left the bar with the mockup
+    // rebuild — see the composer doc in chat_screen). The emoji button
+    // is back inside the pill (round 1 restore), between the field and
+    // the paperclip.
     expect(_pillFinder(), findsOneWidget);
-    expect(find.byIcon(Icons.emoji_emotions_outlined), findsNothing);
+    expect(find.byIcon(Icons.emoji_emotions_outlined), findsOneWidget);
     expect(find.byIcon(Icons.camera_alt_outlined), findsNothing);
     expect(find.byIcon(Icons.add), findsOneWidget);
     expect(find.byIcon(Icons.attach_file_outlined), findsOneWidget);
@@ -350,15 +360,19 @@ void main() {
     expect(find.byIcon(Icons.send_rounded), findsNothing);
 
     // Visual order, left to right: "+" first, then the text field,
-    // then paperclip, mic, dolphin.
+    // then emoji, paperclip, mic, dolphin.
     final double plusX = tester.getTopLeft(find.byIcon(Icons.add)).dx;
     final double fieldX = tester.getTopLeft(find.byType(TextField)).dx;
+    final double emojiX = tester
+        .getTopLeft(find.byIcon(Icons.emoji_emotions_outlined))
+        .dx;
     final double clipX =
         tester.getTopLeft(find.byIcon(Icons.attach_file_outlined)).dx;
     final double micX = tester.getTopLeft(find.byIcon(Icons.mic_outlined)).dx;
     final double dolphinX = tester.getTopLeft(find.byType(DolphinButton)).dx;
     expect(plusX, lessThan(fieldX));
-    expect(fieldX, lessThan(clipX));
+    expect(fieldX, lessThan(emojiX));
+    expect(emojiX, lessThan(clipX));
     expect(clipX, lessThan(micX));
     expect(micX, lessThan(dolphinX));
 

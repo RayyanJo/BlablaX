@@ -167,6 +167,53 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
     }
   }
 
+  /// Removes an explicitly added contact (QR scan / by BlablaX ID)
+  /// from [AddedContactsStore] after confirmation, then refreshes the
+  /// list. DM-derived rows are not removable — they would reappear
+  /// from the conversation list — so this is only offered for them.
+  Future<void> _removeContact(ContactEntry entry) async {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          content: Text(l10n.removeContactConfirm(entry.displayName)),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(l10n.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(
+                l10n.removeContact,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final AddedContactsStore store =
+          await ref.read(addedContactsStoreProvider.future);
+      await store.remove(entry.userId);
+      ref.invalidate(contactsProvider);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.contactRemoved)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.error)),
+      );
+    }
+  }
+
   Future<void> _shareInvite() async {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final String? selfId = ref.read(authProvider).user?.id;
@@ -356,6 +403,13 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                       ),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => _openContact(entry),
+                      // Long-press removes an explicitly added contact
+                      // (with confirmation). DM-derived rows ignore it:
+                      // they come from the conversation list and would
+                      // reappear, so there is nothing honest to remove.
+                      onLongPress: entry.isAdded
+                          ? () => _removeContact(entry)
+                          : null,
                     );
                   },
                 );

@@ -21,6 +21,9 @@ import { AiGatewayService } from './ai-gateway.service';
 import { AiController } from './ai.controller';
 import { AiAuthGuard } from './ai-auth.guard';
 import { UsageService, InMemoryUsageStore } from './usage.service';
+import { IMAGE_GENERATION_STORE, ImageGenerationService, InMemoryImageGenerationStore } from './image-generation.service';
+import { MediaModule } from '../media/media.module';
+import { PgImageGenerationStore } from '../database/pg-repositories';
 import { AgentService } from './agents/agent.service';
 import { AgentRuntimeService } from './agents/agent-runtime.service';
 import { AgentsController } from './agents/agents.controller';
@@ -40,17 +43,28 @@ import { MetricsService } from '../common/observability/metrics.service';
     DatabaseModule,
     SubscriptionsModule,
     ObservabilityModule,
+    MediaModule,
     JwtModule.registerAsync({ inject: [ConfigService], useFactory: (c: ConfigService) => ({ secret: c.get('jwt.accessSecret') }) }),
   ],
   controllers: [AiController, AgentsController, CouncilController, TranscriptionController],
   providers: [
     AiGatewayService,
     TranscriptionService,
+    ImageGenerationService,
     AgentService,
     AgentRuntimeService,
     CouncilService,
     JwtAuthGuard,
     AiAuthGuard,
+    {
+      // Image-generation quota store: Postgres when DATABASE_URL is
+      // set (migration 009), in-memory otherwise — same split as
+      // UsageService above.
+      provide: IMAGE_GENERATION_STORE,
+      useFactory: (pool: Pool, cfg: ConfigService) =>
+        cfg.get<string>('databaseUrl') ? new PgImageGenerationStore(pool) : new InMemoryImageGenerationStore(),
+      inject: [PG_POOL, ConfigService],
+    },
     {
       provide: UsageService,
       useFactory: (pool: Pool, cfg: ConfigService, metrics: MetricsService) =>
@@ -58,6 +72,6 @@ import { MetricsService } from '../common/observability/metrics.service';
       inject: [PG_POOL, ConfigService, MetricsService],
     },
   ],
-  exports: [AiGatewayService, AgentService, AgentRuntimeService, CouncilService, TranscriptionService, UsageService],
+  exports: [AiGatewayService, AgentService, AgentRuntimeService, CouncilService, TranscriptionService, ImageGenerationService, UsageService],
 })
 export class AiModule {}

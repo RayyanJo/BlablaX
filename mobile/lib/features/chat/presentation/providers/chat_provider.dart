@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/network/live_dio.dart';
+import 'package:blablax/features/media/data/image_quality.dart';
 import 'package:blablax/features/media/data/media_uploader.dart';
 import 'package:blablax/features/media/presentation/providers/media_providers.dart';
 import 'package:blablax/features/settings/data/sound_service.dart';
@@ -344,12 +345,20 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
   /// An upload failure marks the bubble failed and rethrows — the UI
   /// reports it honestly instead of showing a sent photo that never
   /// left the device.
+  ///
+  /// [compressImage] (default true) applies to photos only: false
+  /// ("Original quality") skips the client-side compression entirely
+  /// and uploads the original bytes. Video is never compressed either
+  /// way. A retry of a failed media send re-reads the persisted
+  /// default ([loadDefaultImageQuality]) — the failed message does not
+  /// carry the per-send choice.
   Future<void> sendMedia({
     required File file,
     required MessageType type,
     String? caption,
     String? senderId,
     String? replyToId,
+    bool compressImage = true,
     void Function(int sent, int total)? onProgress,
   }) async {
     assert(type == MessageType.image || type == MessageType.video);
@@ -371,6 +380,7 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       final MediaUploadResult uploaded =
           await ref.read(mediaUploaderProvider).uploadFile(
                 file,
+                compressImage: compressImage,
                 onProgress: onProgress,
               );
       final Message sent =
@@ -685,12 +695,16 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
         return;
       }
       if (path != null && path.isNotEmpty && File(path).existsSync()) {
+        // Retries use the persisted default quality: the failed
+        // message does not carry the per-send choice.
+        final ImageQuality retryQuality = await loadDefaultImageQuality();
         await sendMedia(
           file: File(path),
           type: failed.type,
           caption: failed.text,
           senderId: failed.senderId,
           replyToId: failed.replyToId,
+          compressImage: retryQuality == ImageQuality.compressed,
         );
         return;
       }

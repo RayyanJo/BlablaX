@@ -205,6 +205,28 @@ class PushNotificationService {
     }
   }
 
+  /// Unregisters this install from push (`DELETE
+  /// /notifications/devices/:deviceId`, 204). The server then has no
+  /// token for this device, so no push is ever sent to it — this is
+  /// what makes the Settings "Push notifications" OFF switch real
+  /// instead of decorative. Re-enable with [registerCurrentToken].
+  /// Best-effort and never throws: a failed unregister must not break
+  /// the Settings screen.
+  static Future<void> unregisterCurrentDevice() async {
+    if (!_initialized) return;
+    try {
+      final storage = SecureStorageService();
+      final String? deviceId =
+          await storage.readValue(StorageKeys.deviceId);
+      if (deviceId == null || deviceId.isEmpty) return;
+      final dio = buildLiveDio(secureStorage: storage);
+      await dio.delete('/notifications/devices/$deviceId');
+      debugPrint('BlablaX push: device unregistered');
+    } catch (e) {
+      debugPrint('BlablaX push unregistration failed: $e');
+    }
+  }
+
   /// Stable per-install device id, generated once and kept in secure
   /// storage. The backend stores only a hash of the push token; the
   /// device id lets the user unregister this install later.

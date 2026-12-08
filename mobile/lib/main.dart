@@ -63,6 +63,20 @@ Future<void> main() async {
   } catch (_) {
     // Default ON stands: sounds are not critical to startup.
   }
+  // Restore the saved theme choice (default Light) the same way.
+  ThemeMode savedThemeMode = ThemeMode.light;
+  try {
+    savedThemeMode = await loadSavedThemeMode();
+  } catch (_) {
+    // Default Light stands: theme is not critical to startup.
+  }
+  // Restore the saved image-quality choice (default Compressed).
+  String savedImageQuality = 'compressed';
+  try {
+    savedImageQuality = await loadSavedImageQuality();
+  } catch (_) {
+    // Default Compressed stands.
+  }
   runApp(
     ProviderScope(
       overrides: <Override>[
@@ -70,6 +84,8 @@ Future<void> main() async {
         transcribeLocaleProvider.overrideWith((ref) => savedTranscribeLocale),
         transcribeStyleProvider.overrideWith((ref) => savedTranscribeStyle),
         soundEnabledProvider.overrideWith((ref) => savedSoundsEnabled),
+        themeModeProvider.overrideWith((ref) => savedThemeMode),
+        imageQualityProvider.overrideWith((ref) => savedImageQuality),
       ],
       child: const BlablaXApp(),
     ),

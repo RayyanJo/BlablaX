@@ -206,6 +206,19 @@
   "uploadFailed": "Could not upload. Please try again.",
   "fileTooLarge": "This file is larger than 100 MB.",
   "pickFailed": "Could not pick that file. Please try again.",
+  "imageQualityTitle": "Photo quality",
+  "imageQualityOriginal": "Original — {size}",
+  "@imageQualityOriginal": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "imageQualityOriginalHint": "Full resolution, larger file",
+  "imageQualityCompressed": "Compressed",
+  "imageQualityCompressedHint": "Smaller file, faster to send",
+  "imageQualityDefault": "Default",
   "photoUpdated": "Profile photo updated",
   "groupPhotoUpdated": "Group photo updated",
   "photoUpdateFailed": "Could not update the photo. Please try again.",
@@ -241,5 +254,32 @@
       }
     }
   },
-  "storyLessThanMinute": "less than a minute left"
+  "storyLessThanMinute": "less than a minute left",
+  "emoji": "Emoji",
+  "imageQuality": "Image quality",
+  "imageQualityOriginalLabel": "Original",
+  "imageQualityHint": "Original sends photos at full quality and uses more data.",
+  "removeContact": "Remove contact",
+  "removeContactConfirm": "Remove {name} from your contacts?",
+  "@removeContactConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "contactRemoved": "Contact removed",
+  "councilRooms": "Council rooms",
+  "newCouncil": "New council",
+  "councilTopicLabel": "What should the agents debate?",
+  "noCouncilsYet": "No council rooms yet — start one and the agents will debate the topic.",
+  "twoFactorNoSession": "Your sign-in expired. Please sign in again.",
+  "twoFactorCodeHint": "Codes refresh every 30 seconds — use the current code from your authenticator app.",
+  "pushNotificationsHint": "Turn off to stop all push notifications on this device.",
+  "messageNotificationsHint": "Turn off to stop push notifications for new messages.",
+  "verificationCode": "Verification code",
+  "enterSixDigitCode": "Enter the 6-digit code.",
+  "signIn": "Sign in",
+  "backToSignIn": "Back to sign in",
+  "create": "Create"
 }

@@ -6,13 +6,18 @@
  * stored in the in-memory AgentStore until the Postgres `agents` table
  * lands (see agent.service.ts) — data is lost on restart.
  *
- * Execution (`POST /agents/:id/run`) runs the agent runtime:
+ * Execution (`POST /ai/agents/:id/run`) runs the agent runtime:
  * scope/E2EE checks first, one gateway chat call, then at most one tool
  * call. Sensitive tools require a human approval: the run returns
  * `approval_required` with an `approvalId`, and the caller resumes with
- * POST `/agents/:id/approvals/:approvalId/approve` (or denies with
+ * POST `/ai/agents/:id/approvals/:approvalId/approve` (or denies with
  * `/deny`). Approvals are single-use and expire after 15 minutes.
  * No tool executor fakes a result — an unwired tool refuses clearly.
+ *
+ * Route prefix is `ai/agents` (not bare `agents`): the app calls
+ * `/ai/agents*` (see ai_repository.dart) and the council lives under
+ * `ai/councils`, so the agents API lives under `ai/` too.
+ * Renamed 2026-12-08 (Round 1): the bare `/agents` prefix 404'd live.
  */
 import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
 import { AgentService } from './agent.service';
@@ -22,7 +27,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { PlanService } from '../../subscriptions/plan.service';
 
-@Controller('agents')
+@Controller('ai/agents')
 @UseGuards(JwtAuthGuard)
 export class AgentsController {
   constructor(

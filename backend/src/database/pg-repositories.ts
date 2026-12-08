@@ -28,6 +28,7 @@ import type { MediaAsset, Attachment, MediaType } from '../media/media.service';
 import type { UserRepository, ConversationRepository, MessageRepository, MessageCursor, SessionRepository, MediaRepository, PushDeviceRepository, StoredPushDevice, StarredMessageRepository, StarredMessage, StoryRepository } from './repositories';
 import type { Story } from '../stories/stories.service';
 import type { UsageStore, UsageRecord } from '../ai/usage.service';
+import type { ImageGenerationStore, ImageGenerationRecord } from '../ai/image-generation.service';
 
 /* ---------- row mappers (snake_case -> camelCase) ---------- */
 
@@ -61,6 +62,9 @@ function toUsage(row: any): UsageRecord {
 }
 function toStory(row: any): Story {
   return { id: row.id, userId: row.user_id, mediaAssetId: row.media_asset_id, mediaType: row.media_type, caption: row.caption ?? undefined, createdAt: row.created_at, expiresAt: row.expires_at };
+}
+function toImageGeneration(row: any): ImageGenerationRecord {
+  return { id: row.id, userId: row.user_id, mediaAssetId: row.media_asset_id, createdAt: row.created_at };
 }
 
 async function withTx<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -492,6 +496,32 @@ export class PgUsageStore implements UsageStore {
       params,
     );
     return { totalTokens: Number(rows[0].tokens), estimatedCostUsd: parseFloat(rows[0].cost ?? '0'), requestCount: Number(rows[0].n) };
+  }
+}
+
+/**
+ * Postgres ImageGenerationStore for free AI image generation
+ * (table `ai_image_generations`, migration 009). Counts a user's
+ * generations since a timestamp (the quota window start) and records
+ * one row per successful generation.
+ */
+export class PgImageGenerationStore implements ImageGenerationStore {
+  constructor(private readonly pool: Pool) {}
+
+  async countSince(userId: string, from: Date): Promise<number> {
+    const { rows } = await this.pool.query(
+      'SELECT COUNT(*)::bigint AS n FROM ai_image_generations WHERE user_id = $1 AND created_at >= $2',
+      [userId, from],
+    );
+    return Number(rows[0]?.n ?? 0);
+  }
+
+  async record(userId: string, mediaAssetId: string): Promise<ImageGenerationRecord> {
+    const { rows } = await this.pool.query(
+      'INSERT INTO ai_image_generations (user_id, media_asset_id) VALUES ($1, $2) RETURNING *',
+      [userId, mediaAssetId],
+    );
+    return toImageGeneration(rows[0]);
   }
 }
 

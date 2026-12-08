@@ -550,6 +550,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pickFailed => 'Could not pick that file. Please try again.';
 
   @override
+  String get imageQualityTitle => 'Photo quality';
+
+  @override
+  String imageQualityOriginal(String size) {
+    return 'Original — $size';
+  }
+
+  @override
+  String get imageQualityOriginalHint => 'Full resolution, larger file';
+
+  @override
+  String get imageQualityCompressed => 'Compressed';
+
+  @override
+  String get imageQualityCompressedHint => 'Smaller file, faster to send';
+
+  @override
+  String get imageQualityDefault => 'Default';
+
+  @override
   String get photoUpdated => 'Profile photo updated';
 
   @override
@@ -618,4 +638,66 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get storyLessThanMinute => 'less than a minute left';
+
+  @override
+  String get emoji => 'Emoji';
+
+  @override
+  String get imageQuality => 'Image quality';
+
+  @override
+  String get imageQualityOriginalLabel => 'Original';
+
+  @override
+  String get imageQualityHint => 'Original sends photos at full quality and uses more data.';
+
+  @override
+  String get removeContact => 'Remove contact';
+
+  @override
+  String removeContactConfirm(String name) {
+    return 'Remove $name from your contacts?';
+  }
+
+  @override
+  String get contactRemoved => 'Contact removed';
+
+  @override
+  String get councilRooms => 'Council rooms';
+
+  @override
+  String get newCouncil => 'New council';
+
+  @override
+  String get councilTopicLabel => 'What should the agents debate?';
+
+  @override
+  String get noCouncilsYet => 'No council rooms yet — start one and the agents will debate the topic.';
+
+  @override
+  String get twoFactorNoSession => 'Your sign-in expired. Please sign in again.';
+
+  @override
+  String get twoFactorCodeHint => 'Codes refresh every 30 seconds — use the current code from your authenticator app.';
+
+  @override
+  String get pushNotificationsHint => 'Turn off to stop all push notifications on this device.';
+
+  @override
+  String get messageNotificationsHint => 'Turn off to stop push notifications for new messages.';
+
+  @override
+  String get verificationCode => 'Verification code';
+
+  @override
+  String get enterSixDigitCode => 'Enter the 6-digit code.';
+
+  @override
+  String get signIn => 'Sign in';
+
+  @override
+  String get backToSignIn => 'Back to sign in';
+
+  @override
+  String get create => 'Create';
 }

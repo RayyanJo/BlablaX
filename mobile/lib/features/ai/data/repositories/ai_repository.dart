@@ -35,6 +35,16 @@ abstract class AiRepository {
   });
 
   Future<AiUsage> getUsage();
+
+  /// Generates one image from a text prompt (`POST /ai/image/generate`).
+  ///
+  /// Returns the B2 media reference + presigned preview URL. Throws
+  /// [AppException] with the server's honest message on failure
+  /// (quota hit, provider down, bad prompt) — never a fake image.
+  Future<GeneratedImage> generateImage({
+    required String prompt,
+    required AiImageSize size,
+  });
 }
 
 class AiRepositoryImpl implements AiRepository {
@@ -175,5 +185,51 @@ class AiRepositoryImpl implements AiRepository {
     // TODO(backend): confirm GET /ai/usage with the AI Gateway spec.
     final response = await _dio.get<Map<String, dynamic>>('/ai/usage');
     return AiUsage.fromJson(response.data ?? <String, dynamic>{});
+  }
+
+  @override
+  Future<GeneratedImage> generateImage({
+    required String prompt,
+    required AiImageSize size,
+  }) async {
+    // POST /ai/image/generate {prompt, size} -> {mediaId, mediaUrl}.
+    // The server validates, quota-checks (10/day/user), fetches from
+    // Pollinations and stores the bytes in B2; the app never talks to
+    // the provider directly. Errors carry the server's message
+    // (quota / provider down / bad prompt) so the UI can show it
+    // honestly instead of a fake image.
+    try {
+      final response = await _dio.post<Map<String, dynamic>>(
+        '/ai/image/generate',
+        data: <String, dynamic>{
+          'prompt': prompt,
+          'size': size.apiValue,
+        },
+        options: Options(
+          // Generation takes tens of seconds (model inference) and
+          // the server allows 60 s — Dio's default connect timeout
+          // would cut it off first.
+          sendTimeout: const Duration(seconds: 70),
+          receiveTimeout: const Duration(seconds: 70),
+        ),
+      );
+      return GeneratedImage.fromJson(response.data ?? <String, dynamic>{})
+          .copyWithPrompt(prompt);
+    } on DioException catch (e) {
+      final String message = _serverMessage(e) ?? 'Image generation failed.';
+      throw AppException(message, code: 'ai_image_error');
+    }
+  }
+
+  /// The `message` string from a failed backend response, if any.
+  static String? _serverMessage(DioException e) {
+    final data = e.response?.data;
+    if (data is Map<String, dynamic>) {
+      final message = data['message'];
+      if (message is String && message.isNotEmpty) return message;
+      final first = (data['errors'] as List?)?.firstOrNull;
+      if (first is String && first.isNotEmpty) return first;
+    }
+    return null;
   }
 }

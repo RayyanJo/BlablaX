@@ -22,8 +22,10 @@ import 'package:blablax/features/chat/presentation/providers/realtime_chat.dart'
 import 'package:blablax/features/chat/presentation/screens/archived_conversations_screen.dart';
 import 'package:blablax/features/chat/presentation/screens/chat_screen.dart';
 import 'package:blablax/features/chat/presentation/screens/starred_messages_screen.dart';
+import 'package:blablax/features/media/data/my_media_repository.dart';
 import 'package:blablax/features/media/data/stories_repository.dart';
 import 'package:blablax/features/media/presentation/providers/media_providers.dart';
+import 'package:blablax/features/settings/data/notification_preferences.dart';
 import 'package:blablax/features/my_blablax/presentation/screens/my_blablax_screen.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 
@@ -32,6 +34,32 @@ import 'package:blablax/l10n/gen/app_localizations.dart';
 /// writes) and leaves the tray's loading spinner animating forever,
 /// so pumpAndSettle would never settle. The tray renders its honest
 /// empty state from this stub.
+/// Notification preferences that always report "everything on"
+/// (round 1): the Settings tab loads them in initState, and the real
+/// Dio call would leave the home shell spinning in tests.
+class _FakeNotificationPreferencesRepository
+    implements NotificationPreferencesRepository {
+  @override
+  Future<NotificationPreferences> getPreferences() async =>
+      const NotificationPreferences(
+        messages: true,
+        groups: true,
+        calls: true,
+        mentions: true,
+      );
+
+  @override
+  Future<NotificationPreferences> updateMessagePreferences({
+    required bool enabled,
+  }) async =>
+      NotificationPreferences(
+        messages: enabled,
+        groups: enabled,
+        calls: true,
+        mentions: true,
+      );
+}
+
 class _EmptyStoriesFeed extends StoriesFeedNotifier {
   @override
   Future<List<StoryFeedGroup>> build() async => const <StoryFeedGroup>[];
@@ -241,6 +269,14 @@ class _FakeAuthRepository implements AuthRepository {
       throw UnimplementedError();
 
   @override
+  Future<AuthSession> verifyTwoFactorLogin({
+    required String email,
+    required String password,
+    required String code,
+  }) =>
+      throw UnimplementedError();
+
+  @override
   Future<UserModel> getCurrentUser() => throw UnimplementedError();
 
   @override
@@ -288,6 +324,13 @@ class _FakeAiRepository implements AiRepository {
         quota: 1000,
         costEstimate: 0,
       );
+
+  @override
+  Future<GeneratedImage> generateImage({
+    required String prompt,
+    required AiImageSize size,
+  }) =>
+      throw UnimplementedError();
 }
 
 Conversation _conversation(String id, String title, {bool isGroup = false}) =>
@@ -315,6 +358,15 @@ List<Override> _overrides(
       chatRepositoryProvider.overrideWithValue(chatRepo),
       aiRepositoryProvider.overrideWithValue(aiRepo),
       storiesFeedProvider.overrideWith(_EmptyStoriesFeed.new),
+      // My media (round 1, GET /media) and notification preferences
+      // (round 1, GET /notifications/preferences) are real network
+      // calls in the app: stub them so pumpAndSettle can settle.
+      myMediaProvider.overrideWith(
+        (Ref ref) async => <MyMediaAsset>[],
+      ),
+      notificationPreferencesRepositoryProvider.overrideWithValue(
+        _FakeNotificationPreferencesRepository(),
+      ),
       authProvider.overrideWith(
         (Ref ref) => AuthNotifier(
           _FakeAuthRepository(),
@@ -399,13 +451,21 @@ void main() {
 
       expect(find.text('AI Chat'), findsOneWidget);
       expect(find.text('Agents group'), findsOneWidget);
+      // Agent Council is a REAL row now (round 1): it opens the
+      // council rooms list, so it carries no "Coming soon" chip and
+      // tapping it navigates (not asserted here — this pump has no
+      // GoRouter, and navigation is covered by the council route
+      // test in round1_fixes_test.dart).
       expect(find.text('Agent Council'), findsOneWidget);
       expect(find.text('Coming soon'), findsWidgets);
 
       // Tapping a coming-soon row is honest, not a dead button.
-      await tester.tap(find.text('Agent Council'));
+      await tester.tap(find.text('Group catch-up'));
       await tester.pump();
-      expect(find.textContaining('room picker'), findsOneWidget);
+      expect(
+        find.text('This feature is coming in a later step.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('Groups tab shows polls/communities/migration as coming soon',

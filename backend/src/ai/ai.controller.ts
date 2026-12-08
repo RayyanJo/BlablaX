@@ -10,6 +10,9 @@
  *   GET  /ai/health   — provider health (admin only in production;
  *                        restricted here by the placeholder guard + a
  *                        TODO to add a roles guard from the admin module)
+ *   POST /ai/image/generate — free AI image generation (Pollinations
+ *                        anonymous tier, 10/day/user, stored via the
+ *                        B2 media flow; see image-generation.service.ts)
  *
  * Quota errors are returned as 429 with a clear message (the gateway
  * throws QuotaExceededError when the caller's plan quota is exhausted).
@@ -32,6 +35,7 @@ import {
 } from '@nestjs/common';
 import type { Response, Request } from 'express';
 import { AiGatewayService, E2eeAiAccessDeniedError, FreeTierDailyCapExceededError, QuotaExceededError, RateLimitedError } from './ai-gateway.service';
+import { ImageGenerationService, ImagePromptInvalidError, ImageProviderError, ImageQuotaExceededError } from './image-generation.service';
 import { UsageService } from './usage.service';
 import { ChatRequest, ProviderKeyMissingError } from './providers/provider.interface';
 import { AiAuthGuard } from './ai-auth.guard';
@@ -52,11 +56,44 @@ interface ChatBody extends Omit<ChatRequest, 'isE2eeConversation' | 'aiAccessAut
 @Controller('ai')
 @UseGuards(AiAuthGuard, AiRateLimitGuard)
 export class AiController {
-  constructor(private readonly gateway: AiGatewayService, private readonly usageService: UsageService) {}
+  constructor(
+    private readonly gateway: AiGatewayService,
+    private readonly usageService: UsageService,
+    private readonly imageGeneration: ImageGenerationService,
+  ) {}
 
   @Get('models')
   async listModels() {
     return { models: await this.gateway.listModels() };
+  }
+
+  /**
+   * Free AI image generation (Round 1, item 15): body
+   * `{ prompt: string (1..1000 chars), size?: "1024x1024" |
+   * "768x1152" | "1152x768" }`. Returns `{ mediaId, mediaUrl }` — the
+   * B2 media asset (15-minute presigned preview URL). The app sends
+   * it into a chat as a normal image message with this mediaId.
+   * Quota: 10 images / user / UTC day (429 when hit). Pollinations
+   * down / timed out: honest 502, never a fake image.
+   */
+  @Post('image/generate')
+  async generateImage(@Body() body: { prompt?: unknown; size?: unknown }, @Req() req: AuthenticatedRequest) {
+    try {
+      return await this.imageGeneration.generate(req.user.id, body.prompt, body.size);
+    } catch (err) {
+      if (
+        err instanceof ImagePromptInvalidError ||
+        err instanceof ImageQuotaExceededError ||
+        err instanceof ImageProviderError ||
+        err instanceof HttpException
+      ) {
+        throw this.mapError(err);
+      }
+      // Anything else (e.g. the quota record failing after a stored
+      // image) is still a generation failure to the caller — but the
+      // message stays honest about it being a server-side failure.
+      throw new HttpException('Image generation failed. Please try again.', HttpStatus.BAD_GATEWAY);
+    }
   }
 
   @Get('health')
@@ -223,6 +260,19 @@ export class AiController {
   }
 
   private mapError(err: unknown): HttpException {
+    // Already an HTTP error (e.g. a BadRequest from the media flow
+    // when S3 is unconfigured): pass it through unchanged instead of
+    // remapping it to 502 via the generic `status` branch below.
+    if (err instanceof HttpException) return err;
+    if (err instanceof ImagePromptInvalidError) {
+      return new HttpException(err.message, HttpStatus.BAD_REQUEST);
+    }
+    if (err instanceof ImageQuotaExceededError) {
+      return new HttpException(err.message, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    if (err instanceof ImageProviderError) {
+      return new HttpException(err.message, HttpStatus.BAD_GATEWAY);
+    }
     if (err instanceof E2eeAiAccessDeniedError) {
       return new HttpException(err.message, HttpStatus.FORBIDDEN);
     }

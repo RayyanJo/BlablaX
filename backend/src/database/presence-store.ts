@@ -15,9 +15,12 @@
  *  - `InMemoryPresenceStore` — clearly-labelled fallback when no REDIS_URL
  *    is set. Presence is process-local and lost on restart.
  *
- * Errors from Redis are NOT swallowed into a fake "online": methods throw
- * (the gateway logs and continues); `isOnline` returns false on error so
- * a caller never routes on a presence fact Redis did not confirm.
+ * Errors from Redis are NOT swallowed into a fake "online": write
+ * methods throw (the gateway logs and continues). The READ methods
+ * (`isOnline`, `lastSeenAt`, `listOnline`) never throw: while Redis
+ * is down they degrade gracefully (`false` / `null` / `[]`) so a
+ * caller never gets a 500 for a presence fact Redis did not confirm.
+ * `GET /users/:id/presence` relies on this (see users.controller.ts).
  */
 import type Redis from 'ioredis';
 
@@ -75,14 +78,29 @@ export class RedisPresenceStore implements PresenceStore {
     }
   }
   async isOnline(userId: string): Promise<boolean> {
-    return (await this.redis.hexists(REDIS_PRESENCE_KEY, userId)) === 1;
+    try {
+      return (await this.redis.hexists(REDIS_PRESENCE_KEY, userId)) === 1;
+    } catch {
+      // Redis down: never a fake "online", never a throw — the caller
+      // (presence endpoint, gateway) treats the user as offline.
+      return false;
+    }
   }
   async listOnline(): Promise<string[]> {
-    return this.redis.hkeys(REDIS_PRESENCE_KEY);
+    try {
+      // `await` (not a bare return) so a rejected promise is caught here.
+      return await this.redis.hkeys(REDIS_PRESENCE_KEY);
+    } catch {
+      return [];
+    }
   }
   async lastSeenAt(userId: string): Promise<Date | null> {
-    if (await this.isOnline(userId)) return null;
-    const raw = await this.redis.hget(REDIS_LAST_SEEN_KEY, userId);
-    return raw ? new Date(raw) : null;
+    try {
+      if (await this.isOnline(userId)) return null;
+      const raw = await this.redis.hget(REDIS_LAST_SEEN_KEY, userId);
+      return raw ? new Date(raw) : null;
+    } catch {
+      return null;
+    }
   }
 }

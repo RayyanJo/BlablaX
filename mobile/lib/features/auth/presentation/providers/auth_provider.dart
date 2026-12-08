@@ -83,6 +83,17 @@ class AuthNotifier extends StateNotifier<AuthState> {
   final AuthRepository _repository;
   final SecureStorageService _storage;
 
+  /// Email + password retained from a login that answered 401
+  /// `TWO_FACTOR_REQUIRED` (the backend issues NO tokens for such a
+  /// login, so the `/2fa` screen has no session yet). The verify call
+  /// needs them — `POST /auth/2fa/verify {email, password, code}`.
+  /// Cleared on success, on a fresh login, and on logout. Null when
+  /// no 2FA challenge is pending (e.g. a deep link straight to `/2fa`).
+  ({String email, String password})? _pendingTwoFactor;
+
+  /// True while a 2FA challenge from a login is waiting for its code.
+  bool get hasPendingTwoFactor => _pendingTwoFactor != null;
+
   /// Restores a saved session, if any. Call once at app startup.
   /// If the access token is expired but a refresh token exists, a refresh
   /// is attempted; on failure the user is signed out.
@@ -129,6 +140,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         password: password,
       );
       if (result.requiresTwoFactor) {
+        _pendingTwoFactor = (email: email, password: password);
         state = const AuthState.unauthenticated(
           error: 'Two-factor authentication is required.',
         );
@@ -165,10 +177,14 @@ class AuthNotifier extends StateNotifier<AuthState> {
         password: password,
       );
       if (result.requiresTwoFactor) {
+        // Keep the credentials: POST /auth/2fa/verify needs them and
+        // the backend issued no tokens with the challenge.
+        _pendingTwoFactor = (email: email, password: password);
         state = const AuthState.unauthenticated();
         return LoginOutcome.needsTwoFactor;
       }
       final AuthSession session = result.session!;
+      _pendingTwoFactor = null;
       await _persist(session);
       state = AuthState.authenticated(session.user);
       return LoginOutcome.success;
@@ -300,6 +316,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> logout() async {
     final String? refreshToken = await _storage.readRefreshToken();
+    _pendingTwoFactor = null;
     state = AuthState.loading(user: state.user);
     try {
       if (refreshToken != null && refreshToken.isNotEmpty) {
@@ -313,11 +330,35 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
+  /// Completes a login challenged with 401 `TWO_FACTOR_REQUIRED`:
+  /// `POST /auth/2fa/verify {email, password, code}` with the
+  /// credentials retained from that login ([hasPendingTwoFactor]).
+  /// Without a pending challenge (e.g. a deep link to `/2fa`) there is
+  /// nothing to verify against — returns false with an honest error
+  /// instead of calling the backend with empty credentials.
+  ///
+  /// There is deliberately NO resend here: 2FA is TOTP from the user's
+  /// authenticator app (backend `two-factor.service.ts`), and the
+  /// backend has no resend endpoint — codes refresh every 30 s in the
+  /// app itself. Re-issuing setup (`POST /auth/2fa/setup`) is
+  /// JWT-guarded, and a challenged login has no token yet.
   Future<bool> verifyTwoFactor({required String code}) async {
+    final ({String email, String password})? pending = _pendingTwoFactor;
+    if (pending == null) {
+      state = const AuthState.unauthenticated(
+        error: 'Your sign-in expired. Please sign in again.',
+      );
+      return false;
+    }
     state = AuthState.loading(user: state.user);
     try {
       final AuthSession session =
-          await _repository.verifyTwoFactor(code: code);
+          await _repository.verifyTwoFactorLogin(
+        email: pending.email,
+        password: pending.password,
+        code: code,
+      );
+      _pendingTwoFactor = null;
       await _persist(session);
       state = AuthState.authenticated(session.user);
       return true;

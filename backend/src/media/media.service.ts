@@ -4,7 +4,7 @@ import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { v4 as uuid } from 'uuid';
 import { CONVERSATION_REPOSITORY, ConversationRepository, MEDIA_REPOSITORY, MediaRepository, MESSAGE_REPOSITORY, MessageRepository, STORY_REPOSITORY, StoryRepository, USER_REPOSITORY, UserRepository } from '../database/repositories';
-const ALLOWED = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'audio/ogg', 'audio/mpeg', 'application/pdf', 'application/octet-stream'];
+const ALLOWED = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'audio/ogg', 'audio/mpeg', 'audio/mp4', 'application/pdf', 'application/octet-stream'];
 /** Presigned download URLs (GET /media/:id/url, message/story/avatar enrichment) live 15 minutes. */
 export const MEDIA_URL_TTL_SECONDS = 900;
 
@@ -93,6 +93,31 @@ export class MediaService {
   findAssetById(id: string): Promise<MediaAsset | undefined> { return this.media.findById(id); }
   listMyUploads(ownerId: string): Promise<MediaAsset[]> { return this.media.listByOwner(ownerId); }
   markAssetReady(id: string): Promise<MediaAsset | undefined> { return this.media.markReady(id); }
+  /**
+   * Server-side upload of bytes the backend itself fetched (AI image
+   * generation, Round 1 item 15): the SAME S3 path / bucket /
+   * metadata row as the presign flow — create the asset (status
+   * `uploading`), PUT the bytes with PutObjectCommand, then mark it
+   * `ready`. A failed PUT marks the asset `failed` and throws, so a
+   * `ready` asset never points at a missing object. S3 unconfigured
+   * is the same plain config error as presign. No parallel storage
+   * path: the B2 media asset is the only permanent reference.
+   */
+  async storeBytes(ownerId: string, bytes: Buffer, contentType: string, fileName: string): Promise<MediaAsset> {
+    this.validate(contentType, bytes.length);
+    if (!this.client) throw new BadRequestException('S3 storage is not configured (set S3_ACCESS_KEY / S3_SECRET_KEY)');
+    const key = `${ownerId}/${new Date().toISOString().slice(0, 10)}/${uuid()}-${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const asset = await this.media.create({ s3Key: key, ownerId, mimeType: contentType, fileName, fileSizeBytes: bytes.length, mediaType: mimeToMediaType(contentType) });
+    try {
+      await this.client.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: bytes, ContentType: contentType }));
+    } catch {
+      await this.media.markFailed(asset.id).catch(() => undefined);
+      throw new BadRequestException('Media upload to storage failed');
+    }
+    const ready = await this.media.markReady(asset.id);
+    if (!ready) throw new BadRequestException('Media upload to storage failed');
+    return ready;
+  }
   /**
    * A fresh presigned GET URL for a ready asset, or null when S3 is not
    * configured (never a fake URL — callers render `mediaUrl: null` in

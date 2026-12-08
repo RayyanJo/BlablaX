@@ -311,3 +311,58 @@ class AiUsage {
         costEstimate: costEstimate ?? this.costEstimate,
       );
 }
+
+/// Size of a generated image (`POST /ai/image/generate` `size` field).
+enum AiImageSize {
+  square('1024x1024', 1024, 1024),
+  portrait('768x1152', 768, 1152),
+  landscape('1152x768', 1152, 768);
+
+  const AiImageSize(this.apiValue, this.width, this.height);
+
+  /// Value sent to the backend (`size` field).
+  final String apiValue;
+  final int width;
+  final int height;
+}
+
+/// A generated image (Round 1, item 15): the B2 media asset behind it
+/// plus the short-lived presigned preview URL. `mediaId` is the
+/// permanent reference — the app sends it into a chat as a normal
+/// image message; `mediaUrl` is preview-only (15-minute TTL) and is
+/// never stored as the reference.
+class GeneratedImage {
+  const GeneratedImage({
+    required this.mediaId,
+    required this.mediaUrl,
+    required this.prompt,
+  });
+
+  factory GeneratedImage.fromJson(Map<String, dynamic> json) =>
+      GeneratedImage(
+        mediaId: json['mediaId'] as String? ?? json['media_id'] as String? ?? '',
+        mediaUrl: json['mediaUrl'] as String? ?? json['media_url'] as String? ?? '',
+        prompt: json['prompt'] as String? ?? '',
+      );
+
+  final String mediaId;
+  final String mediaUrl;
+  final String prompt;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'mediaId': mediaId,
+        'mediaUrl': mediaUrl,
+        'prompt': prompt,
+      };
+
+  GeneratedImage copyWith({String? mediaId, String? mediaUrl, String? prompt}) =>
+      GeneratedImage(
+        mediaId: mediaId ?? this.mediaId,
+        mediaUrl: mediaUrl ?? this.mediaUrl,
+        prompt: prompt ?? this.prompt,
+      );
+
+  /// The server does not echo the prompt back; the repository attaches
+  /// it so the screen can show (and send) the image with its prompt.
+  GeneratedImage copyWithPrompt(String prompt) => copyWith(prompt: prompt);
+}

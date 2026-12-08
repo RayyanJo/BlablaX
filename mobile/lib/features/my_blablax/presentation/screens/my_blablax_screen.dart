@@ -25,9 +25,12 @@ import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/ai/presentation/providers/ai_provider.dart';
 import 'package:blablax/features/chat/presentation/providers/chat_provider.dart';
 import 'package:blablax/features/media/data/media_uploader.dart';
+import 'package:blablax/features/media/data/my_media_repository.dart';
 import 'package:blablax/features/media/presentation/providers/media_providers.dart';
+import 'package:blablax/features/media/presentation/widgets/full_screen_image_viewer.dart';
 import 'package:blablax/features/media/presentation/widgets/media_pick_sheet.dart';
 import 'package:blablax/features/media/presentation/widgets/story_tray.dart';
+import 'package:blablax/features/media/presentation/widgets/video_message_bubble.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 
@@ -244,29 +247,87 @@ class _MyBlablaXScreenState extends ConsumerState<MyBlablaXScreen> {
               ),
             ],
           ),
-          // ---- My media: real media only, honest empty state ----
+          // ---- My media: the user's real uploads (GET /media) ----
           SectionHeader(title: l10n.myMedia),
-          _HubCard(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.all(BlablaXSpace.md),
-                child: Row(
+          Builder(
+            builder: (BuildContext context) {
+              final AsyncValue<List<MyMediaAsset>> mediaAsync =
+                  ref.watch(myMediaProvider);
+              return mediaAsync.when(
+                loading: () => const Padding(
+                  padding: EdgeInsets.all(BlablaXSpace.md),
+                  child: Center(child: CircularProgressIndicator()),
+                ),
+                error: (Object error, StackTrace stackTrace) => _HubCard(
                   children: <Widget>[
-                    const Icon(
-                      Icons.photo_library_outlined,
-                      color: BlablaXColors.blue,
-                    ),
-                    const SizedBox(width: BlablaXSpace.md),
-                    Expanded(
-                      child: Text(
-                        l10n.myMediaEmpty,
-                        style: Theme.of(context).textTheme.bodyMedium,
+                    Padding(
+                      padding: const EdgeInsets.all(BlablaXSpace.md),
+                      child: Row(
+                        children: <Widget>[
+                          const Icon(
+                            Icons.error_outline,
+                            color: BlablaXColors.blue,
+                          ),
+                          const SizedBox(width: BlablaXSpace.md),
+                          Expanded(child: Text(l10n.error)),
+                          TextButton(
+                            onPressed: () => ref.invalidate(myMediaProvider),
+                            child: Text(l10n.retry),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
-              ),
-            ],
+                data: (List<MyMediaAsset> media) {
+                  if (media.isEmpty) {
+                    return _HubCard(
+                      children: <Widget>[
+                        Padding(
+                          padding: const EdgeInsets.all(BlablaXSpace.md),
+                          child: Row(
+                            children: <Widget>[
+                              const Icon(
+                                Icons.photo_library_outlined,
+                                color: BlablaXColors.blue,
+                              ),
+                              const SizedBox(width: BlablaXSpace.md),
+                              Expanded(
+                                child: Text(
+                                  l10n.myMediaEmpty,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodyMedium,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: BlablaXSpace.screenPadding,
+                    ),
+                    child: GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        mainAxisSpacing: 4,
+                        crossAxisSpacing: 4,
+                      ),
+                      itemCount: media.length,
+                      itemBuilder: (BuildContext context, int index) {
+                        return _MyMediaTile(asset: media[index]);
+                      },
+                    ),
+                  );
+                },
+              );
+            },
           ),
           // ---- AI usage: real values only, omitted when unavailable ----
           usageAsync.when(
@@ -327,6 +388,148 @@ class _HubCard extends StatelessWidget {
         padding: EdgeInsets.zero,
         child: Column(children: children),
       ),
+    );
+  }
+}
+
+String _formatBytes(int? bytes) {
+  if (bytes == null) return '';
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
+/// One tile of the My media grid: resolves its own presigned URL
+/// (`GET /media/:id/url`) and renders a thumbnail for images, an icon
+/// tile for video/audio/files. Tapping opens the viewer — the
+/// full-screen image viewer for photos, an inline player page for
+/// videos, and a details sheet for audio/files (no fake playback).
+class _MyMediaTile extends ConsumerStatefulWidget {
+  const _MyMediaTile({required this.asset});
+
+  final MyMediaAsset asset;
+
+  @override
+  ConsumerState<_MyMediaTile> createState() => _MyMediaTileState();
+}
+
+class _MyMediaTileState extends ConsumerState<_MyMediaTile> {
+  late final Future<String> _urlFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    // Resolve once per tile: a rebuild must not re-request a fresh
+    // presigned URL (and re-download the thumbnail) every frame.
+    _urlFuture =
+        ref.read(mediaUploaderProvider).resolveUrl(widget.asset.id);
+  }
+
+  Future<void> _open(String url) async {
+    final MyMediaAsset asset = widget.asset;
+    if (asset.isImage) {
+      await FullScreenImageViewer.open(context, imageUrl: url);
+      return;
+    }
+    if (asset.isVideo) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (BuildContext context) => Scaffold(
+            appBar: AppBar(
+              title: Text(asset.fileName ?? 'BlablaX'),
+            ),
+            body: Center(
+              child: VideoMessageBubble(videoUrl: url),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (!mounted) return;
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(BlablaXSpace.screenPadding),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  asset.fileName ?? l10n.myMedia,
+                  style: Theme.of(sheetContext).textTheme.titleMedium,
+                ),
+                const SizedBox(height: BlablaXSpace.sm),
+                Text(asset.mimeType.isEmpty ? asset.mediaType : asset.mimeType),
+                Text(_formatBytes(asset.fileSizeBytes)),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final MyMediaAsset asset = widget.asset;
+    return FutureBuilder<String>(
+      future: _urlFuture,
+      builder: (BuildContext context, AsyncSnapshot<String> snapshot) {
+        if (snapshot.hasError || !snapshot.hasData) {
+          return Material(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(BlablaXRadius.card),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(BlablaXRadius.card),
+              onTap: snapshot.hasError
+                  ? null
+                  : () => _open(snapshot.data!),
+              child: Center(
+                child: snapshot.hasError
+                    ? const Icon(Icons.broken_image_outlined)
+                    : const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+              ),
+            ),
+          );
+        }
+        final String url = snapshot.data!;
+        final Widget content = asset.isImage
+            ? Image.network(
+                url,
+                fit: BoxFit.cover,
+                errorBuilder: (BuildContext context, Object error,
+                        StackTrace? stackTrace) =>
+                    const Center(child: Icon(Icons.broken_image_outlined)),
+              )
+            : Center(
+                child: Icon(
+                  asset.isVideo
+                      ? Icons.play_circle_outline
+                      : asset.isAudio
+                          ? Icons.audio_file_outlined
+                          : Icons.insert_drive_file_outlined,
+                  size: 32,
+                  color: BlablaXColors.blue,
+                ),
+              );
+        return Material(
+          clipBehavior: Clip.antiAlias,
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(BlablaXRadius.card),
+          child: InkWell(
+            onTap: () => _open(url),
+            child: content,
+          ),
+        );
+      },
     );
   }
 }

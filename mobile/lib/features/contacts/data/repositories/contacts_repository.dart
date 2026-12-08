@@ -3,29 +3,25 @@ import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/features/chat/data/models/message.dart';
 import '../models/public_profile.dart';
 
-/// Friend-adding repository: the two endpoints this round adds.
+/// Friend-adding repository: the two contract endpoints.
 ///
 /// - `GET /users/:id/public` → [PublicProfile] (no email/phone ever).
 /// - `POST /conversations/dm` `{userId}` → the DM conversation,
 ///   idempotent: returns the existing DM when one already exists.
 ///
-/// Both calls are written against the contract. The backend already
-/// ships `GET /users/:id` and `POST /conversations` today, so each
-/// method falls back to the existing endpoint when the new one answers
-/// 404 (route not found) — the feature keeps working while the backend
-/// round lands, and the fallback is removed once the contract endpoints
-/// are confirmed live. A 404 from the fallback still means "unknown
-/// user" and surfaces as [ContactNotFoundException], never as a fake
-/// profile or conversation.
+/// Both endpoints are proven live (round 1) — the old-endpoint
+/// fallbacks (`GET /users/:id`, `POST /conversations {type:'dm'}`)
+/// were removed. A 404 means "unknown user" and surfaces as
+/// [ContactNotFoundException], never as a fake profile or conversation.
 abstract class ContactsRepository {
   Future<PublicProfile> getPublicProfile(String userId);
 
   Future<Conversation> createDm(String userId);
 }
 
-/// Thrown when the server has no user with the given id (404 on both
-/// the contract endpoint and its fallback). Callers show an honest
-/// "user not found" message for this, not a generic error.
+/// Thrown when the server has no user with the given id (404 on the
+/// contract endpoint). Callers show an honest "user not found" message
+/// for this, not a generic error.
 class ContactNotFoundException extends AppException {
   const ContactNotFoundException(super.message, {super.code});
 }
@@ -42,17 +38,6 @@ class ContactsRepositoryImpl implements ContactsRepository {
           await _dio.get<Map<String, dynamic>>('/users/$userId/public');
       return PublicProfile.fromJson(res.data ?? <String, dynamic>{});
     } on DioException catch (e) {
-      if (e.response?.statusCode == 404) {
-        // Either the user does not exist, or the /public route has not
-        // landed yet — try the existing GET /users/:id before giving up.
-        try {
-          final Response<Map<String, dynamic>> res =
-              await _dio.get<Map<String, dynamic>>('/users/$userId');
-          return PublicProfile.fromJson(res.data ?? <String, dynamic>{});
-        } on DioException catch (fallbackError) {
-          throw _mapError(fallbackError);
-        }
-      }
       throw _mapError(e);
     }
   }
@@ -67,23 +52,6 @@ class ContactsRepositoryImpl implements ContactsRepository {
       );
       return Conversation.fromJson(res.data ?? <String, dynamic>{});
     } on DioException catch (e) {
-      if (e.response?.statusCode == 404) {
-        // The /dm route may not have landed yet — fall back to the
-        // existing POST /conversations {type: dm, participantIds}.
-        try {
-          final Response<Map<String, dynamic>> res =
-              await _dio.post<Map<String, dynamic>>(
-            '/conversations',
-            data: <String, dynamic>{
-              'type': 'dm',
-              'participantIds': <String>[userId],
-            },
-          );
-          return Conversation.fromJson(res.data ?? <String, dynamic>{});
-        } on DioException catch (fallbackError) {
-          throw _mapError(fallbackError);
-        }
-      }
       throw _mapError(e);
     }
   }

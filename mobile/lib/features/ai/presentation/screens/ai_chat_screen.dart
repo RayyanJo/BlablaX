@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:blablax/core/storage/ai_starred_store.dart';
 import 'package:blablax/core/storage/composer_draft_store.dart';
 import 'package:blablax/core/storage/forwarded_message_store.dart';
@@ -1012,6 +1013,17 @@ class _InputBar extends ConsumerWidget {
                   onSubmitted: (_) => onSend(),
                 ),
               ),
+            ),
+            const SizedBox(width: BlablaXSpace.sm),
+            // Image generation (Round 1, item 15): opens the dedicated
+            // generator screen — the result comes back as a normal
+            // image message, not as chat text.
+            IconButton(
+              icon: const Icon(Icons.image_outlined),
+              tooltip: Localizations.localeOf(context).languageCode == 'ar'
+                  ? 'توليد صورة'
+                  : 'Generate image',
+              onPressed: () => context.push('/ai-image'),
             ),
             const SizedBox(width: BlablaXSpace.sm),
             GradientActionButton(

@@ -206,6 +206,19 @@
   "uploadFailed": "تعذّر الرفع. حاول مجدداً.",
   "fileTooLarge": "هذا الملف أكبر من 100 م.ب.",
   "pickFailed": "تعذّر اختيار ذلك الملف. حاول مجدداً.",
+  "imageQualityTitle": "جودة الصورة",
+  "imageQualityOriginal": "الأصلية — {size}",
+  "@imageQualityOriginal": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "imageQualityOriginalHint": "الدقة الكاملة، ملف أكبر",
+  "imageQualityCompressed": "مضغوطة",
+  "imageQualityCompressedHint": "ملف أصغر وإرسال أسرع",
+  "imageQualityDefault": "افتراضي",
   "photoUpdated": "تم تحديث الصورة الشخصية",
   "groupPhotoUpdated": "تم تحديث صورة المجموعة",
   "photoUpdateFailed": "تعذّر تحديث الصورة. حاول مجدداً.",
@@ -241,5 +254,32 @@
       }
     }
   },
-  "storyLessThanMinute": "أقل من دقيقة متبقية"
+  "storyLessThanMinute": "أقل من دقيقة متبقية",
+  "emoji": "إيموجي",
+  "imageQuality": "جودة الصورة",
+  "imageQualityOriginalLabel": "أصلية",
+  "imageQualityHint": "الجودة الأصلية ترسل الصور بجودتها الكاملة وتستهلك بيانات أكثر.",
+  "removeContact": "إزالة جهة الاتصال",
+  "removeContactConfirm": "إزالة {name} من جهات الاتصال؟",
+  "@removeContactConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "contactRemoved": "تمت إزالة جهة الاتصال",
+  "councilRooms": "غرف المجلس",
+  "newCouncil": "مجلس جديد",
+  "councilTopicLabel": "ما الموضوع الذي سيناقشه الوكلاء؟",
+  "noCouncilsYet": "لا توجد غرف بعد — ابدأ غرفة وسيتناقش الوكلاء حول الموضوع.",
+  "twoFactorNoSession": "انتهت صلاحية تسجيل الدخول. سجّل الدخول مجدداً.",
+  "twoFactorCodeHint": "تتجدد الرموز كل 30 ثانية — استخدم الرمز الحالي من تطبيق المصادقة.",
+  "pushNotificationsHint": "أوقفها لإيقاف كل الإشعارات الفورية على هذا الجهاز.",
+  "messageNotificationsHint": "أوقفها لإيقاف الإشعارات الفورية للرسائل الجديدة.",
+  "verificationCode": "رمز التحقق",
+  "enterSixDigitCode": "أدخل الرمز المكوّن من 6 أرقام.",
+  "signIn": "تسجيل الدخول",
+  "backToSignIn": "العودة لتسجيل الدخول",
+  "create": "إنشاء"
 }

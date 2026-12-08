@@ -2395,11 +2395,64 @@ Base path: `/ai`. The AI Gateway is the single entry point for AI features. It f
 
 There is no separate "send AI message" endpoint in v0.1. The intended flow is: call `POST /ai/chat/completions` (with `conversation_id`), then send the assistant's text as a normal message via `POST /conversations/{id}/messages` with `type: "ai"` — if that type is adopted (TBD, §28, Q4/Q11). Do not assume an AI message is automatically created by the gateway.
 
+### 18.5 AI image generation — `POST /ai/image/generate`
+
+**Auth:** Authenticated (JWT). No extra plan gate: free for all plans, limited by the daily quota below.
+
+**Provider:** Pollinations anonymous tier (`GET https://image.pollinations.ai/prompt/{prompt}?model=flux`, no API key, no signup). The anonymous tier is capacity-limited and intermittently answers 503 ("Classic API is at its limit") — the backend surfaces that as an honest `502`, never a fake or placeholder image. The requested model is `flux`; Pollinations may serve a fallback model on the free tier — the response never claims a specific model.
+
+**Request**
+
+```json
+{
+  "prompt": "a blue dolphin jumping over waves at sunset",
+  "size": "1024x1024"
+}
+```
+
+| Field | Required | Description |
+|---|---|---|
+| `prompt` | Yes | User-supplied prompt only, 1–1000 characters after trimming. Prompts are never taken from other messages, AI replies or stored data. |
+| `size` | No | `"1024x1024"` (default, square), `"768x1152"` (portrait) or `"1152x768"` (landscape). Any other value is `400`. |
+
+**Response — `200 OK`**
+
+```json
+{
+  "mediaId": "3f8a…",
+  "mediaUrl": "https://…presigned-GET…"
+}
+```
+
+- `mediaId` is the B2 media asset id (table `media_assets`, same flow as the presign/complete upload flow — the image bytes are downloaded server-side and stored with `MediaService.storeBytes`). It is the permanent reference: the app sends the image into a chat as a NORMAL image message via `POST /conversations/{id}/messages` with `type: "image"` and this `mediaId`, so it renders, forwards and views like any image. The Pollinations URL is never stored or returned as a reference.
+- `mediaUrl` is a presigned GET URL (15-minute TTL, same as `GET /media/:id/url`) for preview only. If it expires, the app resolves a fresh URL from `mediaId` instead of showing a broken image.
+
+**Quota — 10 images / user / UTC calendar day**
+
+- Enforced server-side: generations are counted from the `ai_image_generations` table (migration 009; Postgres when `DATABASE_URL` is set, in-memory otherwise), counting rows with `created_at >=` start of the current UTC day.
+- Only a SUCCESSFUL generation (image stored in B2) is recorded and consumes quota. A validation failure, a Pollinations failure/timeout, or a storage failure consumes nothing, so the user can retry.
+- Quota hit: `429` with `{"message": "Daily image generation limit reached (10/10 images used today). Try again tomorrow."}`.
+
+**Errors**
+
+| Status | Meaning |
+|---|---|
+| `400` | Empty prompt, prompt over 1000 chars, or unknown `size`. |
+| `401` | Missing/invalid JWT. |
+| `429` | Daily quota exhausted (see above). |
+| `502` | Pollinations failed, timed out (60 s), returned no image, or storage failed. The message says what happened (e.g. `Image generation is temporarily unavailable (provider returned 503). The provider says to retry after a few seconds. Please try again.`); the client shows it and lets the user retry. |
+
+**Notes**
+
+- No video generation in this round: video needs a free API key from the user first, so there is no video button and no video endpoint.
+- Generation can take tens of seconds (model inference); clients show a progress state and keep the request alive for the full 60 s timeout.
+- Two concurrent requests can both pass the quota check before either records (check-then-record, no serialised transaction) — the daily count may exceed 10 by the number of in-flight requests. Accepted for v0.1; a serialised count is a follow-up if abuse appears.
+
 ---
 
 ## 19. Agents
 
-Base path: `/agents`. An agent is a configured AI assistant (system prompt, model, tools/permissions) that a user can run in a conversation or standalone. Agents are distinct from the raw chat-completions endpoint (§18.2).
+Base path: `/ai/agents` (renamed 2026-12-08 from `/agents` — the app calls `/ai/agents*`; the old bare prefix is gone). An agent is a configured AI assistant (system prompt, model, tools/permissions) that a user can run in a conversation or standalone. Agents are distinct from the raw chat-completions endpoint (§18.2).
 
 ### 19.1 Agent object (shared shape)
 
@@ -2424,19 +2477,19 @@ Base path: `/agents`. An agent is a configured AI assistant (system prompt, mode
 | `enabled` | Whether the agent may be run. Disabling does not delete history. |
 | `system_prompt` | The agent's instructions. Length limit TBD (§26.3). |
 
-### 19.2 List agents — `GET /agents`
+### 19.2 List agents — `GET /ai/agents`
 
 **Auth:** Authenticated. Cursor pagination. Query: `?owner=me|all` (TBD), `?enabled=true|false`.
 
 **Response — `200 OK`**: paginated list of agent objects (§19.1).
 
-### 19.3 Get an agent — `GET /agents/{agent_id}`
+### 19.3 Get an agent — `GET /ai/agents/{agent_id}`
 
 **Auth:** Authenticated; owner, or a user with access via `visibility` (TBD).
 
 **Response — `200 OK`**: the agent object.
 
-### 19.4 Create an agent — `POST /agents`
+### 19.4 Create an agent — `POST /ai/agents`
 
 **Auth:** Authenticated. Plan-gated: agent creation may require a paid plan — TBD.
 
@@ -2454,7 +2507,7 @@ Base path: `/agents`. An agent is a configured AI assistant (system prompt, mode
 
 **Response — `201 Created`**: the agent object (§19.1).
 
-### 19.5 Update an agent — `PATCH /agents/{agent_id}`
+### 19.5 Update an agent — `PATCH /ai/agents/{agent_id}`
 
 **Auth:** Authenticated; owner only (admin update is TBD).
 
@@ -2462,7 +2515,7 @@ Base path: `/agents`. An agent is a configured AI assistant (system prompt, mode
 
 **Response — `200 OK`**: the updated agent object.
 
-### 19.6 Enable / disable an agent — `POST /agents/{agent_id}/enable`, `POST /agents/{agent_id}/disable`
+### 19.6 Enable / disable an agent — `POST /ai/agents/{agent_id}/enable`, `POST /ai/agents/{agent_id}/disable`
 
 **Auth:** Authenticated; owner only.
 
@@ -2472,9 +2525,9 @@ Base path: `/agents`. An agent is a configured AI assistant (system prompt, mode
 
 **Notes**
 
-- Whether enable/disable is two endpoints or a single `PATCH` with `enabled` is a style decision; v0.1 specifies both explicit endpoints *and* allows `enabled` in `PATCH /agents/{id}` (§19.5). At implementation time one canonical form should be chosen and the other removed or marked deprecated — see §28, Q12.
+- Whether enable/disable is two endpoints or a single `PATCH` with `enabled` is a style decision; v0.1 specifies both explicit endpoints *and* allows `enabled` in `PATCH /ai/agents/{id}` (§19.5). At implementation time one canonical form should be chosen and the other removed or marked deprecated — see §28, Q12.
 
-### 19.7 Run an agent — `POST /agents/{agent_id}/run`
+### 19.7 Run an agent — `POST /ai/agents/{agent_id}/run`
 
 **Auth:** Authenticated; owner or a user with access (TBD). Plan- and quota-gated (same quota as §18.3 — TBD whether agent runs share the chat quota).
 
@@ -2510,7 +2563,7 @@ Base path: `/agents`. An agent is a configured AI assistant (system prompt, mode
 - Long-running agents: whether runs are synchronous (as above) or asynchronous (return `202 Accepted` with a `run_id` to poll) is **TBD** (§28, Q12). Clients must handle a `202` with a run object whose `status` is `queued` / `running`.
 - Agent tool use (whether an agent may call tools, send messages, or act on the user's behalf) is **not specified in v0.1** and is an open question (§28, Q12). Do not assume an agent can act beyond returning text.
 
-### 19.8 Agent run history — `GET /agents/{agent_id}/runs`
+### 19.8 Agent run history — `GET /ai/agents/{agent_id}/runs`
 
 **Auth:** Authenticated; owner (or runner — TBD). Cursor pagination; newest-first.
 
@@ -2537,9 +2590,9 @@ Base path: `/agents`. An agent is a configured AI assistant (system prompt, mode
 **Notes**
 
 - Retention of run history (how long runs and their inputs/outputs are kept) is TBD (§28, Q12).
-- `GET /agents/{agent_id}/runs/{run_id}` (single run) is TBD — whether it exists is an open question.
+- `GET /ai/agents/{agent_id}/runs/{run_id}` (single run) is TBD — whether it exists is an open question.
 
-### 19.9 Delete an agent — `DELETE /agents/{agent_id}`
+### 19.9 Delete an agent — `DELETE /ai/agents/{agent_id}`
 
 **Auth:** Authenticated; owner only.
 

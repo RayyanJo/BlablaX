@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:blablax/core/network/live_dio.dart';
 import '../../data/media_uploader.dart';
+import '../../data/my_media_repository.dart';
 import '../../data/stories_repository.dart';
 
 final _mediaDioProvider = Provider<Dio>((ref) {
@@ -17,6 +18,18 @@ final mediaUploaderProvider = Provider<MediaUploader>((ref) {
 
 final storiesRepositoryProvider = Provider<StoriesRepository>((ref) {
   return StoriesRepositoryImpl(ref.watch(_mediaDioProvider));
+});
+
+/// The user's own media (`GET /media`, ready assets only, newest
+/// first). No fake media: an empty list is an empty list.
+final myMediaRepositoryProvider = Provider<MyMediaRepository>((ref) {
+  return MyMediaRepository(ref.watch(_mediaDioProvider));
+});
+
+/// The MyBlablaX "My media" grid. Loaded on first watch; refresh
+/// re-reads it (e.g. after sending new media).
+final myMediaProvider = FutureProvider<List<MyMediaAsset>>((ref) async {
+  return ref.watch(myMediaRepositoryProvider).listMine();
 });
 
 /// The stories feed (`GET /stories/feed`), own groups first. Loaded on
