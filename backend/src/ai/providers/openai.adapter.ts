@@ -182,7 +182,13 @@ export class OpenAiAdapter implements IAiProvider {
         arguments: tc.function?.arguments ?? '',
       }));
       const done = data.choices?.[0]?.finish_reason != null;
-      yield { delta: delta?.content ?? '', toolCalls: toolCalls.length ? toolCalls : undefined, usage, done };
+      const text = delta?.content ?? '';
+      // Same empty-delta rule as CompatibleAdapter: reasoning-only
+      // chunks (no `content`, no tool calls, no usage) are skipped so
+      // the stream never floods the client with empty non-done frames.
+      // Only the final done chunk may be empty.
+      if (!done && text === '' && toolCalls.length === 0 && !usage) continue;
+      yield { delta: text, toolCalls: toolCalls.length ? toolCalls : undefined, usage, done };
       if (done) break;
     }
     yield { delta: '', done: true };

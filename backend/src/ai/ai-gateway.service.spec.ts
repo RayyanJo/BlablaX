@@ -66,6 +66,22 @@ describe('AiGatewayService (full gateway)', () => {
     expect(ids).not.toContain('gpt-4o');
   });
 
+  it('lists Groq models before Gemini models (working provider first)', async () => {
+    // Regression (2026-12-09): the app defaults to models.first, and
+    // Gemini was registered first — so the default model was
+    // gemini-2.5-flash, whose generation returns 402 (prepay depleted).
+    // Groq (the working free-tier primary) must come first.
+    process.env.GROQ_API_KEY = 'gsk_test';
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    const models = await gateway.listModels();
+    const ids = models.map((m) => m.id);
+    const firstGroq = ids.findIndex((id) => id.startsWith('openai/gpt-oss') || id.startsWith('qwen/'));
+    const firstGemini = ids.findIndex((id) => id.startsWith('gemini-'));
+    expect(firstGroq).toBeGreaterThanOrEqual(0);
+    expect(firstGemini).toBeGreaterThanOrEqual(0);
+    expect(firstGroq).toBeLessThan(firstGemini);
+  });
+
   it('refuses E2EE chat without explicit authorisation, before any provider call', async () => {
     await expect(
       gateway.chat(
@@ -173,6 +189,104 @@ describe('AiGatewayService free-tier streaming failover', () => {
     expect(chunks.map((c) => c.delta).join('')).toBe('أهلاً بك');
     expect(chunks.some((c) => c.done)).toBe(true);
     expect(chunks).not.toEqual([{ delta: '', done: true }]); // the old empty-stream bug
+  });
+});
+
+describe('AiGatewayService free-tier chain exhaustion (dead chain)', () => {
+  let gateway: AiGatewayService;
+  let savedEnv: Record<string, string | undefined>;
+  let originalFetch: typeof fetch;
+
+  beforeEach(async () => {
+    savedEnv = {};
+    for (const key of PROVIDER_ENV_VARS) {
+      savedEnv[key] = process.env[key];
+      delete process.env[key];
+    }
+    // Dead chain: Gemini 402s (prepay depleted, failover-eligible) and
+    // the OpenRouter key is dead (401, not retryable). Groq is NOT in
+    // this chain: startModel gemini-2.5-flash slices the chain from
+    // Gemini onward, so the fix must work with the chain as resolved —
+    // no new key, no payment.
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+    originalFetch = globalThis.fetch;
+    globalThis.fetch = jest.fn(async (input: any) => {
+      const url = String(input);
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response(JSON.stringify({ error: { message: 'prepay credits depleted' } }), {
+          status: 402,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('openrouter.ai')) {
+        return new Response(JSON.stringify({ error: { message: 'User not found' } }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+    const m = await Test.createTestingModule({
+      providers: [
+        AiGatewayService,
+        { provide: UsageService, useFactory: () => new UsageService(new InMemoryUsageStore()) },
+      ],
+    }).compile();
+    gateway = m.get(AiGatewayService);
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    for (const key of PROVIDER_ENV_VARS) {
+      if (savedEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = savedEnv[key];
+    }
+  });
+
+  it('chatFreeTier ends in an honest chain-exhaustion error, not an empty success', async () => {
+    const err = await gateway
+      .chatFreeTier(
+        { model: 'gemini-2.5-flash', messages: [{ role: 'user', content: 'مرحبا' }] },
+        { userId: 'u1' },
+        { startModel: 'gemini-2.5-flash' },
+      )
+      .then(
+        () => null,
+        (e: unknown) => e as Error,
+      );
+    expect(err).not.toBeNull();
+    expect(err!.name).toBe('FreeTierChainExhaustedError');
+    expect(err!.message).toMatch(/All free-tier AI providers failed/);
+    expect(err!.message).toMatch(/gemini/);
+    expect(err!.message).toMatch(/openrouter/);
+    expect(err!.message).toMatch(/402/);
+    expect(err!.message).toMatch(/401/);
+    const attempts = (err as unknown as { attempts: Array<{ provider: string }> }).attempts;
+    expect(attempts.map((a) => a.provider)).toEqual(['gemini', 'openrouter']);
+  });
+
+  it('streamFreeTier ends in the same error and yields no content first', async () => {
+    const chunks: Array<{ delta: string; done?: boolean }> = [];
+    const err = await (async () => {
+      try {
+        for await (const chunk of gateway.streamFreeTier(
+          { model: 'gemini-2.5-flash', messages: [{ role: 'user', content: 'مرحبا' }] },
+          { userId: 'u1' },
+          { startModel: 'gemini-2.5-flash' },
+        )) {
+          chunks.push(chunk);
+          if (chunk.done) break;
+        }
+        return null;
+      } catch (e) {
+        return e as Error;
+      }
+    })();
+    expect(chunks).toEqual([]); // nothing reached the client before the failure
+    expect(err).not.toBeNull();
+    expect(err!.name).toBe('FreeTierChainExhaustedError');
+    expect(err!.message).toMatch(/All free-tier AI providers failed/);
   });
 });
 

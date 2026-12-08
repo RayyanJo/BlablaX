@@ -53,10 +53,20 @@ describe('AgentsController (HTTP)', () => {
     const listed = await http(t).get('/api/v1/ai/agents').set('Authorization', `Bearer ${owner.token}`).expect(200);
     expect(listed.body).toHaveLength(1);
 
-    // Another user sees nothing: 404, not the agent.
+    // Another user sees nothing of the owner's agents: 404, not the agent.
     await http(t).get(`/api/v1/ai/agents/${id}`).set('Authorization', `Bearer ${other.token}`).expect(404);
+    // ...but their own first list provisions THEIR starter agents
+    // (2026-12-09: a fresh user's list is honestly non-empty), never
+    // the owner's agent.
     await http(t).get('/api/v1/ai/agents').set('Authorization', `Bearer ${other.token}`).expect(200)
-      .then((res) => expect(res.body).toHaveLength(0));
+      .then((res) => {
+        expect(res.body).toHaveLength(2);
+        expect(res.body.every((a: { ownerId: string }) => a.ownerId === other.userId)).toBe(true);
+        expect(res.body.map((a: { modelId: string }) => a.modelId).sort()).toEqual([
+          'openai/gpt-oss-120b',
+          'qwen/qwen3.8-27b',
+        ]);
+      });
 
     const fetched = await http(t).get(`/api/v1/ai/agents/${id}`).set('Authorization', `Bearer ${owner.token}`).expect(200);
     expect(fetched.body.displayName).toBe('Helper');

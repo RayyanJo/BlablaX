@@ -111,6 +111,40 @@ export class FreeTierDailyCapExceededError extends Error {
   }
 }
 
+export interface FreeTierChainAttempt {
+  provider: string;
+  model: string;
+  /** Short provider failure detail (truncated, never a secret). */
+  detail: string;
+}
+
+/**
+ * Thrown when every link of the free-tier chain failed (e.g. Gemini 402
+ * → OpenRouter 401) so the request ends in an honest error instead of
+ * silence or an empty success. The message names every provider tried
+ * and why it failed, so the client can show a real reason and ops can
+ * see which link is dead without digging through logs.
+ */
+export class FreeTierChainExhaustedError extends Error {
+  readonly attempts: FreeTierChainAttempt[];
+  constructor(attempts: FreeTierChainAttempt[]) {
+    super(
+      `All free-tier AI providers failed, so no reply was generated. ` +
+        attempts.map((a) => `${a.provider} (${a.model}): ${a.detail}`).join('; ') +
+        `. Please try again later or contact an administrator.`,
+    );
+    this.name = 'FreeTierChainExhaustedError';
+    this.attempts = attempts;
+  }
+}
+
+/** One-line, truncated failure detail for a chain attempt (no secrets: provider error bodies are already truncated by readErrorBody). */
+function chainAttemptDetail(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  const oneLine = msg.replace(/\s+/g, ' ').trim();
+  return oneLine.length > 200 ? `${oneLine.slice(0, 200)}…` : oneLine;
+}
+
 @Injectable()
 export class AiGatewayService {
   private readonly logger = new Logger(AiGatewayService.name);
@@ -125,11 +159,19 @@ export class AiGatewayService {
     // Adapters are registered here; a provider with no key configured still
     // registers — it throws ProviderKeyMissingError only when actually called,
     // so the app boots and other providers keep working.
+    // ORDER MATTERS for listModels(): it iterates in insertion order and
+    // the app defaults to models.first. Groq is registered before Gemini
+    // on purpose — Groq is the working free-tier primary, while Gemini
+    // generation on the current key returns 402 (prepay credits
+    // depleted), so a Gemini model must never be the first model the
+    // app offers. Routing (selectRoute) is unaffected by this order:
+    // it looks providers up per model id, and gemini/groq model ids
+    // are distinct, so no model is served by two providers here.
     this.adapters.set('openai', new OpenAiAdapter());
     this.adapters.set('anthropic', new AnthropicAdapter());
+    this.adapters.set('groq', new GroqAdapter());
     this.adapters.set('gemini', new GeminiAdapter());
     this.adapters.set('compatible', new CompatibleAdapter());
-    this.adapters.set('groq', new GroqAdapter());
     this.adapters.set('openrouter', new OpenRouterAdapter());
     this.adapters.set('ollama', new OllamaAdapter());
     this.usageService = usageService ?? new UsageService();
@@ -381,6 +423,7 @@ export class AiGatewayService {
     }
 
     let lastError: unknown = null;
+    const attempts: FreeTierChainAttempt[] = [];
     for (let i = 0; i < chain.length; i++) {
       const candidate = chain[i];
       const breaker = this.breakerFor(candidate.provider);
@@ -404,6 +447,7 @@ export class AiGatewayService {
         return response;
       } catch (err) {
         lastError = err;
+        attempts.push({ provider: candidate.provider, model: candidate.model, detail: chainAttemptDetail(err) });
         if (err instanceof ProviderKeyMissingError) {
           // Key disappeared after the configured check (e.g. env changed):
           // skip to the next link, do not fail the user.
@@ -415,6 +459,9 @@ export class AiGatewayService {
         if (!isFailoverEligible(err)) break;
       }
     }
+    // Honest chain exhaustion: name every provider tried and why it
+    // failed, instead of surfacing only the last error (or silence).
+    if (attempts.length > 0) throw new FreeTierChainExhaustedError(attempts);
     throw lastError ?? new Error('No free-tier AI provider could serve this request.');
   }
 
@@ -454,6 +501,7 @@ export class AiGatewayService {
     }
 
     let lastError: unknown = null;
+    const attempts: FreeTierChainAttempt[] = [];
     for (let i = 0; i < chain.length; i++) {
       const candidate = chain[i];
       const breaker = this.breakerFor(candidate.provider);
@@ -487,6 +535,7 @@ export class AiGatewayService {
         return;
       } catch (err) {
         lastError = err;
+        attempts.push({ provider: candidate.provider, model: candidate.model, detail: chainAttemptDetail(err) });
         if (err instanceof ProviderKeyMissingError) continue;
         breaker.recordFailure(candidate.provider);
         this.logger.warn(`Free-tier stream provider ${candidate.provider} failed: ${(err as Error).message}`);
@@ -496,6 +545,9 @@ export class AiGatewayService {
         return;
       }
     }
+    // Honest chain exhaustion (see chatFreeTier): the controller turns
+    // this into an SSE `error` event, never silence or an empty reply.
+    if (attempts.length > 0) throw new FreeTierChainExhaustedError(attempts);
     throw lastError ?? new Error('No free-tier AI provider could stream this request.');
   }
 

@@ -164,7 +164,12 @@ export class AnthropicAdapter implements IAiProvider {
         toolName = data.content_block.name ?? '';
         toolJson = '';
       } else if (data.type === 'content_block_delta' && data.delta?.type === 'text_delta') {
-        yield { delta: data.delta.text ?? '', done: false };
+        // Same empty-delta rule as CompatibleAdapter: an empty text
+        // delta is skipped so the stream never floods the client with
+        // empty non-done frames. Only the final done chunk may be empty.
+        const text = data.delta.text ?? '';
+        if (text === '') continue;
+        yield { delta: text, done: false };
       } else if (data.type === 'content_block_delta' && data.delta?.type === 'input_json_delta') {
         toolJson += data.delta.partial_json ?? '';
       } else if (data.type === 'message_delta' && data.usage) {

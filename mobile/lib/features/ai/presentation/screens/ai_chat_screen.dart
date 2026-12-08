@@ -437,8 +437,7 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
     });
 
     final models = modelsAsync.valueOrNull ?? const <AiModel>[];
-    final effectiveModelId =
-        selectedModelId ?? (models.isNotEmpty ? models.first.id : null);
+    final effectiveModelId = selectedModelId ?? defaultModelId(models);
 
     return Scaffold(
       appBar: AppBar(

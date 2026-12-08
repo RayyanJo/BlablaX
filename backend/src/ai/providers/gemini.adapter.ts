@@ -158,6 +158,11 @@ export class GeminiAdapter implements IAiProvider {
         usage = { promptTokens: data.usageMetadata.promptTokenCount, completionTokens: data.usageMetadata.candidatesTokenCount, totalTokens: data.usageMetadata.totalTokenCount };
       }
       const done = data.candidates?.[0]?.finishReason != null;
+      // Same empty-delta rule as CompatibleAdapter: chunks with no text,
+      // no tool calls and no usage are skipped so the stream never
+      // floods the client with empty non-done frames. Only the final
+      // done chunk may be empty.
+      if (!done && text === '' && toolCalls.length === 0 && !usage) continue;
       yield { delta: text, toolCalls: toolCalls.length ? toolCalls : undefined, usage, done };
       if (done) break;
     }

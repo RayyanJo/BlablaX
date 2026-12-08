@@ -34,7 +34,7 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import type { Response, Request } from 'express';
-import { AiGatewayService, E2eeAiAccessDeniedError, FreeTierDailyCapExceededError, QuotaExceededError, RateLimitedError } from './ai-gateway.service';
+import { AiGatewayService, E2eeAiAccessDeniedError, FreeTierChainExhaustedError, FreeTierDailyCapExceededError, QuotaExceededError, RateLimitedError } from './ai-gateway.service';
 import { ImageGenerationService, ImagePromptInvalidError, ImageProviderError, ImageQuotaExceededError } from './image-generation.service';
 import { UsageService } from './usage.service';
 import { ChatRequest, ProviderKeyMissingError } from './providers/provider.interface';
@@ -283,6 +283,13 @@ export class AiController {
     }
     if (err instanceof FreeTierDailyCapExceededError) {
       return new HttpException(err.message, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    if (err instanceof FreeTierChainExhaustedError) {
+      // Every free-tier provider failed (e.g. Gemini 402 → OpenRouter
+      // 401): surface the gateway's per-provider account of the failure
+      // as a 502, never silence and never an empty success. For SSE
+      // streams this becomes an `error` event via the caller's catch.
+      return new HttpException(err.message, HttpStatus.BAD_GATEWAY);
     }
     if (err instanceof RateLimitedError) {
       return new HttpException(err.message, HttpStatus.TOO_MANY_REQUESTS);

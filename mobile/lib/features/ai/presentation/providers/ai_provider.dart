@@ -32,6 +32,24 @@ final agentsProvider = FutureProvider<List<AiAgent>>((ref) async {
   return repository.listAgents();
 });
 
+/// The model id a new AI chat defaults to when the user has not picked
+/// one yet ([selectedModelIdProvider] is still null).
+///
+/// GET /ai/models lists `gemini-2.5-flash` first, but Gemini generation
+/// is dead (402, prepay, $0 credit) and the OpenRouter fallback key is
+/// dead too — so defaulting to `models.first` silently sent every new
+/// chat to a model that never replies. Prefer the verified-working
+/// Qwen model when the backend lists it; otherwise fall back to
+/// whatever the backend lists first. Never a hardcoded id that is not
+/// in the list, and never a null crash on an empty list.
+String? defaultModelId(List<AiModel> models) {
+  if (models.isEmpty) return null;
+  for (final AiModel model in models) {
+    if (model.id == 'qwen/qwen3.8-27b') return model.id;
+  }
+  return models.first.id;
+}
+
 final selectedModelIdProvider = StateProvider<String?>((ref) => null);
 
 final usageProvider = FutureProvider<AiUsage>((ref) async {

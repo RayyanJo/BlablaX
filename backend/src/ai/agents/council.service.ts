@@ -2,8 +2,9 @@
  * BlablaX — Agent Council (مجلس الوكلاء): multi-agent debate room.
  *
  * The user (moderator) opens a council room, gives it an agenda, and
- * watches 2–4 AI agents — each bound to a DIFFERENT model from the
- * free-tier / open-source registry — debate each agenda item in turn.
+ * watches 2–3 AI agents — each bound to a DIFFERENT model from the
+ * Groq free tier (the only provider with a working key on Render;
+ * see `DEFAULT_COUNCIL_ROSTER`) — debate each agenda item in turn.
  * Every agent turn is a real gateway call (mocked in tests; no live
  * keys exist yet, so with no provider configured the debate refuses
  * clearly instead of faking replies).
@@ -51,8 +52,7 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { AiGatewayService } from '../ai-gateway.service';
 import type { AiMessage } from '../providers/provider.interface';
 import { delimitUntrusted, scanForInjection } from './prompt-injection';
-import { OPEN_SOURCE_MODELS } from '../open-source-models';
-import { GEMINI_FALLBACK_MODEL } from '../free-tier';
+import { GROQ_MODELS } from '../providers/groq.adapter';
 
 /** Roles the council assigns. One role per participant, one model each. */
 export type CouncilRole = 'arabic' | 'reasoning' | 'coding' | 'summariser';
@@ -68,7 +68,24 @@ export interface CouncilParticipant {
   provider: string;
 }
 
-/** The default four-seat council: one model per role, all free-tier. */
+/**
+ * The default three-seat council: one model per role, all served by
+ * Groq — the ONLY provider with a working key on Render (2026-12-09).
+ *
+ * The old 4th seat is gone, honestly, not silently:
+ *   - DeepSeek `deepseek-v4.1-flash` (openrouter) REMOVED: the
+ *     OpenRouter key returns 401 "User not found", so the debate died
+ *     on the DeepSeek turn at the latest (start() → stopped +
+ *     lastError). The coding role is now served by GPT-OSS 20B.
+ *   - Gemma `gemma3:12b` (ollama) REMOVED: no Ollama server exists on
+ *     Render (`OLLAMA_BASE_URL` is unset), so the summariser seat
+ *     could never take a turn. There is no 4th working Groq model
+ *     (`GROQ_MODELS` has exactly 3), so the council is 3 seats until
+ *     another provider genuinely works — do NOT invent a 4th seat.
+ * The `summariser` role still exists in `CouncilRole` for custom
+ * rosters (a moderator may assign it to a Groq model), but the
+ * default roster no longer promises it.
+ */
 export const DEFAULT_COUNCIL_ROSTER: CouncilParticipant[] = [
   {
     agentId: 'agent:arabic',
@@ -86,28 +103,23 @@ export const DEFAULT_COUNCIL_ROSTER: CouncilParticipant[] = [
   },
   {
     agentId: 'agent:coding',
-    displayName: 'DeepSeek — Coding',
+    displayName: 'GPT-OSS 20B — Coding',
     role: 'coding',
-    modelId: 'deepseek-v4.1-flash',
-    provider: 'openrouter',
-  },
-  {
-    agentId: 'agent:summariser',
-    displayName: 'Gemma — Summariser',
-    role: 'summariser',
-    modelId: 'gemma3:12b',
-    provider: 'ollama',
+    modelId: 'openai/gpt-oss-20b',
+    provider: 'groq',
   },
 ];
 
-/** Every model a council participant is allowed to use. */
-export const COUNCIL_ALLOWED_MODELS: string[] = [
-  ...new Set([
-    ...OPEN_SOURCE_MODELS.map((m) => m.id),
-    GEMINI_FALLBACK_MODEL,
-    'openrouter/free',
-  ]),
-];
+/**
+ * Every model a council participant is allowed to use: exactly the
+ * models Groq serves on this deployment. OpenRouter (`deepseek-*`,
+ * `openrouter/free`) and Ollama (`gemma3:*`, local `qwen3:*`) models
+ * are deliberately NOT here — their providers cannot serve on Render,
+ * so admitting them would let a custom council die mid-debate the
+ * same way the old default roster did. Re-add a provider here only
+ * when its key/server is verified live on the deployment.
+ */
+export const COUNCIL_ALLOWED_MODELS: string[] = GROQ_MODELS.map((m) => m.id);
 
 export type CouncilStatus = 'created' | 'running' | 'paused' | 'stopped' | 'completed';
 export type AgendaItemStatus = 'pending' | 'active' | 'completed' | 'skipped';
@@ -331,7 +343,8 @@ export class CouncilService {
       }
       if (!COUNCIL_ALLOWED_MODELS.includes(p.modelId)) {
         throw new Error(
-          `Model "${p.modelId}" is not in the council model list (free-tier / open-source registry). ` +
+          `Model "${p.modelId}" is not in the council model list (Groq free tier — the only provider ` +
+            `verified working on this deployment). ` +
             `Allowed: ${COUNCIL_ALLOWED_MODELS.join(', ')}.`,
         );
       }

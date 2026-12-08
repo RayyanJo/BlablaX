@@ -6,7 +6,8 @@
  * on proposal-round calls, a ```proposal JSON block. No live provider
  * is ever called here.
  */
-import { CouncilService, DEFAULT_COUNCIL_AGENDA } from './council.service';
+import { CouncilService, COUNCIL_ALLOWED_MODELS, DEFAULT_COUNCIL_AGENDA, DEFAULT_COUNCIL_ROSTER } from './council.service';
+import { GROQ_MODELS } from '../providers/groq.adapter';
 
 function stubGateway() {
   return {
@@ -39,14 +40,61 @@ describe('CouncilService', () => {
   it('creates a council with the default 3-item agenda in order', () => {
     const svc = new CouncilService();
     const council = svc.createCouncil(createInput());
-    expect(council.participants).toHaveLength(4);
-    expect(new Set(council.participants.map((p) => p.modelId)).size).toBe(4);
+    expect(council.participants).toHaveLength(3);
+    expect(new Set(council.participants.map((p) => p.modelId)).size).toBe(3);
     expect(council.agenda).toHaveLength(3);
     expect(council.agenda.map((a) => a.title)).toEqual(DEFAULT_COUNCIL_AGENDA.map((a) => a.title));
     expect(council.agenda.map((a) => a.order)).toEqual([0, 1, 2]);
     expect(council.agenda.every((a) => a.status === 'pending')).toBe(true);
     expect(council.maxTurnsPerItem).toBe(6);
     expect(council.status).toBe('created');
+  });
+
+  it('default roster is Groq-only: every seat is served by a configured provider on this deployment', () => {
+    const groqIds = new Set(GROQ_MODELS.map((m) => m.id));
+    // Exactly the 3 Groq models — no 4th working Groq model exists,
+    // so a 4-seat roster would have to fake a seat or use a dead one.
+    expect(DEFAULT_COUNCIL_ROSTER).toHaveLength(3);
+    expect(DEFAULT_COUNCIL_ROSTER).toHaveLength(groqIds.size);
+    for (const seat of DEFAULT_COUNCIL_ROSTER) {
+      expect(seat.provider).toBe('groq');
+      expect(groqIds.has(seat.modelId)).toBe(true);
+    }
+    // No dead seats: the removed OpenRouter (DeepSeek) and Ollama
+    // (Gemma) seats must never come back while those providers are
+    // unverified on Render.
+    expect(DEFAULT_COUNCIL_ROSTER.map((p) => p.modelId)).not.toContain('deepseek-v4.1-flash');
+    expect(DEFAULT_COUNCIL_ROSTER.map((p) => p.modelId)).not.toContain('gemma3:12b');
+    expect(DEFAULT_COUNCIL_ROSTER.map((p) => p.provider)).not.toContain('openrouter');
+    expect(DEFAULT_COUNCIL_ROSTER.map((p) => p.provider)).not.toContain('ollama');
+    // The allowed list admits only Groq-served models, so a custom
+    // council cannot smuggle a dead seat back in.
+    expect([...COUNCIL_ALLOWED_MODELS].sort()).toEqual([...groqIds].sort());
+  });
+
+  it('rejects a custom roster with a dead-provider model (OpenRouter DeepSeek / Ollama Gemma)', () => {
+    const svc = new CouncilService();
+    const groqSeat = { agentId: 'a', displayName: 'A', role: 'arabic', modelId: 'qwen/qwen3.8-27b', provider: 'groq' };
+    expect(() =>
+      svc.createCouncil(
+        createInput({
+          participants: [
+            groqSeat,
+            { agentId: 'b', displayName: 'B', role: 'coding', modelId: 'deepseek-v4.1-flash', provider: 'openrouter' },
+          ],
+        }),
+      ),
+    ).toThrow(/not in the council model list/);
+    expect(() =>
+      svc.createCouncil(
+        createInput({
+          participants: [
+            groqSeat,
+            { agentId: 'b', displayName: 'B', role: 'summariser', modelId: 'gemma3:12b', provider: 'ollama' },
+          ],
+        }),
+      ),
+    ).toThrow(/not in the council model list/);
   });
 
   it('rejects bad rosters, unknown models, duplicate models and unknown targets', () => {

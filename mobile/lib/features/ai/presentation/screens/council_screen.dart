@@ -15,6 +15,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../../core/network/api_client.dart';
+import '../widgets/agenda_tile.dart';
 
 class CouncilScreen extends StatefulWidget {
   const CouncilScreen({required this.councilId, super.key});
@@ -143,7 +144,7 @@ class _CouncilScreenState extends State<CouncilScreen> {
                             ..._agenda.asMap().entries.map((entry) {
                               final i = entry.key;
                               final item = entry.value;
-                              return _AgendaTile(
+                              return AgendaTile(
                                 item: item,
                                 busy: _busy,
                                 onMoveUp: i > 0 ? () => _moveAgendaItem(i, -1) : null,
@@ -268,50 +269,6 @@ class _SectionTitle extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Text(text, style: Theme.of(context).textTheme.titleMedium),
-    );
-  }
-}
-
-class _AgendaTile extends StatelessWidget {
-  const _AgendaTile({
-    required this.item,
-    required this.busy,
-    required this.onMoveUp,
-    required this.onMoveDown,
-    required this.onSkip,
-  });
-
-  final Map<String, dynamic> item;
-  final bool busy;
-  final VoidCallback? onMoveUp;
-  final VoidCallback? onMoveDown;
-  final VoidCallback? onSkip;
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: ListTile(
-        leading: CircleAvatar(child: Text('${(item['order'] as int? ?? 0) + 1}')),
-        title: Text(item['title'] as String? ?? ''),
-        subtitle: Text('${item['status']} · ${item['target']}'),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              icon: const Icon(Icons.arrow_upward),
-              tooltip: 'Move up (prioritise)',
-              onPressed: busy ? null : onMoveUp,
-            ),
-            IconButton(
-              icon: const Icon(Icons.arrow_downward),
-              tooltip: 'Move down',
-              onPressed: busy ? null : onMoveDown,
-            ),
-            if (onSkip != null)
-              TextButton(onPressed: busy ? null : onSkip, child: const Text('Skip')),
-          ],
-        ),
-      ),
     );
   }
 }

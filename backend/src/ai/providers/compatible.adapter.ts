@@ -200,17 +200,31 @@ export class CompatibleAdapter implements IAiProvider {
     }
     for await (const payload of parseSseStream(res.body)) {
       if (payload === '[DONE]') break;
-      let data: { choices?: Array<{ delta?: { content?: string | null }; finish_reason?: string | null }>; usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number } };
+      let data: { choices?: Array<{ delta?: { content?: string | null; reasoning_content?: string | null; tool_calls?: Array<{ index: number; id?: string; function?: { name?: string; arguments?: string } }> }; finish_reason?: string | null }>; usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number } };
       try {
         data = JSON.parse(payload);
       } catch {
         continue;
       }
+      const delta = data.choices?.[0]?.delta;
       const usage = data.usage
         ? { promptTokens: data.usage.prompt_tokens, completionTokens: data.usage.completion_tokens, totalTokens: data.usage.total_tokens }
         : undefined;
+      const toolCalls = (delta?.tool_calls ?? []).map((tc) => ({
+        id: tc.id ?? '',
+        name: tc.function?.name ?? '',
+        arguments: tc.function?.arguments ?? '',
+      }));
       const done = data.choices?.[0]?.finish_reason != null;
-      yield { delta: data.choices?.[0]?.delta?.content ?? '', usage, done };
+      const text = delta?.content ?? '';
+      // Reasoning-only chunks (e.g. gpt-oss emits `reasoning_content`
+      // with no `content` while it "thinks") carry no visible text:
+      // skip them instead of yielding an empty frame the client ignores
+      // (the old code flooded the stream with `{"delta":"","done":false}`
+      // and the user saw nothing for a long time). Reasoning is never
+      // surfaced as content. Only the final done chunk may be empty.
+      if (!done && text === '' && toolCalls.length === 0 && !usage) continue;
+      yield { delta: text, toolCalls: toolCalls.length ? toolCalls : undefined, usage, done };
       if (done) break;
     }
     yield { delta: '', done: true };

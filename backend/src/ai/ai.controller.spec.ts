@@ -8,6 +8,9 @@
  *   quota message (never a provider call, never a fake reply).
  * - The same usage under a higher plan is NOT quota-blocked (it proceeds
  *   to the provider and fails with 502 because no provider key is set).
+ * - POST /ai/chat/free and /ai/stream/free with a dead free-tier chain
+ *   (Gemini 402 → OpenRouter 401) return an honest 502 naming every
+ *   failed provider — never silence, never an empty reply/stream.
  */
 import { UsageService } from './usage.service';
 import type { AiModelInfo } from './providers/provider.interface';
@@ -74,5 +77,89 @@ describe('AiController (real JWT auth)', () => {
       .send({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'hi' }] })
       .expect(502);
     expect(res.body.message).toMatch(/provider/i);
+  });
+
+  it('POST /ai/chat/free with a dead chain returns 502 naming every failed provider (never silence, never an empty reply)', async () => {
+    // Dead chain (2026-12-09): Gemini 402 → OpenRouter 401. The
+    // controller must surface the gateway's chain-exhaustion error.
+    const savedGemini = process.env.GEMINI_API_KEY;
+    const savedOpenRouter = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+    globalThis.fetch = jest.fn(async (input: any) => {
+      const url = String(input);
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response(JSON.stringify({ error: { message: 'prepay credits depleted' } }), {
+          status: 402,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('openrouter.ai')) {
+        return new Response(JSON.stringify({ error: { message: 'User not found' } }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+    try {
+      const u = await registerUser(t, 'dead-chain-user@blablax.test');
+      const res = await http(t)
+        .post('/api/v1/ai/chat/free')
+        .set('Authorization', `Bearer ${u.token}`)
+        .send({ model: 'gemini-2.5-flash', messages: [{ role: 'user', content: 'مرحبا' }] })
+        .expect(502);
+      expect(res.body.message).toMatch(/All free-tier AI providers failed/);
+      expect(res.body.message).toMatch(/gemini/);
+      expect(res.body.message).toMatch(/openrouter/);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (savedGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = savedGemini;
+      if (savedOpenRouter === undefined) delete process.env.OPENROUTER_API_KEY;
+      else process.env.OPENROUTER_API_KEY = savedOpenRouter;
+    }
+  });
+
+  it('POST /ai/stream/free with a dead chain emits an SSE error event (never an empty stream)', async () => {
+    const savedGemini = process.env.GEMINI_API_KEY;
+    const savedOpenRouter = process.env.OPENROUTER_API_KEY;
+    const originalFetch = globalThis.fetch;
+    process.env.GEMINI_API_KEY = 'test-gemini-key';
+    process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+    globalThis.fetch = jest.fn(async (input: any) => {
+      const url = String(input);
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response(JSON.stringify({ error: { message: 'prepay credits depleted' } }), {
+          status: 402,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('openrouter.ai')) {
+        return new Response(JSON.stringify({ error: { message: 'User not found' } }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+    try {
+      const u = await registerUser(t, 'dead-chain-stream-user@blablax.test');
+      const res = await http(t)
+        .post('/api/v1/ai/stream/free')
+        .set('Authorization', `Bearer ${u.token}`)
+        .send({ model: 'gemini-2.5-flash', messages: [{ role: 'user', content: 'مرحبا' }] })
+        .expect(502);
+      expect(res.text).toMatch(/event: error/);
+      expect(res.text).toMatch(/All free-tier AI providers failed/);
+      expect(res.text).not.toMatch(/data: \[DONE\]/);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (savedGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = savedGemini;
+      if (savedOpenRouter === undefined) delete process.env.OPENROUTER_API_KEY;
+      else process.env.OPENROUTER_API_KEY = savedOpenRouter;
+    }
   });
 });
