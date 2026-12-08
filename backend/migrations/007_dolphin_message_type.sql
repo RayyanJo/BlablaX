@@ -37,4 +37,4 @@ END $$;
 
 ALTER TABLE messages
   ADD CONSTRAINT messages_type_check
-  CHECK (type IN ('text', 'image', 'file', 'voice', 'system', 'dolphin'));
+  CHECK (type IN ('text', 'image', 'video', 'file', 'voice', 'system', 'dolphin'));
