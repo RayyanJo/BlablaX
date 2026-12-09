@@ -6,9 +6,33 @@
  * on proposal-round calls, a ```proposal JSON block. No live provider
  * is ever called here.
  */
-import { CouncilService, COUNCIL_ALLOWED_MODELS, COUNCIL_MAX_PROMPT_TOKENS, COUNCIL_MAX_RESPONSE_TOKENS, DEFAULT_COUNCIL_AGENDA, DEFAULT_COUNCIL_ROSTER } from './council.service';
+import { CouncilService, COUNCIL_ALLOWED_MODELS, COUNCIL_CHAT_MAX_ATTEMPTS, COUNCIL_CHAT_RETRY_DELAYS_MS, COUNCIL_MAX_PROMPT_TOKENS, COUNCIL_MAX_RESPONSE_TOKENS, COUNCIL_TURN_PACING_MS, DEFAULT_COUNCIL_AGENDA, DEFAULT_COUNCIL_ROSTER } from './council.service';
 import { GROQ_MODELS } from '../providers/groq.adapter';
-import { estimateMessagesTokens } from '../providers/provider.interface';
+import { estimateMessagesTokens, ProviderRequestError } from '../providers/provider.interface';
+
+/** Replace the service's internal sleep with a recorder: delays are captured, never waited. */
+function recordDelays(svc: CouncilService): number[] {
+  const delays: number[] = [];
+  (svc as unknown as { sleep: (ms: number) => Promise<void> }).sleep = async (ms: number) => {
+    delays.push(ms);
+  };
+  return delays;
+}
+
+const PROPOSAL_REPLY =
+  'Here is my proposal:\n```proposal\n' +
+  JSON.stringify({
+    title: 'Faster conversation search',
+    target: 'backend/src/messages/message-search.controller.ts',
+    change: 'Add ranking by recency and match quality.',
+    patch: '--- a/message-search.controller.ts\n+++ b/message-search.controller.ts\n@@ -1 +1 @@\n-// TODO\n+// ranked search\n',
+    risks: 'Ranking changes may surprise users used to chronological order.',
+  }) +
+  '\n```';
+
+const SINGLE_ITEM = [
+  { title: 'Improve search in conversations', target: 'backend/src/messages/message-search.controller.ts' },
+];
 
 function stubGateway() {
   return {
@@ -131,6 +155,7 @@ describe('CouncilService', () => {
 
   it('debates agenda items in sequence with round-robin turns and a per-item cap', async () => {
     const svc = new CouncilService(stubGateway() as never);
+    recordDelays(svc); // pacing must not slow the suite down
     const council = svc.createCouncil(createInput({ maxTurnsPerItem: 2 }));
     const done = await svc.start('owner1', council.id);
     expect(done.status).toBe('completed');
@@ -152,6 +177,7 @@ describe('CouncilService', () => {
 
   it('lets the moderator reorder pending items, skip one, and post messages', async () => {
     const svc = new CouncilService(stubGateway() as never);
+    recordDelays(svc); // pacing must not slow the suite down
     const council = svc.createCouncil(createInput({ maxTurnsPerItem: 1 }));
     const ids = council.agenda.map((a) => a.id);
     // Move the voice-transcription item first.
@@ -292,6 +318,7 @@ describe('CouncilService', () => {
       },
     };
     const svc = new CouncilService(gateway as never);
+    recordDelays(svc); // pacing must not slow the suite down
     const council = svc.createCouncil(
       createInput({
         agenda: [{ title: 'Improve search in conversations', target: 'backend/src/messages/message-search.controller.ts' }],
@@ -319,5 +346,120 @@ describe('CouncilService', () => {
     const lateText = late.messages.map((m) => m.content).join('\n');
     expect(lateText).toMatch(/Earlier in this debate/);
     expect(lateText).not.toContain(longReply);
+  });
+
+  /* ------------------- resilience: retry + pacing ------------------- */
+  // Live failure (2026-12-09): item 1 completed 6 real turns, then
+  // the council died at item 2 turn 1 with lastError "fetch failed"
+  // and no proposals — Groq's free TPM limit (~8000/min/model) trips
+  // on consecutive large-prompt calls, and runTurn never retried.
+  // These tests pin the fix: exponential-backoff retry on retryable
+  // errors only, pacing between turns, same retry for the proposal
+  // round, and an error that names the attempts + last cause.
+
+  it('retries a transient "fetch failed" twice, then completes the turn', async () => {
+    let calls = 0;
+    const gateway = {
+      chat: async (req: { model: string; messages: Array<{ content: string }> }) => {
+        calls += 1;
+        if (calls <= 2) throw new Error('fetch failed');
+        const last = req.messages[req.messages.length - 1]?.content ?? '';
+        if (last.includes('Write your proposal')) return { content: PROPOSAL_REPLY };
+        return { content: `Reply from ${req.model}: I agree with conditions.` };
+      },
+    };
+    const svc = new CouncilService(gateway as never);
+    const delays = recordDelays(svc);
+    const council = svc.createCouncil(createInput({ agenda: SINGLE_ITEM, maxTurnsPerItem: 1 }));
+    const done = await svc.start('owner1', council.id);
+    expect(done.status).toBe('completed');
+    expect(done.messages.filter((m) => m.senderType === 'agent')).toHaveLength(1);
+    expect(done.proposals).toHaveLength(1);
+    // 3 turn attempts (2 failed + 1 ok) + 1 proposal-round call.
+    expect(calls).toBe(4);
+    // Backoff between the failed attempts: 5s then 15s.
+    expect(delays).toContain(COUNCIL_CHAT_RETRY_DELAYS_MS[0]);
+    expect(delays).toContain(COUNCIL_CHAT_RETRY_DELAYS_MS[1]);
+  });
+
+  it('stops the council naming attempts and cause when the gateway always 429s', async () => {
+    let calls = 0;
+    const gateway = {
+      chat: async () => {
+        calls += 1;
+        throw new ProviderRequestError('Groq rate limit exceeded (429)', 429);
+      },
+    };
+    const svc = new CouncilService(gateway as never);
+    const delays = recordDelays(svc);
+    const council = svc.createCouncil(createInput({ agenda: SINGLE_ITEM, maxTurnsPerItem: 1 }));
+    await expect(svc.start('owner1', council.id)).rejects.toThrow(/4 attempt/);
+    const after = svc.getCouncil('owner1', council.id);
+    expect(after.status).toBe('stopped');
+    expect(after.lastError).toMatch(/4 attempt/);
+    expect(after.lastError).toMatch(/429/);
+    expect(after.lastError).toMatch(/qwen\/qwen3\.8-27b/);
+    expect(after.messages).toHaveLength(0);
+    expect(calls).toBe(COUNCIL_CHAT_MAX_ATTEMPTS);
+    // 3 retries with 5s / 15s / 30s backoff.
+    expect(delays).toEqual([...COUNCIL_CHAT_RETRY_DELAYS_MS]);
+  });
+
+  it('does not retry a non-retryable error: a bad key fails fast after 1 attempt', async () => {
+    let calls = 0;
+    const gateway = {
+      chat: async () => {
+        calls += 1;
+        throw new Error('GROQ_API_KEY is not configured.');
+      },
+    };
+    const svc = new CouncilService(gateway as never);
+    const delays = recordDelays(svc);
+    const council = svc.createCouncil(createInput({ agenda: SINGLE_ITEM, maxTurnsPerItem: 1 }));
+    await expect(svc.start('owner1', council.id)).rejects.toThrow(/GROQ_API_KEY/);
+    expect(calls).toBe(1);
+    expect(delays).toHaveLength(0);
+    const after = svc.getCouncil('owner1', council.id);
+    expect(after.status).toBe('stopped');
+    expect(after.lastError).toMatch(/1 attempt/);
+    expect(after.lastError).toMatch(/GROQ_API_KEY/);
+  });
+
+  it('paces between consecutive turns instead of firing them back-to-back', async () => {
+    const svc = new CouncilService(stubGateway() as never);
+    const delays = recordDelays(svc);
+    const council = svc.createCouncil(createInput({ agenda: SINGLE_ITEM, maxTurnsPerItem: 3 }));
+    const done = await svc.start('owner1', council.id);
+    expect(done.status).toBe('completed');
+    expect(done.messages.filter((m) => m.senderType === 'agent')).toHaveLength(3);
+    // Nothing failed, so every recorded delay is a pacing gap:
+    // after turn 1, after turn 2, and once before the proposal round.
+    expect(delays.length).toBeGreaterThanOrEqual(2);
+    expect(delays.every((d) => d === COUNCIL_TURN_PACING_MS)).toBe(true);
+  });
+
+  it('retries the proposal round too instead of silently leaving the item proposal-less', async () => {
+    let calls = 0;
+    const gateway = {
+      chat: async (req: { model: string; messages: Array<{ content: string }> }) => {
+        calls += 1;
+        const last = req.messages[req.messages.length - 1]?.content ?? '';
+        if (last.includes('Write your proposal')) {
+          // Turn call is #1; proposal attempts #2 and #3 fail, #4 succeeds.
+          if (calls <= 3) throw new Error('fetch failed');
+          return { content: PROPOSAL_REPLY };
+        }
+        return { content: 'Plain debate reply, no proposal block.' };
+      },
+    };
+    const svc = new CouncilService(gateway as never);
+    const delays = recordDelays(svc);
+    const council = svc.createCouncil(createInput({ agenda: SINGLE_ITEM, maxTurnsPerItem: 1 }));
+    const done = await svc.start('owner1', council.id);
+    expect(done.status).toBe('completed');
+    expect(done.proposals).toHaveLength(1);
+    expect(calls).toBe(4);
+    expect(delays).toContain(COUNCIL_CHAT_RETRY_DELAYS_MS[0]);
+    expect(delays).toContain(COUNCIL_CHAT_RETRY_DELAYS_MS[1]);
   });
 });

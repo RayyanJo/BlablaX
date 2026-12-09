@@ -55,6 +55,7 @@ import type { AiMessage } from '../providers/provider.interface';
 import { estimateMessagesTokens } from '../providers/provider.interface';
 import { delimitUntrusted, scanForInjection } from './prompt-injection';
 import { GROQ_MODELS } from '../providers/groq.adapter';
+import { isFailoverEligible } from '../model-registry';
 
 /** Roles the council assigns. One role per participant, one model each. */
 export type CouncilRole = 'arabic' | 'reasoning' | 'coding' | 'summariser';
@@ -290,6 +291,30 @@ export const COUNCIL_TURN_CHARS = 4000;
 export const COUNCIL_MODERATOR_MESSAGE_CHARS = 300;
 /** Approval window for a proposal, minutes (same as agent runtime). */
 export const COUNCIL_APPROVAL_WINDOW_MINUTES = 15;
+/**
+ * Max gateway attempts per council call: 1 initial try + 3 retries
+ * (2026-12-09 resilience fix). Live failure: item 1 finished 6 real
+ * turns, then the council died at item 2 turn 1 with lastError
+ * "fetch failed" and zero proposals — Groq's free TPM limit (~8000
+ * tokens/min/model) trips on consecutive large-prompt calls, and
+ * runTurn never retried. Retries apply to retryable errors only
+ * (network/timeout/429/5xx via isFailoverEligible); a bad key or
+ * bad request still fails fast after 1 attempt.
+ */
+export const COUNCIL_CHAT_MAX_ATTEMPTS = 4;
+/**
+ * Backoff between retries, ms: 5s, then 15s, then 30s (50s total).
+ * Combined with the call time itself this crosses Groq's 1-minute
+ * rolling TPM window, so a transient 429 / reset connection usually
+ * recovers inside one turn instead of killing the whole council.
+ */
+export const COUNCIL_CHAT_RETRY_DELAYS_MS: readonly number[] = [5000, 15000, 30000];
+/**
+ * Pacing gap between consecutive gateway calls in a debate, ms.
+ * Turns used to fire back-to-back, which is exactly what trips the
+ * per-minute TPM limit; a 2.5s gap spreads the same calls out.
+ */
+export const COUNCIL_TURN_PACING_MS = 2500;
 
 /* ------------------------------------------------------------------ */
 /* Service                                                             */
@@ -502,11 +527,18 @@ export class CouncilService {
     council.updatedAt = new Date();
     void this.log(council, 'council_started', {});
     try {
-      for (const item of this.nextAgendaItems(council)) {
+      const items = this.nextAgendaItems(council);
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
         if (council.status !== 'running') break; // paused / stopped mid-run
         await this.debateItem(council, item);
         if (council.status !== 'running') break;
         await this.finalizeItem(council, item);
+        // Pace before the next item: the live death was item 2 turn 1
+        // firing immediately after item 1's last call.
+        if (i < items.length - 1 && council.status === 'running') {
+          await this.sleep(COUNCIL_TURN_PACING_MS);
+        }
       }
     } catch (err) {
       const reason = err instanceof Error ? err.message : 'Council debate failed.';
@@ -562,6 +594,11 @@ export class CouncilService {
     while (this.turnsUsed(council, item.id) < council.maxTurnsPerItem) {
       if (council.status !== 'running') return; // paused / stopped
       await this.runTurn(council, item);
+      // Pace between turns (not after the last one): back-to-back
+      // large-prompt calls are what trips Groq's TPM limit.
+      if (this.turnsUsed(council, item.id) < council.maxTurnsPerItem && council.status === 'running') {
+        await this.sleep(COUNCIL_TURN_PACING_MS);
+      }
     }
   }
 
@@ -570,12 +607,14 @@ export class CouncilService {
     const participant = council.participants[used % council.participants.length];
     const transcript = council.messages.filter((m) => m.agendaItemId === item.id);
     const messages = this.buildTurnMessages(council, item, participant, transcript);
-    // Gateway errors propagate: no fake reply, ever. maxTokens caps
-    // the completion so prompt + completion stay under Groq's
-    // free-plan 4096/request limit (see COUNCIL_MAX_PROMPT_TOKENS).
-    const response = await this.gateway!.chat(
+    // Gateway errors propagate after retries are exhausted: no fake
+    // reply, ever. maxTokens caps the completion so prompt +
+    // completion stay under Groq's free-plan 4096/request limit
+    // (see COUNCIL_MAX_PROMPT_TOKENS).
+    const response = await this.chatWithRetry(
       { model: participant.modelId, messages, maxTokens: COUNCIL_MAX_RESPONSE_TOKENS },
       { userId: council.ownerId, conversationId: council.id, agentId: participant.agentId },
+      participant,
     );
     const message: CouncilMessage = {
       id: this.newId('msg'),
@@ -601,6 +640,53 @@ export class CouncilService {
   }
 
   /**
+   * One gateway call with exponential-backoff retry on retryable
+   * errors only (network / timeout / 429 / 5xx, via
+   * isFailoverEligible — the same rule the gateway uses for
+   * failover). Non-retryable errors (bad key, bad request) fail fast
+   * after 1 attempt. When retries are exhausted the turn fails as
+   * before — never a fake reply — but the error names the model,
+   * provider, attempt count and last cause, so the next "fetch
+   * failed" does not lose its diagnosis.
+   */
+  private async chatWithRetry(
+    req: { model: string; messages: AiMessage[]; maxTokens?: number },
+    ctx: { userId: string; conversationId?: string; agentId?: string | null },
+    participant: CouncilParticipant,
+  ): Promise<{ content: string }> {
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= COUNCIL_CHAT_MAX_ATTEMPTS; attempt++) {
+      try {
+        return await this.gateway!.chat(req, ctx);
+      } catch (err) {
+        lastError = err;
+        const reason = err instanceof Error ? err.message : String(err);
+        if (!isFailoverEligible(err) || attempt === COUNCIL_CHAT_MAX_ATTEMPTS) {
+          throw new Error(
+            `Council chat failed after ${attempt} attempt(s) for model "${participant.modelId}" ` +
+              `(provider ${participant.provider}): ${reason}`,
+          );
+        }
+        const delayMs =
+          COUNCIL_CHAT_RETRY_DELAYS_MS[attempt - 1] ??
+          COUNCIL_CHAT_RETRY_DELAYS_MS[COUNCIL_CHAT_RETRY_DELAYS_MS.length - 1];
+        this.logger.warn(
+          `Council chat attempt ${attempt}/${COUNCIL_CHAT_MAX_ATTEMPTS} failed for ` +
+            `${participant.agentId} (${participant.modelId}): ${reason}; retrying in ${delayMs}ms.`,
+        );
+        await this.sleep(delayMs);
+      }
+    }
+    // Unreachable: the loop always returns or throws.
+    throw lastError instanceof Error ? lastError : new Error('Council chat failed.');
+  }
+
+  /** Single awaitable delay (a method so tests can record/stub it). */
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /**
    * After an item's turns, collect its proposal: first parse a
    * ```proposal JSON block from any turn in the item; if none, ask
    * each participant once for a proposal (a real gateway call).
@@ -620,11 +706,15 @@ export class CouncilService {
       }
     }
     // No agent volunteered a proposal: one proposal round, round-robin
-    // order, first parseable answer wins. Failures are skipped.
+    // order, first parseable answer wins. Each participant's call gets
+    // the same retry as a debate turn (previously a single transient
+    // failure was swallowed silently and the item ended proposal-less).
+    // Pace first: the round fires right after the item's last turn.
+    await this.sleep(COUNCIL_TURN_PACING_MS);
     for (const participant of council.participants) {
       if (council.status !== 'running') return;
       try {
-        const response = await this.gateway!.chat(
+        const response = await this.chatWithRetry(
           {
             model: participant.modelId,
             maxTokens: COUNCIL_PROPOSAL_MAX_RESPONSE_TOKENS,
@@ -639,6 +729,7 @@ export class CouncilService {
             ],
           },
           { userId: council.ownerId, conversationId: council.id, agentId: participant.agentId },
+          participant,
         );
         const parsed = this.parseProposalBlock(response.content);
         if (parsed) {
