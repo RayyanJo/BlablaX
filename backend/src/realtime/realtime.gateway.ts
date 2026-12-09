@@ -110,12 +110,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
    * Room leave, membership-checked like join. Without this a socket
    * that once opened a conversation stays in room
    * `conversation:<id>` until disconnect, so
-   * isUserInConversationRoom keeps reporting "viewing" and the push
-   * suppression in MessagesService.notifyPush keeps dropping that
-   * user's pushes forever. Leaving a room the socket never joined
-   * is a harmless no-op (Socket.IO leave of a non-member room), so
-   * it returns ok. A failed membership lookup refuses the leave
-   * (fail closed), like join.
+   * isUserInConversationRoom keeps reporting "viewing" (and the
+   * client keeps receiving live `message:new` events for a chat it
+   * left). Leaving a room the socket never joined is a harmless
+   * no-op (Socket.IO leave of a non-member room), so it returns ok.
+   * A failed membership lookup refuses the leave (fail closed),
+   * like join.
    */
   @SubscribeMessage('conversation:leave') async leave(@ConnectedSocket() client: Socket, @MessageBody() data: { conversationId: string }) {
     const conversationId = data?.conversationId;

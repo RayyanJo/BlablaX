@@ -133,8 +133,18 @@ describe('MessagesService (batch A)', () => {
   });
 });
 
-/** Push trigger: no notification for a recipient already viewing the conversation (2026-12-03). */
-describe('MessagesService push trigger (open-conversation suppression)', () => {
+/**
+ * Push trigger: NO open-conversation suppression (2026-12-09).
+ * The server used to drop recipients whose socket was in room
+ * `conversation:<id>` — but a socket stays in the room while the app
+ * is backgrounded/closed with the chat left open, so that swallowed
+ * exactly the pushes the user asked for (notify even when out of the
+ * app with the chat left open). The server now always notifies every
+ * recipient; foreground-only suppression is the app's job
+ * (shouldSuppressForegroundPush). These tests fail on the old
+ * behaviour: with u2 "viewing", the old code notified only u3.
+ */
+describe('MessagesService push trigger (no open-conversation suppression)', () => {
   async function setup(roomCheck: (userId: string) => boolean | Promise<boolean>) {
     const convs = new ConversationsService(new InMemoryConversationRepository(), new InMemoryMessageRepository());
     const conv = await convs.create('u1', ConversationType.GROUP, ['u2', 'u3'], 'Team');
@@ -149,31 +159,21 @@ describe('MessagesService push trigger (open-conversation suppression)', () => {
   // notifyPush is fire-and-forget from send(): give it a turn to run.
   const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 
-  it('skips the push for a recipient viewing the conversation, notifies the others', async () => {
-    const { conv, s, notifications } = await setup((userId) => userId === 'u2');
+  it('notifies a recipient even when their socket is in the conversation room', async () => {
+    const { conv, s, emitter, notifications } = await setup((userId) => userId === 'u2');
     await s.send(conv.id, 'u1', MessageType.TEXT, 'hi', undefined, undefined, ['u1', 'u2', 'u3']);
     await flush();
     expect(notifications.notifyNewMessage).toHaveBeenCalledTimes(1);
-    expect(notifications.notifyNewMessage).toHaveBeenCalledWith(expect.objectContaining({ recipients: ['u3'] }));
+    expect(notifications.notifyNewMessage).toHaveBeenCalledWith(expect.objectContaining({ recipients: ['u2', 'u3'] }));
+    // The room check must not even be consulted for the push decision.
+    expect(emitter.isUserInConversationRoom).not.toHaveBeenCalled();
   });
 
-  it('notifies everyone when nobody is viewing, and fails open when the room check throws', async () => {
+  it('notifies everyone when nobody is viewing', async () => {
     const { conv, s, notifications } = await setup(() => false);
     await s.send(conv.id, 'u1', MessageType.TEXT, 'hi', undefined, undefined, ['u1', 'u2', 'u3']);
     await flush();
     expect(notifications.notifyNewMessage).toHaveBeenCalledWith(expect.objectContaining({ recipients: ['u2', 'u3'] }));
-
-    const failing = await setup(() => { throw new Error('adapter down'); });
-    await failing.s.send(failing.conv.id, 'u1', MessageType.TEXT, 'hi', undefined, undefined, ['u1', 'u2', 'u3']);
-    await flush();
-    expect(failing.notifications.notifyNewMessage).toHaveBeenCalledWith(expect.objectContaining({ recipients: ['u2', 'u3'] }));
-  });
-
-  it('sends no push at all when every recipient is viewing the conversation', async () => {
-    const { conv, s, notifications } = await setup(() => true);
-    await s.send(conv.id, 'u1', MessageType.TEXT, 'hi', undefined, undefined, ['u1', 'u2', 'u3']);
-    await flush();
-    expect(notifications.notifyNewMessage).not.toHaveBeenCalled();
   });
 });
 

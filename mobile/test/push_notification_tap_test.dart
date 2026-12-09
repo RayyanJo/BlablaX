@@ -8,8 +8,9 @@ void main() {
 
   group('handleNotificationTap (background tap)', () {
     test('routes to the conversation from the payload', () {
-      final List<String> opened = <String>[];
-      PushNotificationService.onOpenConversation = opened.add;
+      final List<(String, String?)> opened = <(String, String?)>[];
+      PushNotificationService.onOpenConversation =
+          (String id, String? messageId) => opened.add((id, messageId));
 
       PushNotificationService.handleNotificationTap(
         const RemoteMessage(
@@ -21,12 +22,30 @@ void main() {
         ),
       );
 
-      expect(opened, <String>['c-9']);
+      expect(opened, <(String, String?)>[('c-9', 'm-1')]);
+    });
+
+    test('tap without a message id still opens the chat', () {
+      final List<(String, String?)> opened = <(String, String?)>[];
+      PushNotificationService.onOpenConversation =
+          (String id, String? messageId) => opened.add((id, messageId));
+
+      PushNotificationService.handleNotificationTap(
+        const RemoteMessage(
+          data: <String, dynamic>{
+            'conversationId': 'c-9',
+            'type': 'message',
+          },
+        ),
+      );
+
+      expect(opened, <(String, String?)>[('c-9', null)]);
     });
 
     test('does nothing when the payload carries no conversation id', () {
-      final List<String> opened = <String>[];
-      PushNotificationService.onOpenConversation = opened.add;
+      final List<(String, String?)> opened = <(String, String?)>[];
+      PushNotificationService.onOpenConversation =
+          (String id, String? messageId) => opened.add((id, messageId));
 
       PushNotificationService.handleNotificationTap(
         const RemoteMessage(data: <String, dynamic>{'type': 'message'}),
@@ -44,28 +63,33 @@ void main() {
   group('terminated-launch tap (getInitialMessage)', () {
     test('stashes the tap and navigates only on deliver, exactly once',
         () {
-      final List<String> opened = <String>[];
-      PushNotificationService.onOpenConversation = opened.add;
+      final List<(String, String?)> opened = <(String, String?)>[];
+      PushNotificationService.onOpenConversation =
+          (String id, String? messageId) => opened.add((id, messageId));
 
       PushNotificationService.handleTerminatedLaunchMessage(
         const RemoteMessage(
-          data: <String, dynamic>{'conversationId': 'c-5'},
+          data: <String, dynamic>{
+            'conversationId': 'c-5',
+            'messageId': 'm-2',
+          },
         ),
       );
       // The router is not attached yet: nothing navigates immediately.
       expect(opened, isEmpty);
 
       PushNotificationService.deliverPendingNotificationTap();
-      expect(opened, <String>['c-5']);
+      expect(opened, <(String, String?)>[('c-5', 'm-2')]);
 
       // Consumed: a second deliver navigates nowhere.
       PushNotificationService.deliverPendingNotificationTap();
-      expect(opened, <String>['c-5']);
+      expect(opened, <(String, String?)>[('c-5', 'm-2')]);
     });
 
     test('a tap with no conversation id stashes nothing', () {
-      final List<String> opened = <String>[];
-      PushNotificationService.onOpenConversation = opened.add;
+      final List<(String, String?)> opened = <(String, String?)>[];
+      PushNotificationService.onOpenConversation =
+          (String id, String? messageId) => opened.add((id, messageId));
 
       PushNotificationService.handleTerminatedLaunchMessage(
         const RemoteMessage(data: <String, dynamic>{}),
@@ -77,8 +101,9 @@ void main() {
     });
 
     test('resetForTest clears a stashed tap', () {
-      final List<String> opened = <String>[];
-      PushNotificationService.onOpenConversation = opened.add;
+      final List<(String, String?)> opened = <(String, String?)>[];
+      PushNotificationService.onOpenConversation =
+          (String id, String? messageId) => opened.add((id, messageId));
       PushNotificationService.handleTerminatedLaunchMessage(
         const RemoteMessage(
           data: <String, dynamic>{'conversationId': 'c-5'},
@@ -86,7 +111,8 @@ void main() {
       );
 
       PushNotificationService.resetForTest();
-      PushNotificationService.onOpenConversation = opened.add;
+      PushNotificationService.onOpenConversation =
+          (String id, String? messageId) => opened.add((id, messageId));
       PushNotificationService.deliverPendingNotificationTap();
 
       expect(opened, isEmpty);

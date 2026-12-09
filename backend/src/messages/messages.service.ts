@@ -154,13 +154,18 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
    * the new message to the push trigger. Any failure here (missing
    * user/conversation, notifications unwired) just means no push —
    * never an error for the sender.
+   *
+   * NO open-conversation suppression here (2026-12-09): the server
+   * cannot tell foreground from background — a socket stays in room
+   * `conversation:<id>` while the app is backgrounded or closed with
+   * the chat left open, so dropping "viewers" swallowed exactly the
+   * pushes the user asked for (notify even when out of the app with
+   * the chat left open). The server always sends; the app suppresses
+   * locally only while it is foreground on that chat (see
+   * shouldSuppressForegroundPush in push_notification_service).
    */
   private async notifyPush(conversationId: string, message: Message, senderId: string, recipients: string[]): Promise<void> {
     if (!this.notifications || recipients.length === 0) return;
-    // Recipients already viewing this conversation see the message live
-    // — no push for them (see excludeViewersInOpenConversation).
-    const toNotify = await this.excludeViewersInOpenConversation(conversationId, recipients);
-    if (toNotify.length === 0) return;
     const [sender, conv] = await Promise.all([
       this.users?.findById(senderId).catch(() => undefined),
       this.convs?.get(conversationId).catch(() => undefined),
@@ -170,36 +175,12 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
       messageId: message.id,
       senderId,
       senderDisplayName: sender?.displayName,
-      recipients: toNotify,
+      recipients,
       isE2ee: message.isE2eeEncrypted ?? false,
       type: message.type,
       content: message.content,
       conversationType: conv?.type as ConversationType | undefined,
     });
-  }
-  /**
-   * Drop recipients who currently have this conversation open (a socket
-   * in room `conversation:<id>`): they already see the message live via
-   * `message:new`, so a push would be pure noise. Fail-open: with no
-   * realtime emitter, or if any membership check throws, everyone is
-   * notified exactly as before — this filter must never swallow a push.
-   */
-  private async excludeViewersInOpenConversation(conversationId: string, recipientIds: string[]): Promise<string[]> {
-    const realtime = this.realtime;
-    if (!realtime) return recipientIds;
-    try {
-      const present = await Promise.all(
-        recipientIds.map((id) => realtime.isUserInConversationRoom(id, conversationId)),
-      );
-      const kept = recipientIds.filter((_, i) => !present[i]);
-      if (kept.length !== recipientIds.length) {
-        this.logger.debug(`push skipped for ${recipientIds.length - kept.length} recipient(s) viewing ${conversationId}`);
-      }
-      return kept;
-    } catch (err) {
-      this.logger.warn(`open-conversation push check failed, notifying all: ${(err as Error).message}`);
-      return recipientIds;
-    }
   }
   /**
    * Message history, latest-first paging (fix #5).

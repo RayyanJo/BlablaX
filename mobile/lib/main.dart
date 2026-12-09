@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'app.dart';
 import 'core/notifications/push_notification_service.dart';
 import 'core/router/app_router.dart';
+import 'core/router/auth_state.dart';
 import 'features/ai/data/transcription_service.dart';
 import 'features/settings/data/sound_service.dart';
 import 'features/settings/presentation/screens/settings_screen.dart';
@@ -26,9 +27,19 @@ Future<void> main() async {
   // launched the app from terminated state can be routed as soon as
   // the service reads it, and so the background-tap listener registered
   // in initialize() can route immediately. Wired here so the
-  // notification service stays decoupled from the router.
+  // notification service stays decoupled from the router. When the
+  // payload carried a message id, the chat opens scrolled to that
+  // message (`?messageId=`, same as the Starred hub).
   PushNotificationService.onOpenConversation =
-      (String conversationId) => appRouter.push('/chat/$conversationId');
+      (String conversationId, String? messageId) {
+    final Uri location = messageId == null
+        ? Uri(path: '/chat/$conversationId')
+        : Uri(
+            path: '/chat/$conversationId',
+            queryParameters: <String, String>{'messageId': messageId},
+          );
+    appRouter.push(location.toString());
+  };
   // Push notifications (step 4): Firebase + FCM. Guarded — a build
   // without google-services.json (or a failed init) must never block
   // startup; push is simply unavailable then.
@@ -91,10 +102,44 @@ Future<void> main() async {
     ),
   );
   // A notification tap that launched the app from terminated state was
-  // stashed during PushNotificationService.initialize(); navigate once
-  // the router is attached (after the first frame). No-op when no tap
-  // was stashed.
-  WidgetsBinding.instance.addPostFrameCallback(
-    (_) => PushNotificationService.deliverPendingNotificationTap(),
-  );
+  // stashed during PushNotificationService.initialize(); deliver it
+  // once the app is ready to land on the chat (see
+  // [wirePendingNotificationTapDrain]).
+  wirePendingNotificationTapDrain();
+}
+
+/// Whether a drain of the stashed terminated-launch tap is already
+/// scheduled for the next frame. Guards [schedulePendingNotificationTapDrain]
+/// so auth changes and navigations cannot stack callbacks.
+bool _pendingTapDrainScheduled = false;
+
+/// Schedules a drain of the stashed terminated-launch notification tap
+/// for the next frame, once the app is ready to land on the chat:
+/// signed in AND past the splash screen. A not-ready attempt consumes
+/// nothing (see
+/// [PushNotificationService.deliverPendingNotificationTapIfReady]) —
+/// the retry comes from the next auth change or navigation.
+void schedulePendingNotificationTapDrain() {
+  if (_pendingTapDrainScheduled) return;
+  _pendingTapDrainScheduled = true;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    _pendingTapDrainScheduled = false;
+    PushNotificationService.deliverPendingNotificationTapIfReady(
+      isAuthenticated: authState.value,
+      currentLocation:
+          appRouter.routerDelegate.currentConfiguration.uri.path,
+    );
+  });
+}
+
+/// Wires the terminated-launch tap drain: retry on every auth change
+/// (session restore settling, sign-in after the login screen) and on
+/// every navigation (the splash leaving, the login redirect landing).
+/// Call once after runApp. A tap for a signed-out user simply waits
+/// until they sign in; a tap with no conversation id stashes nothing.
+@visibleForTesting
+void wirePendingNotificationTapDrain() {
+  authState.addListener(schedulePendingNotificationTapDrain);
+  appRouter.routerDelegate.addListener(schedulePendingNotificationTapDrain);
+  schedulePendingNotificationTapDrain();
 }

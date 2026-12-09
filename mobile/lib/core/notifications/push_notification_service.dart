@@ -43,10 +43,23 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 /// 4. Tapping a *system* notification (background or terminated launch)
 ///    opens the same conversation: [FirebaseMessaging.onMessageOpenedApp]
 ///    routes immediately via [handleNotificationTap], and
-///    [FirebaseMessaging.getInitialMessage] is stashed until the router
-///    is attached ([handleTerminatedLaunchMessage] /
-///    [deliverPendingNotificationTap], drained from main.dart after the
-///    first frame). A tap with no conversationId just opens the app.
+///    [FirebaseMessaging.getInitialMessage] is stashed until the app is
+///    ready to land on the chat ([handleTerminatedLaunchMessage] /
+///    [deliverPendingNotificationTapIfReady], drained from main.dart).
+///    The drain waits until the user is signed in AND the router has
+///    moved past the splash screen: draining earlier pushes
+///    `/chat/:id` while `authState` is still false, the router's
+///    redirect sends it to `/login`, and the stash is consumed — the
+///    tap destination is lost forever (Ibrahim, 2026-12-09). A tap
+///    with no conversationId just opens the app. When the payload
+///    carries a messageId, the tap also passes it so the chat can
+///    scroll to that message (`?messageId=`, same as the Starred hub).
+/// 5. A push is suppressed for a conversation ONLY while the app is in
+///    the foreground AND that conversation is on screen (see
+///    [shouldSuppressForegroundPush]). Backgrounding the app leaves
+///    the conversation's socket room (ChatScreen's lifecycle hook),
+///    so the server stops treating the user as "viewing" it and sends
+///    the system notification even when the chat was left open.
 ///
 /// Everything here is best-effort and never throws: a missing
 /// google-services.json, a denied permission, or a failed registration
@@ -58,20 +71,43 @@ class PushNotificationService {
 
   /// Conversation id of the chat currently open on screen, or null when
   /// no chat is open. Set by [ChatScreen] on open, cleared (only when it
-  /// still matches) on dispose. A foreground push for this conversation
-  /// is suppressed — the message itself already appears live in the open
-  /// chat, so a banner would be noise.
+  /// still matches) on dispose — and when the app backgrounds, so the
+  /// foreground-push suppression below applies only while the app is
+  /// actually in the foreground with that chat on screen. A foreground
+  /// push for this conversation is suppressed — the message itself
+  /// already appears live in the open chat, so a banner would be noise.
   static String? _openConversationId;
 
   /// Conversation id from a notification tap that launched the app from
-  /// terminated state, stashed until the router is attached (see
-  /// [handleTerminatedLaunchMessage] / [deliverPendingNotificationTap]).
+  /// terminated state, stashed until the app is ready to land on the
+  /// chat (see [deliverPendingNotificationTapIfReady]).
   static String? _pendingTapConversationId;
 
+  /// Message id from the same terminated-launch tap, if the payload
+  /// carried one — passed through on delivery so the chat can scroll
+  /// to the tapped message.
+  static String? _pendingTapMessageId;
+
+  /// Whether a terminated-launch tap is still waiting to be delivered.
+  static bool get hasPendingNotificationTap =>
+      _pendingTapConversationId != null;
+
+  /// The conversation currently open on screen, if any. Test seam for
+  /// the background-suppression rule: backgrounding the app must clear
+  /// it (see ChatScreen's lifecycle hook), foregrounding must restore
+  /// it — the banner itself cannot be observed while the test binding
+  /// reports `paused` (overlay inserts made then do not build until
+  /// the lifecycle returns to `resumed`).
+  @visibleForTesting
+  static String? get openConversationId => _openConversationId;
+
   /// Test seam / wiring point: called when the user taps a foreground
-  /// banner that carries a conversation id. Wired in main.dart to the
-  /// app router (`push('/chat/:id')`); null in tests unless set.
-  static void Function(String conversationId)? onOpenConversation;
+  /// banner or a system notification that carries a conversation id.
+  /// Wired in main.dart to the app router (`push('/chat/:id')`, with
+  /// `?messageId=` when the payload carried one); null in tests
+  /// unless set.
+  static void Function(String conversationId, String? messageId)?
+      onOpenConversation;
 
   /// Opens the conversation a tapped system notification belongs to —
   /// the same destination as the in-app banner tap. A tap with no
@@ -79,35 +115,69 @@ class PushNotificationService {
   /// Called for background taps ([FirebaseMessaging.onMessageOpenedApp],
   /// wired in [initialize]); the terminated-launch tap goes through
   /// [handleTerminatedLaunchMessage] instead because the router is not
-  /// attached yet when [initialize] runs.
+  /// attached yet when [initialize] runs. The tapped message id is
+  /// passed through when the payload carried one, so the chat can
+  /// scroll to it.
   static void handleNotificationTap(RemoteMessage message) {
     final String? conversationId = pushConversationId(message.data);
     if (conversationId == null) return;
-    onOpenConversation?.call(conversationId);
+    onOpenConversation?.call(conversationId, pushMessageId(message.data));
   }
 
   /// Stashes a tap that launched the app from terminated state
   /// ([FirebaseMessaging.getInitialMessage], read in [initialize]):
   /// the router is not attached yet, so navigation is deferred until
-  /// [deliverPendingNotificationTap] runs after the first frame (see
-  /// main.dart). A tap with no conversation id is ignored — the app
-  /// opens as today.
+  /// [deliverPendingNotificationTapIfReady] says the app can land on
+  /// the chat (see main.dart). A tap with no conversation id is
+  /// ignored — the app opens as today.
   static void handleTerminatedLaunchMessage(RemoteMessage? message) {
     if (message == null) return;
     final String? conversationId = pushConversationId(message.data);
     if (conversationId == null) return;
     _pendingTapConversationId = conversationId;
+    _pendingTapMessageId = pushMessageId(message.data);
   }
 
   /// Navigates to the conversation stashed by
   /// [handleTerminatedLaunchMessage], if any. No-op when nothing was
   /// stashed or the tap carried no conversation id. Consumes the stash,
-  /// so calling it twice navigates at most once.
+  /// so calling it twice navigates at most once. Prefer
+  /// [deliverPendingNotificationTapIfReady]: calling this directly
+  /// before the app is ready loses the tap to the router's login
+  /// redirect (see the class docs).
   static void deliverPendingNotificationTap() {
     final String? conversationId = _pendingTapConversationId;
+    final String? messageId = _pendingTapMessageId;
     _pendingTapConversationId = null;
+    _pendingTapMessageId = null;
     if (conversationId == null) return;
-    onOpenConversation?.call(conversationId);
+    onOpenConversation?.call(conversationId, messageId);
+  }
+
+  /// Delivers the stashed terminated-launch tap — but only when the
+  /// app can actually land on the chat: the user is signed in AND the
+  /// router has moved past the splash screen. Returns true when a tap
+  /// was delivered, false otherwise. A not-ready call consumes
+  /// NOTHING: the stash stays put, so the next ready call still
+  /// delivers it. That is the whole fix for the dead tap: the old
+  /// code drained unconditionally after the first frame, while
+  /// `authState` was still false and the router still at `/splash` —
+  /// the redirect sent the push to `/login` and the destination was
+  /// lost. The caller (main.dart) retries on every auth change and
+  /// every navigation until this returns true.
+  static bool deliverPendingNotificationTapIfReady({
+    required bool isAuthenticated,
+    required String currentLocation,
+  }) {
+    if (_pendingTapConversationId == null) return false;
+    if (!isAuthenticated) return false;
+    // Still on the splash (or the router has not settled yet): the
+    // splash's own go('/') would wipe a push issued now.
+    if (currentLocation.isEmpty || currentLocation == '/splash') {
+      return false;
+    }
+    deliverPendingNotificationTap();
+    return true;
   }
 
   static void setOpenConversation(String conversationId) {
@@ -135,6 +205,7 @@ class PushNotificationService {
     dismissForegroundBanner();
     _openConversationId = null;
     _pendingTapConversationId = null;
+    _pendingTapMessageId = null;
     onOpenConversation = null;
   }
 
@@ -289,7 +360,7 @@ class PushNotificationService {
               dismissForegroundBanner();
               final String? id = conversationId;
               if (id != null && id.isNotEmpty) {
-                onOpenConversation?.call(id);
+                onOpenConversation?.call(id, pushMessageId(message.data));
               }
             },
             onDismiss: dismissForegroundBanner,
@@ -311,6 +382,15 @@ class PushNotificationService {
 /// Pure so it can be unit-tested without Firebase.
 String? pushConversationId(Map<String, dynamic> data) {
   final Object? value = data['conversationId'];
+  if (value is String && value.isNotEmpty) return value;
+  return null;
+}
+
+/// Message id carried by a push payload, if any. Same payload as
+/// [pushConversationId]; the tap target scrolls to this message when
+/// present. Pure so it can be unit-tested without Firebase.
+String? pushMessageId(Map<String, dynamic> data) {
+  final Object? value = data['messageId'];
   if (value is String && value.isNotEmpty) return value;
   return null;
 }

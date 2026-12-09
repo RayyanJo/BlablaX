@@ -298,6 +298,39 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Backgrounding the app while this chat is open must NOT keep the
+    // user "viewing" it: the server suppresses pushes for any
+    // conversation whose socket room is joined
+    // (MessagesService.notifyPush), so a backgrounded app left open on
+    // a chat would silently swallow every push for it (Ibrahim,
+    // 2026-12-09). Leaving the room on background makes the server
+    // send the system notification; foregrounding re-joins the room
+    // and restores the foreground-push suppression. The screen itself
+    // is NOT disposed on background, so the suppression flag is
+    // cleared here and re-set on resume. `inactive` is transient
+    // (e.g. an incoming-call overlay) — the user is still in the app,
+    // so nothing changes for it.
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        PushNotificationService.clearOpenConversation(_conversationId);
+        _realtimeChat.closeConversation(_conversationId);
+      case AppLifecycleState.resumed:
+        PushNotificationService.setOpenConversation(_conversationId);
+        unawaited(
+          _realtimeChat.openConversation(
+            _conversationId,
+            currentUserId: _realtimeUserId,
+          ),
+        );
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+
   /// Whether the list is already at (or near) the newest message. This
   /// list is reversed, so the newest message sits at offset 0 — "near
   /// the bottom" means a small offset.

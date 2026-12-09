@@ -126,7 +126,7 @@ void main() {
       await _pumpApp(tester);
       String? opened;
       PushNotificationService.onOpenConversation =
-          (String id) => opened = id;
+          (String id, String? messageId) => opened = id;
       PushNotificationService.showForegroundMessage(
         _message(conversationId: 'c-123'),
       );
@@ -144,7 +144,7 @@ void main() {
       await _pumpApp(tester);
       String? opened;
       PushNotificationService.onOpenConversation =
-          (String id) => opened = id;
+          (String id, String? messageId) => opened = id;
       PushNotificationService.showForegroundMessage(_message());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
