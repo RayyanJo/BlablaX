@@ -218,6 +218,65 @@ describe('CouncilService', () => {
     expect(() => svc.moderatorMessage('owner1', council.id, 'hi')).toThrow(/stopped/);
   });
 
+  it('start on a completed room returns the room with its proposals instead of erroring (live room "test", 2026-12-09)', async () => {
+    const gateway = stubGateway();
+    const chatSpy = jest.spyOn(gateway, 'chat');
+    const svc = new CouncilService(gateway as never);
+    recordDelays(svc);
+    const council = svc.createCouncil(createInput({ maxTurnsPerItem: 1, agenda: SINGLE_ITEM }));
+    const done = await svc.start('owner1', council.id);
+    expect(done.status).toBe('completed');
+    expect(done.proposals).toHaveLength(1);
+    const callsBefore = chatSpy.mock.calls.length;
+    // A second start must NOT error and must NOT re-run the debate.
+    const again = await svc.start('owner1', council.id);
+    expect(again.status).toBe('completed');
+    expect(again.proposals).toHaveLength(1);
+    expect(again.proposals[0].id).toBe(done.proposals[0].id);
+    expect(chatSpy.mock.calls.length).toBe(callsBefore);
+    // stepTurn and stop on the finished room are idempotent too.
+    expect((await svc.stepTurn('owner1', council.id)).status).toBe('completed');
+    expect(svc.stop('owner1', council.id).status).toBe('completed');
+  });
+
+  it('a room that finished without ever debating is repaired and runs when started again', async () => {
+    const svc = new CouncilService(stubGateway() as never);
+    recordDelays(svc);
+    const council = svc.createCouncil(createInput({ maxTurnsPerItem: 1, agenda: SINGLE_ITEM }));
+    // Simulate the stuck live room: status 'completed' with zero
+    // agent turns and zero proposals (e.g. start() with every item
+    // skipped completes instantly; a timed-out client leaves the app
+    // showing the create-time snapshot). Reached through the
+    // in-memory store directly — there is no public path that
+    // produces this contradictory state on purpose.
+    const stored = (svc as unknown as { councils: Map<string, { status: string }> }).councils.get(council.id)!;
+    stored.status = 'completed';
+    const done = await svc.start('owner1', council.id);
+    expect(done.status).toBe('completed');
+    expect(done.messages.filter((m) => m.senderType === 'agent')).toHaveLength(1);
+    expect(done.proposals).toHaveLength(1);
+  });
+
+  it('a room stopped by a transient failure with zero turns can be started again once the failure clears', async () => {
+    let fail = true;
+    const gateway = {
+      chat: async (req: { model: string; messages: Array<{ content: string }> }) => {
+        if (fail) throw new Error('GROQ_API_KEY is not configured.');
+        return stubGateway().chat(req);
+      },
+    };
+    const svc = new CouncilService(gateway as never);
+    recordDelays(svc);
+    const council = svc.createCouncil(createInput({ maxTurnsPerItem: 1, agenda: SINGLE_ITEM }));
+    await expect(svc.start('owner1', council.id)).rejects.toThrow(/GROQ_API_KEY/);
+    expect(svc.getCouncil('owner1', council.id).status).toBe('stopped');
+    expect(svc.getCouncil('owner1', council.id).messages).toHaveLength(0);
+    fail = false;
+    const done = await svc.start('owner1', council.id);
+    expect(done.status).toBe('completed');
+    expect(done.proposals).toHaveLength(1);
+  });
+
   it('refuses to debate with no gateway wired — never a fake reply', async () => {
     const svc = new CouncilService(); // no gateway
     const council = svc.createCouncil(createInput());

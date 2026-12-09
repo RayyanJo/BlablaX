@@ -27,10 +27,88 @@ class AppLocalizationsEn extends AppLocalizations {
   String get bioTooLong => 'Bio must be 500 characters or fewer';
 
   @override
+  String get block_blockFailed => 'Could not block this user. Please try again.';
+
+  @override
+  String get block_blockUser => 'Block';
+
+  @override
+  String get block_blockedUsers => 'Blocked users';
+
+  @override
+  String get block_confirm => 'Block this user? They won\'t be able to send you messages.';
+
+  @override
+  String get block_empty => 'No blocked users yet';
+
+  @override
+  String get block_listNote => 'Users you blocked from this device.';
+
+  @override
+  String get block_searchEmpty => 'No users found';
+
+  @override
+  String get block_searchHint => 'Search by name or email';
+
+  @override
+  String get block_unblockUnavailable => 'Unblocking isn\'t available yet — the server doesn\'t offer an unblock option.';
+
+  @override
+  String get block_userBlocked => 'User blocked';
+
+  @override
   String get blockedUsersNotAvailable => 'Blocked users are not available yet';
 
   @override
   String get changePhoto => 'Change photo';
+
+  @override
+  String get chat_askAiPrivateFailed => 'Couldn\'t get a private AI answer. Please try again.';
+
+  @override
+  String get chat_askAiPrivateThinking => 'Asking AI privately…';
+
+  @override
+  String get chat_askAiPrivateUnavailable => 'Private AI answers aren\'t available yet — please try again later.';
+
+  @override
+  String get chat_conversationDeleted => 'Conversation deleted';
+
+  @override
+  String get chat_deleteConversation => 'Delete conversation';
+
+  @override
+  String get chat_deleteConversationConfirm => 'Delete this conversation? It will be removed from your chats.';
+
+  @override
+  String get chat_fallbackTitle => 'Chat';
+
+  @override
+  String get chat_groupFallbackTitle => 'Group';
+
+  @override
+  String get chat_leftGroup => 'You left the group';
+
+  @override
+  String get chat_leaveGroup => 'Leave group';
+
+  @override
+  String get chat_leaveGroupConfirm => 'Leave this group? You will stop receiving its messages.';
+
+  @override
+  String get chat_onlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get chat_pin => 'Pin';
+
+  @override
+  String get chat_recordingTapToStop => 'Recording — tap stop';
+
+  @override
+  String get chat_source => 'Source';
+
+  @override
+  String get chat_unpin => 'Unpin';
 
   @override
   String get displayName => 'Display name';
@@ -139,6 +217,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get language => 'Language';
+
+  @override
+  String get lang_chooseLanguage => 'Choose your language';
+
+  @override
+  String get lang_chooseLanguageHint => 'You can change this later in Settings.';
+
+  @override
+  String get lang_continue => 'Continue';
 
   @override
   String get lightMode => 'Light mode';
@@ -480,6 +567,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get qrScanFailed => 'Could not read that code. Try again.';
+
+  @override
+  String get qrPickFromGallery => 'Choose from gallery';
+
+  @override
+  String get qrNoCodeInImage => 'No QR code found in that image. Try another photo.';
 
   @override
   String get startChat => 'Start chat';

@@ -83,6 +83,30 @@ describe('MessagesService @AI mention hook', () => {
     expect(emitted.map((e) => e.message.senderId)).toContain(AI_ID);
   });
 
+  it('attaches retrieval citations to the delivered @AI reply (never in the reply text)', async () => {
+    const mention = stubMention();
+    const { s, emitted } = setup(mention);
+    const seed = await s.send('c1', 'u1', MessageType.TEXT, 'قررنا نروح عالمطعم يوم الجمعة', undefined, undefined, ['u1', 'u2']);
+    await s.send('c1', 'u1', MessageType.TEXT, '@AI متى نروح على المطعم؟', undefined, undefined, ['u1', 'u2']);
+    await flush();
+    const listed = await s.list('c1', 50, 'u1');
+    expect(listed).toHaveLength(3);
+    const reply = listed[2];
+    expect(reply.senderId).toBe(AI_ID);
+    expect(reply.content).toBe('AI reply here.');
+    // The live (realtime) copy is the delivered message object: it
+    // carries citations as a JSON field, and the reply text itself
+    // stays clean. (A re-listed message does not carry them — they
+    // are attached in-memory only, no migration; see Message.citations.)
+    const live = emitted.find((e) => e.message.senderId === AI_ID)!.message;
+    expect(live.citations).toBeDefined();
+    expect(live.citations[0].messageId).toBe(seed.id);
+    expect(live.citations[0].content).toMatch(/المطعم/);
+    expect(live.content).not.toMatch(/المطعم/);
+    // Survives JSON serialization to the app unchanged.
+    expect(JSON.parse(JSON.stringify(live)).citations[0].messageId).toBe(seed.id);
+  });
+
   it('replies in a group and does not reply to plain messages', async () => {
     const mention = stubMention();
     const { s } = setup(mention);

@@ -13,7 +13,8 @@ import { REALTIME_EMITTER } from '../realtime/realtime-emitter';
 import type { RealtimeEmitter } from '../realtime/realtime-emitter';
 import { MentionService, MentionRefusalError } from '../ai/mention.service';
 import { MENTION_CONTEXT_MESSAGES, parseAiMention } from '../ai/mention';
-export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; /** Fresh presigned GET URL for the message's media (list/send/search enrichment). Null when the asset is not ready (or S3 is unconfigured); absent when the message has no media. */ mediaUrl?: string | null; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; /** From messages.is_e2ee_encrypted (always false today — E2EE is design-only); when real E2EE lands, the push trigger uses it for the generic body. */ isE2eeEncrypted?: boolean; /** True when the sender is the BlablaX AI assistant (ai@blablax.local): the client shows the AI badge on these messages. Resolved in enrichment by comparing senderId to the AI user id; false/absent otherwise. */ isAiReply?: boolean; /** Whether the viewer starred this message (false when no starred store is wired). Attached by send/list/search/edit/markRead. */ starredByMe?: boolean; }
+import { memorySearchTokens } from '../memory/memory.store';
+export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; /** Fresh presigned GET URL for the message's media (list/send/search enrichment). Null when the asset is not ready (or S3 is unconfigured); absent when the message has no media. */ mediaUrl?: string | null; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; /** From messages.is_e2ee_encrypted (always false today — E2EE is design-only); when real E2EE lands, the push trigger uses it for the generic body. */ isE2eeEncrypted?: boolean; /** True when the sender is the BlablaX AI assistant (ai@blablax.local): the client shows the AI badge on these messages. Resolved in enrichment by comparing senderId to the AI user id; false/absent otherwise. */ isAiReply?: boolean; /** Citations grounding an AI reply: the source messages the question matched (token-based retrieval, same as the memory-ask API). Contract with the app: optional JSON field "citations": [{messageId, content}]. Attached only to the delivered AI-reply object (in-memory — a re-listed message does not carry it, so no migration was needed); never baked into the reply text. */ citations?: Array<{ messageId: string; content: string }>; /** Whether the viewer starred this message (false when no starred store is wired). Attached by send/list/search/edit/markRead. */ starredByMe?: boolean; }
 /** One row of GET /starred: the message plus who sent it, where it lives, and when it was starred. */
 export interface StarredMessageItem { id: string; conversationId: string; conversationTitle?: string; senderId: string; senderDisplayName?: string; type: MessageType; content?: string; createdAt: Date; starredAt: Date; }
 /** One emoji group on a message: the emoji, how many users reacted, and who. */
@@ -25,6 +26,11 @@ export interface QuotedMessage { id: string; senderId: string; content: string; 
 export interface QueuedMessage { message: Message; queuedAt: Date; reason: 'recipient_offline'; }
 /** Canonical UUID shape (v1–v5). Pg throws a 500 on a non-UUID id sent to a uuid column, so ids from the client are validated against this first and 404 instead (same rule as conversations / users). */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** One citation snippet: the source message flattened to one line, capped like the memory-ask API's snippet (200 chars). */
+export function citationSnippet(content: string): string {
+  const flat = (content ?? '').replace(/\s+/g, ' ').trim();
+  return flat.length > 200 ? `${flat.slice(0, 200)}…` : flat;
+}
 /** Media message types: an image / video / voice / file message is meaningless without the asset it points at. */
 const MEDIA_TYPES: ReadonlySet<MessageType> = new Set([MessageType.IMAGE, MessageType.VIDEO, MessageType.VOICE, MessageType.FILE]);
 /** How often the disappearing-message sweeper runs (5 minutes). */
@@ -264,7 +270,11 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     // The reply quotes the triggering message (replyToId), like a
-    // human answering in-thread.
+    // human answering in-thread. Citations from the retrieval step
+    // ride on the delivered message object (never in the reply text).
+    // The trigger itself is excluded: a question must never cite
+    // itself as its own evidence.
+    const citations = await this.retrieveCitations(conversationId, parsed.prompt, 3, triggerMessage.id);
     await this.deliverAssistantMessage(
       conversationId,
       aiUserId,
@@ -272,7 +282,97 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
       reply,
       participantIds,
       triggerMessage.id,
+      citations,
     ).catch((err) => this.logger.warn(`@AI reply delivery failed: ${(err as Error).message}`));
+  }
+  /**
+   * Token-based retrieval over one conversation — the same retrieval
+   * the memory-ask API uses (memorySearchTokens: normalised tokens,
+   * stop-words dropped; per-token search over the messages table,
+   * ranked by matched-token count, then recency). It reuses the
+   * message repository's search (whole-query on Postgres, trigram on
+   * the in-memory fallback) one token at a time, because a whole
+   * natural question never matches a message verbatim.
+   *
+   * Never throws: a failed retrieval means no citations, never a
+   * failed reply. Deleted messages never ground an answer (the
+   * repository search already excludes them).
+   */
+  private async retrieveCitations(
+    conversationId: string,
+    question: string,
+    topK = 3,
+    excludeId?: string,
+  ): Promise<Array<{ messageId: string; content: string }>> {
+    try {
+      const tokens = memorySearchTokens(question);
+      if (tokens.length === 0) return [];
+      const matched = new Map<string, { content: string; createdAt: Date; count: number }>();
+      for (const token of tokens) {
+        const hits = await this.repo.search(token, [conversationId], topK);
+        for (const hit of hits) {
+          if (hit.id === excludeId) continue;
+          if (!hit.content?.trim()) continue;
+          const prev = matched.get(hit.id);
+          if (prev) prev.count += 1;
+          else matched.set(hit.id, { content: hit.content, createdAt: hit.createdAt, count: 1 });
+        }
+      }
+      return [...matched.entries()]
+        .sort((a, b) => b[1].count - a[1].count || b[1].createdAt.getTime() - a[1].createdAt.getTime())
+        .slice(0, topK)
+        .map(([messageId, hit]) => ({ messageId, content: citationSnippet(hit.content) }));
+    } catch (err) {
+      this.logger.warn(`@AI citation retrieval failed: ${(err as Error).message}`);
+      return [];
+    }
+  }
+  /**
+   * Private @AI Q&A for a group (or DM): POST /conversations/:id/ask-ai.
+   *
+   * Persists NOTHING — no user message, no AI message, no realtime
+   * emit, no push, no auto-unarchive. Same generation path as the @AI
+   * mention reply (same last-20 history, same model rules, same E2EE
+   * refusal, same free-tier daily quota through
+   * MentionService.generateReply), so the answer is identical to
+   * asking @AI in the chat — only the asker ever sees it. Citations
+   * come from the same retrieval as the mention path.
+   */
+  async askAi(
+    userId: string,
+    conversationId: string,
+    prompt: string,
+    requestedModel?: string,
+  ): Promise<{ reply: string; citations: Array<{ messageId: string; content: string }> }> {
+    const question = (prompt ?? '').trim();
+    if (!question) throw new BadRequestException('prompt is required');
+    if (!this.mention) {
+      throw new Error('The AI assistant is not configured on this server yet. Please try again later.');
+    }
+    if (!this.convs) throw new Error('Private AI questions require ConversationsService (not wired).');
+    // Membership first (404 unknown, 403 non-member) — the same
+    // check the mention path gets for free inside send().
+    await this.convs.get(conversationId, userId);
+    const history = await this.repo.list(conversationId, MENTION_CONTEXT_MESSAGES);
+    const aiUserId = await this.mention.getAiUserId().catch(() => undefined);
+    if (!aiUserId) {
+      throw new Error('The AI assistant is not configured on this server yet. Please try again later.');
+    }
+    // E2EE rule, same as the mention path: the AI cannot read an
+    // encrypted conversation. E2EE is design-only today (always
+    // false), so this is a placeholder that already refuses correctly.
+    const isE2ee = history.some((m) => m.isE2eeEncrypted);
+    const reply = await this.mention.generateReply({
+      userId,
+      conversationId,
+      history,
+      prompt: question,
+      requestedModel,
+      isE2ee,
+      aiUserId,
+    });
+    const citations = await this.retrieveCitations(conversationId, question);
+    return { reply, citations };
   }
   /**
    * Deliver a message from the AI assistant (reply or system note)
@@ -288,6 +388,7 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     content: string,
     participantIds: string[],
     replyToId?: string,
+    citations?: Array<{ messageId: string; content: string }>,
   ): Promise<Message> {
     this.aiUserIdCache = senderId;
     const created = await this.repo.create({ conversationId, senderId, type, content, replyToId });
@@ -299,6 +400,10 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
       );
     }
     const message = await this.enrich(created, senderId);
+    // Citations ride on the delivered object only (in-memory — the
+    // row has no citations column): the realtime emit below serialises
+    // this object to the app, so the field survives JSON as-is.
+    if (citations && citations.length > 0) message.citations = citations;
     this.realtime?.emitMessage(conversationId, message);
     void this.notifyPush(conversationId, message, senderId, recipients).catch((err) =>
       this.logger.warn(`push trigger failed: ${(err as Error).message}`),

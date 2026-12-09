@@ -44,6 +44,27 @@ final socketPollingProvider = StateProvider<bool>((ref) => false);
 /// The service is global (one socket), while the chat screen tells it
 /// which conversation is currently open via [openConversation] so
 /// `typing` events that carry no `conversationId` can still be routed.
+/// Whether an incoming message should play the received ding (fix
+/// round, 2026-12-09). Pure so it can be unit-tested without a socket
+/// or a container:
+///
+/// - never when the message's conversation is open on screen (the
+///   message already appears live there);
+/// - never when the signed-in user is unknown/empty — an unknown user
+///   id must not be read as "someone else sent it";
+/// - never for the user's own messages (e.g. a socket echo of a send
+///   from this device).
+bool shouldPlayReceivedDing({
+  required String conversationId,
+  required String? openConversationId,
+  required String currentUserId,
+  required String senderId,
+}) {
+  if (conversationId == openConversationId) return false;
+  if (currentUserId.isEmpty) return false;
+  return senderId != currentUserId;
+}
+
 class RealtimeChatService {
   RealtimeChatService(this._ref,
       {this.pollInterval = const Duration(seconds: 5)});
@@ -88,18 +109,36 @@ class RealtimeChatService {
   /// Connects the socket (no-op when already connected) and registers the
   /// event handlers once. Safe to call on every chat open.
   Future<void> ensureConnected() async {
+    // Subscribe BEFORE connecting: SocketService.connect() returns
+    // before the handshake completes, and the broadcast
+    // connectionState stream drops events emitted before a listener
+    // attaches. Subscribing after connect() loses a fast 'connected'
+    // event — then the room is never joined and polling never starts,
+    // and an open chat silently stops receiving live messages until
+    // it is reopened (proven bug, 2026-12-09).
+    if (!_subscribed) {
+      _subscribed = true;
+      _socket.connectionState.listen(_onConnectionState);
+      _socket.on('message:new', _onMessageNew);
+      _socket.on('message:edited', _onMessageEdited);
+      _socket.on('message:deleted', _onMessageDeleted);
+      _socket.on('message:reaction', _onMessageReaction);
+      _socket.on('messages:offline', _onMessagesOffline);
+      _socket.on('typing', _onTyping);
+      _socket.on('presence', _onPresence);
+    }
     await _socket.connect();
     _ref.read(socketConnectedProvider.notifier).state = _socket.isConnected;
-    if (_subscribed) return;
-    _subscribed = true;
-    _socket.connectionState.listen(_onConnectionState);
-    _socket.on('message:new', _onMessageNew);
-    _socket.on('message:edited', _onMessageEdited);
-    _socket.on('message:deleted', _onMessageDeleted);
-    _socket.on('message:reaction', _onMessageReaction);
-    _socket.on('messages:offline', _onMessagesOffline);
-    _socket.on('typing', _onTyping);
-    _socket.on('presence', _onPresence);
+    // Reconcile: if the socket is already connected (fast handshake,
+    // or a previous screen connected it), the 'connected' event fired
+    // before anyone could listen — drive the connected branch from
+    // the current state instead of trusting the event.
+    if (_socket.isConnected) {
+      _ref.read(socketConnectionStateProvider.notifier).state =
+          SocketConnectionState.connected;
+      _stopPolling();
+      _emitJoin();
+    }
   }
 
   /// Socket state changes, from the listener registered in
@@ -116,10 +155,15 @@ class RealtimeChatService {
       // (Re-)join the open room: rooms are per-connection, so a
       // reconnect silently drops membership otherwise.
       _emitJoin();
-    } else {
+    } else if (state == SocketConnectionState.disconnected ||
+        state == SocketConnectionState.error ||
+        state == SocketConnectionState.misconfigured) {
       _joinedConversationId = null;
       _startPolling();
     }
+    // connecting / reconnecting: the handshake is in flight — neither
+    // join (no connection yet) nor poll (the socket may connect any
+    // moment; the connected event that follows does the join).
   }
 
   /// REST polling fallback (item 6): while the socket is down, the
@@ -351,19 +395,23 @@ class RealtimeChatService {
     _ref
         .read(messagesProvider(message.conversationId).notifier)
         .applyRealtimeNew(message);
-    // Received ding (polish round, item 54): same suppression rule as
-    // the foreground push banner — no ding when this conversation is
-    // open on screen (the message already appears live there), and
-    // never for the user's own messages when the signed-in user is
-    // known (e.g. a socket echo of a send from this device). When the
-    // signed-in user is not known yet, the ding plays: a message
-    // arriving at all means someone else sent it. Queued offline
-    // messages do not ding: they arrive via _onMessagesOffline, not
-    // here.
+    // Received ding (polish round, item 54; fix round, 2026-12-09):
+    // same suppression rule as the foreground push banner — no ding
+    // when this conversation is open on screen (the message already
+    // appears live there), and never for the user's own messages.
+    // When the signed-in user is not known yet, NO ding either: an
+    // unknown user id must not be treated as "someone else sent it"
+    // (the old code dinged then, and could sound for an own-message
+    // echo). Queued offline messages do not ding: they arrive via
+    // _onMessagesOffline, not here.
     final String currentUserId =
         _ref.read(authProvider).user?.id ?? _currentUserId;
-    if (message.conversationId != _openConversationId &&
-        (currentUserId.isEmpty || message.senderId != currentUserId)) {
+    if (shouldPlayReceivedDing(
+      conversationId: message.conversationId,
+      openConversationId: _openConversationId,
+      currentUserId: currentUserId,
+      senderId: message.senderId,
+    )) {
       unawaited(_ref.read(soundServiceProvider).playReceived());
     }
   }

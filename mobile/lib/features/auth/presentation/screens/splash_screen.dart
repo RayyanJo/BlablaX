@@ -9,25 +9,36 @@ import 'package:blablax/features/chat/presentation/widgets/dolphin_widgets.dart'
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import '../providers/auth_provider.dart';
 
-/// Animated entry (item 24) shown BEFORE login on every cold start:
+/// Entry (item 24) shown BEFORE login on every cold start: the
 /// DEEP-BLUE identity background (rebrand 2026-12-09 12:18, approved
 /// mockup v4 — the same gradient as the launcher icon and the login
-/// screen) with the subtle wave pattern, the WHITE B logo fading in,
-/// the slogan appearing beneath it in white, then a smooth transition
-/// into the app (chats when signed in, login when signed out).
-/// The old white splash + blue swoosh is retired.
+/// screen) with the wave pattern, the WHITE B logo and the slogan
+/// beneath it in white, then a smooth transition into the app (chats
+/// when signed in, login when signed out). The old white splash +
+/// blue swoosh is retired.
 ///
-/// Timing: the animation runs ~1.2 s; the screen never leaves before
-/// 1.4 s (so the brand moment is actually seen) and never waits past
-/// 5 s for the session restore — a slow network must not trap the user
-/// on the splash. Navigation goes to `/` and the router's redirect
-/// sends a signed-out user to `/login`; if the restore lands after the
-/// 5 s cap, the router redirects to `/` when auth completes.
+/// ONE splash (fix round 2026-12-09, item 2 — Ibrahim: the splash
+/// showed TWICE, logo + background, then logo + slogan + waves):
+/// the native launch frame (@drawable/launch_background — the same
+/// gradient + the same white B at the same 180 dp size) and this
+/// screen's first frame are identical, and the logo here is STATIC —
+/// no fade-in, no scale, no movement. The ONLY motion on this screen
+/// is the background waves drifting gently ([BrandBackground]
+/// animateWaves). The slogan is static too, so the handoff from the
+/// native frame reads as one continuous splash, not a second one.
+///
+/// Timing: the screen never leaves before 2.5 s (the brand moment is
+/// actually seen — slightly longer than the old 1.4 s, per Ibrahim)
+/// and never waits past 5 s for the session restore — a slow network
+/// must not trap the user on the splash. Navigation goes to `/` and
+/// the router's redirect sends a signed-out user to `/login`; if the
+/// restore lands after the 5 s cap, the router redirects to `/` when
+/// auth completes.
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
 
   /// Minimum time on screen (the brand moment). Overridable in tests.
-  static const Duration minDisplay = Duration(milliseconds: 1400);
+  static const Duration minDisplay = Duration(milliseconds: 2500);
 
   /// Hard cap: navigate even if the session restore is still running.
   static const Duration maxWait = Duration(milliseconds: 5000);
@@ -36,13 +47,7 @@ class SplashScreen extends ConsumerStatefulWidget {
   ConsumerState<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends ConsumerState<SplashScreen>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _logoOpacity;
-  late final Animation<double> _logoScale;
-  late final Animation<double> _sloganOpacity;
-
+class _SplashScreenState extends ConsumerState<SplashScreen> {
   Timer? _minTimer;
   Timer? _maxTimer;
   bool _minElapsed = false;
@@ -51,31 +56,6 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   @override
   void initState() {
     super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 1200),
-      vsync: this,
-    );
-    // Logo fades + grows in over the first half; the slogan fades in
-    // during the second half, beneath it.
-    _logoOpacity = Tween<double>(begin: 0, end: 1).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.0, 0.55, curve: Curves.easeOut),
-      ),
-    );
-    _logoScale = Tween<double>(begin: 0.88, end: 1).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.0, 0.55, curve: Curves.easeOutCubic),
-      ),
-    );
-    _sloganOpacity = Tween<double>(begin: 0, end: 1).animate(
-      CurvedAnimation(
-        parent: _controller,
-        curve: const Interval(0.45, 1.0, curve: Curves.easeOut),
-      ),
-    );
-    _controller.forward();
     _minTimer = Timer(SplashScreen.minDisplay, () {
       _minElapsed = true;
       _maybeNavigate();
@@ -87,7 +67,6 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   void dispose() {
     _minTimer?.cancel();
     _maxTimer?.cancel();
-    _controller.dispose();
     super.dispose();
   }
 
@@ -129,50 +108,31 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       // login screen, and the native launch background's fallback).
       backgroundColor: BlablaXColors.brandDeepTop,
       body: BrandBackground(
+        // Only the waves move — the logo and slogan are static.
+        animateWaves: true,
         child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              AnimatedBuilder(
-                animation: _controller,
-                builder: (BuildContext context, Widget? child) {
-                  return Opacity(
-                    opacity: _logoOpacity.value,
-                    child: Transform.scale(
-                      scale: _logoScale.value,
-                      child: child,
-                    ),
-                  );
-                },
-                child: const DolphinLogo(
-                  key: Key('splash-logo'),
-                  size: 180,
-                  // Deep-blue surface in both themes: the white B.
-                  variant: BlablaXLogoVariant.dark,
-                ),
+              const DolphinLogo(
+                key: Key('splash-logo'),
+                size: 180,
+                // Deep-blue surface in both themes: the white B.
+                variant: BlablaXLogoVariant.dark,
               ),
               const SizedBox(height: BlablaXSpace.xl),
-              AnimatedBuilder(
-                animation: _controller,
-                builder: (BuildContext context, Widget? child) {
-                  return Opacity(
-                    opacity: _sloganOpacity.value,
-                    child: child,
-                  );
-                },
-                child: Text(
-                  l10n.splashSlogan,
-                  key: const Key('splash-slogan'),
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        // White text on the deep-blue splash: readable
-                        // in both themes (the slogan is NOT
-                        // theme-dependent here).
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.5,
-                      ),
-                ),
+              Text(
+                l10n.splashSlogan,
+                key: const Key('splash-slogan'),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      // White text on the deep-blue splash: readable
+                      // in both themes (the slogan is NOT
+                      // theme-dependent here).
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.5,
+                    ),
               ),
             ],
           ),

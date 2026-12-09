@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/notifications/push_notification_service.dart';
+import 'package:blablax/core/router/home_tab.dart';
 import 'package:blablax/core/router/route_observer.dart';
 import 'package:blablax/core/storage/composer_draft_store.dart';
 import 'package:blablax/core/storage/forwarded_message_store.dart';
@@ -84,6 +85,34 @@ TextEditingValue insertAiMention(TextEditingValue value) {
     text: inserted,
     selection: TextSelection.collapsed(offset: newOffset),
   );
+}
+
+/// Extracts the question from an "@AI ..." message for a private group
+/// answer (fix round, item 17): the "@AI" mention word is removed and
+/// the rest is the prompt. Returns null when there is no "@AI" mention
+/// (same word-start rule as [shouldShowAiMentionSuggestion]) or nothing
+/// is left after removing it — then the message sends normally. Pure,
+/// so it is unit-testable without pumping the screen.
+String? extractPrivateAiPrompt(String text) {
+  final String lower = text.toLowerCase();
+  int index = lower.indexOf('@ai');
+  while (index >= 0) {
+    final bool atWordStart = index == 0 ||
+        text[index - 1] == ' ' ||
+        text[index - 1] == '\n';
+    final int after = index + 3;
+    final bool atWordEnd = after >= text.length ||
+        ' \n?,!.'.contains(text[after]);
+    if (atWordStart && atWordEnd) {
+      final String prompt = (text.substring(0, index) +
+              text.substring(after))
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      return prompt.isEmpty ? null : prompt;
+    }
+    index = lower.indexOf('@ai', index + 1);
+  }
+  return null;
 }
 
 class ChatScreen extends ConsumerStatefulWidget {
@@ -164,18 +193,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// scrolled to.
   bool _jumpedToTarget = false;
 
-  /// Full-screen swim overlay (item 53): shown once when a dolphin
-  /// message is newly sent or arrives while this chat is open.
-  /// [_swimTrigger] decides (see [DolphinSwimTrigger]); [_swimKey]
-  /// re-keys the overlay so a second swim replays from the start.
-  final DolphinSwimTrigger _swimTrigger = DolphinSwimTrigger();
-  bool _swimVisible = false;
-  int _swimKey = 0;
-
-  void _onSwimDone() {
-    if (mounted) setState(() => _swimVisible = false);
-  }
-
   /// Ids of messages this device forwarded (item 58): the backend
   /// stores no forwarded flag, so the "Forwarded" label on a reloaded
   /// message comes from this local set (ForwardedMessageStore).
@@ -218,6 +235,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// Whether the "@AI" suggestion row shows above the composer
   /// (recomputed on every composer change — see [_onComposerChanged]).
   bool _showAiMentionSuggestion = false;
+
+  /// Private group @AI Q&A (fix round, item 17): question + answer
+  /// bubbles that exist ONLY on this device. They live in screen state
+  /// (never in the messages provider, never posted) and are merged
+  /// into the rendered list below the real messages.
+  List<Message> _privateAiQa = <Message>[];
+
+  /// True while a private group @AI answer is being fetched: the
+  /// composer shows a thin progress line instead of another send.
+  bool _privateAiLoading = false;
+
+  /// Whether the open-at-last-message jump (fix round, item 11)
+  /// already ran for this screen instance. Once only: the list rebuilds
+  /// on every realtime event, and re-jumping would yank the user away
+  /// from where they scrolled to.
+  bool _jumpedToBottomOnOpen = false;
+
+  /// A citation/quote jump whose target message is not rendered yet
+  /// (older than the loaded page): older pages keep loading until it
+  /// appears, then the jump runs. Null when no jump is pending.
+  String? _pendingJumpId;
+
+  /// Safety-net timer for the missed room-join race (fix round,
+  /// item 8): re-opens the conversation a few seconds after open so a
+  /// room that never joined (socket connected before the realtime
+  /// service attached its listener) still joins. Cancelled on dispose.
+  Timer? _roomJoinCheckTimer;
 
   /// In-chat search (item 44 header): true while the header shows the
   /// search field; [_searchQuery] filters the loaded messages
@@ -264,6 +308,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     unawaited(_restoreDraft());
     // Forwarded-message ids for the "Forwarded" label (item 58).
     unawaited(_loadForwardedIds());
+    // Room-join safety net (fix round, item 8): if the socket
+    // connected before the realtime service attached its connection
+    // listener, the join never fires and no live message arrives until
+    // the chat is reopened. Re-opening here is idempotent when the
+    // room is already joined. The real fix belongs in realtime_chat.dart
+    // (see the fix-round report); this only narrows the window.
+    _roomJoinCheckTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      if (_realtimeChat.joinedConversationId != _conversationId) {
+        unawaited(
+          _realtimeChat.openConversation(
+            _conversationId,
+            currentUserId: _realtimeUserId,
+          ),
+        );
+      }
+    });
   }
 
   @override
@@ -290,6 +351,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         _conversationId,
         currentUserId: _realtimeUserId,
       ),
+    );
+    // A message that arrived while this chat was covered must render
+    // when the user comes back — the room re-join alone does not
+    // refetch (fix round, item 8). Skipped while one of my own
+    // messages is still sending: a silent refresh would drop the
+    // optimistic bubble before the server confirms it.
+    _refreshSilentlyIfSettled();
+  }
+
+  /// Silent refetch of this conversation's messages, unless one of my
+  /// own messages is still in flight (its optimistic bubble would be
+  /// dropped by the refetch before the server confirms it).
+  void _refreshSilentlyIfSettled() {
+    final List<Message> current =
+        ref.read(messagesProvider(_conversationId)).valueOrNull ??
+            <Message>[];
+    if (current.any((Message m) => m.status == MessageStatus.sending)) {
+      return;
+    }
+    unawaited(
+      ref.read(messagesProvider(_conversationId).notifier).refreshSilently(),
     );
   }
 
@@ -394,6 +476,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             currentUserId: _realtimeUserId,
           ),
         );
+        // Foregrounding after backgrounding: a message that arrived
+        // while the app was backgrounded must render (fix round,
+        // item 8) — the room re-join alone does not refetch.
+        _refreshSilentlyIfSettled();
       case AppLifecycleState.inactive:
         break;
     }
@@ -463,6 +549,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   void dispose() {
     routeObserver.unsubscribe(this);
     WidgetsBinding.instance.removeObserver(this);
+    _roomJoinCheckTimer?.cancel();
     _scrollController.removeListener(_onListScrolled);
     _messageController.removeListener(_onComposerChanged);
     _composerFocusNode.removeListener(_onComposerFocusChanged);
@@ -544,6 +631,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final String currentUserId = ref.read(authProvider).user?.id ?? '';
     final Message? editing = _editingMessage;
     final Message? replyTo = _replyTo;
+    // Private group @AI (fix round, item 17): in a GROUP, an "@AI ..."
+    // message is intercepted — it is answered privately (local-only)
+    // instead of being posted for the whole group to see. DMs and the
+    // AI chat keep the normal mention flow; an edit never triggers it.
+    final String? privatePrompt = editing == null
+        ? _privateAiPromptFor(text)
+        : null;
     _realtimeChat.sendTyping(_conversationId, false);
     _messageController.clear();
     // Sent: the draft is gone (a blank save removes the stored key)
@@ -567,6 +661,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         await ref
             .read(messagesProvider(_conversationId).notifier)
             .editMessage(messageId: editing.id, text: text);
+      } else if (privatePrompt != null) {
+        await _askAiPrivately(privatePrompt);
       } else {
         await ref
             .read(messagesProvider(_conversationId).notifier)
@@ -580,21 +676,81 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     }
   }
 
-  /// Sends the dolphin quick-reaction (item 42): a real `dolphin`
-  /// message via [ChatNotifier.sendDolphin]. The composer is empty by
-  /// definition here (the button only shows while it is), so there is
-  /// no draft to clear.
-  Future<void> _sendDolphin() async {
+  /// Returns the private-AI prompt for [text], or null when the
+  /// message must send normally: only GROUP conversations intercept
+  /// "@AI ..." (see [extractPrivateAiPrompt]); DMs keep the normal
+  /// mention flow, where the question + answer are real messages.
+  String? _privateAiPromptFor(String text) {
+    final Conversation? conversation =
+        ref.read(conversationsProvider).valueOrNull?.where(
+              (Conversation c) => c.id == _conversationId,
+            ).firstOrNull;
+    if (conversation == null || !conversation.isGroup) return null;
+    return extractPrivateAiPrompt(text);
+  }
+
+  /// Asks the AI privately in a group (fix round, item 17): the
+  /// question appears as a local-only bubble, then the answer (with
+  /// its citations) as a local-only AI bubble. Neither is ever posted
+  /// to the server, so nobody else in the group sees either. On
+  /// failure the question bubble is removed again — no half Q&A is
+  /// left behind — and the error is reported honestly.
+  Future<void> _askAiPrivately(String prompt) async {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final String currentUserId = ref.read(authProvider).user?.id ?? '';
+    final String stamp = DateTime.now().microsecondsSinceEpoch.toString();
+    final Message question = Message(
+      id: 'local-qa-q-$stamp',
+      conversationId: _conversationId,
+      senderId: currentUserId,
+      type: MessageType.text,
+      text: prompt,
+      createdAt: DateTime.now(),
+      status: MessageStatus.sent,
+      localOnly: true,
+    );
+    setState(() {
+      _privateAiQa = <Message>[..._privateAiQa, question];
+      _privateAiLoading = true;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
     try {
-      await ref
+      final PrivateAiAnswer answer = await ref
           .read(messagesProvider(_conversationId).notifier)
-          .sendDolphin(senderId: currentUserId);
+          .askAiPrivate(prompt);
+      if (!mounted) return;
+      final Message reply = Message(
+        id: 'local-qa-a-$stamp',
+        conversationId: _conversationId,
+        senderId: 'ai@blablax.local',
+        type: MessageType.text,
+        text: answer.reply,
+        createdAt: DateTime.now(),
+        status: MessageStatus.sent,
+        isAiReply: true,
+        citations: answer.citations,
+        localOnly: true,
+      );
+      setState(() {
+        _privateAiQa = <Message>[..._privateAiQa, reply];
+        _privateAiLoading = false;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
     } on AppException catch (e) {
       if (!mounted) return;
+      setState(() {
+        _privateAiQa =
+            _privateAiQa.where((Message m) => m.id != question.id).toList();
+        _privateAiLoading = false;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Dolphin failed to send: ${e.message}')),
+        SnackBar(
+          content: Text(
+            e.code == 'ask_ai_unavailable'
+                ? l10n.chat_askAiPrivateUnavailable
+                : l10n.chat_askAiPrivateFailed,
+          ),
+        ),
       );
     }
   }
@@ -1120,9 +1276,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   }
 
   /// Scrolls/jumps to the quoted original message in the list.
+  /// When the target is not rendered yet (older than the loaded page,
+  /// e.g. an @AI citation pointing at an old message), the jump is
+  /// parked in [_pendingJumpId] and older pages keep loading until it
+  /// appears — the data branch below then runs the jump. Same
+  /// mechanism as the Starred-hub deep link.
   void _jumpToMessage(String messageId) {
     final BuildContext? targetContext = _messageKeys[messageId]?.currentContext;
-    if (targetContext == null) return;
+    if (targetContext == null) {
+      _pendingJumpId = messageId;
+      final ChatNotifier notifier =
+          ref.read(messagesProvider(_conversationId).notifier);
+      if (notifier.hasMoreOlder && !notifier.isLoadingOlder) {
+        unawaited(notifier.loadOlderMessages());
+      }
+      return;
+    }
     Scrollable.ensureVisible(
       targetContext,
       duration: const Duration(milliseconds: 300),
@@ -1236,22 +1405,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
             (_) => _scrollToBottomIfNear(),
           );
         }
-        // A dolphin was just sent or just arrived while this chat is
-        // open: play the full-screen swim once (item 53). The initial
-        // load and pagination never trigger — see [DolphinSwimTrigger].
-        if (_swimTrigger.shouldSwim(
-          previous: previous?.valueOrNull,
-          current: next.valueOrNull ?? <Message>[],
-        )) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              setState(() {
-                _swimVisible = true;
-                _swimKey++;
-              });
-            }
-          });
-        }
       },
     );
     final AsyncValue<List<Conversation>> conversationsAsync =
@@ -1341,11 +1494,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         backgroundColor: isDark ? BlablaXColors.chatBackgroundDark : null,
         // Nav restructure (note 18/19): the bottom nav used to vanish
         // inside a chat. It stays here — the same 6 tabs as the home
-        // shell, tapping one goes back to that tab. The selected tab
-        // is Chats for a DM and Groups for a group chat.
+        // shell, tapping one goes DIRECTLY to that tab. The shared
+        // tab notifier switches the shell's tab first (fix round
+        // 2026-12-09, item 12 — `go('/?tab=$i')` alone re-used the
+        // shell route under the chat with its previous tab, so the
+        // user landed back on the Chats list instead of the tapped
+        // tab); the `go` then only pops the chat back to the shell,
+        // which already shows the tapped tab. The selected tab is
+        // Chats for a DM and Groups for a group chat.
         bottomNavigationBar: NavigationBar(
           selectedIndex: conversation?.isGroup ?? false ? 1 : 0,
-          onDestinationSelected: (int i) => context.go('/?tab=$i'),
+          onDestinationSelected: (int i) {
+            homeTabNotifier.value = i;
+            context.go('/?tab=$i');
+          },
           destinations: <NavigationDestination>[
             NavigationDestination(
               icon: const Icon(Icons.chat_bubble_outline_rounded),
@@ -1439,7 +1601,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
-                          const DolphinSwim(size: 72),
+                          const CircularProgressIndicator(),
                           const SizedBox(height: BlablaXSpace.lg),
                           Text(l10n.loading),
                         ],
@@ -1468,13 +1630,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                           subtitle: l10n.emptyMessagesHint,
                         );
                       }
+                      // Private group @AI Q&A (fix round, item 17):
+                      // local-only bubbles live in screen state, never
+                      // in the provider list — merged here for display
+                      // only, so a refresh can never wipe them and they
+                      // can never leak to the server. They sit at the
+                      // newest end, after the real messages.
+                      final List<Message> allMessages =
+                          <Message>[...messages, ..._privateAiQa];
                       // In-chat search: filter the loaded messages by text
                       // (case-insensitive). A dolphin has no text, so it
                       // never matches — the same rule as the backend search.
                       final String query = _searchQuery.trim().toLowerCase();
                       final List<Message> visible = query.isEmpty
-                          ? messages
-                          : messages
+                          ? allMessages
+                          : allMessages
                               .where(
                                 (Message m) => (m.text ?? '')
                                     .toLowerCase()
@@ -1519,6 +1689,47 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                         } else if (!notifier.hasMoreOlder) {
                           _jumpedToTarget = true;
                         }
+                      }
+                      // Citation / quote jump to an older message (fix
+                      // round, item 16): same paging as the deep link
+                      // above — keep loading until the target appears,
+                      // then jump; give up when history runs out.
+                      final String? pendingJumpId = _pendingJumpId;
+                      if (pendingJumpId != null &&
+                          messages.any(
+                              (Message m) => m.id == pendingJumpId)) {
+                        _pendingJumpId = null;
+                        WidgetsBinding.instance.addPostFrameCallback(
+                          (_) => _jumpToMessage(pendingJumpId),
+                        );
+                      } else if (pendingJumpId != null) {
+                        final notifier = ref.read(
+                          messagesProvider(_conversationId).notifier,
+                        );
+                        if (notifier.hasMoreOlder && !notifier.isLoadingOlder) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) {
+                              unawaited(notifier.loadOlderMessages());
+                            }
+                          });
+                        } else if (!notifier.hasMoreOlder) {
+                          _pendingJumpId = null;
+                        }
+                      }
+                      // Open at the LAST message (fix round, item 11):
+                      // on the first data load, jump to the newest
+                      // message once (unless a deep link is jumping
+                      // elsewhere). The reversed list normally anchors
+                      // there already; this guarantees it even when the
+                      // first frame laid out before the data arrived.
+                      if (!_jumpedToBottomOnOpen &&
+                          targetMessageId == null &&
+                          pendingJumpId == null &&
+                          messages.isNotEmpty) {
+                        _jumpedToBottomOnOpen = true;
+                        WidgetsBinding.instance.addPostFrameCallback(
+                          (_) => _scrollToBottom(),
+                        );
                       }
                       // Newest at the bottom: the list is reversed so the input
                       // bar stays anchored and new messages appear above it.
@@ -1572,25 +1783,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                             ),
                             message: message,
                             isMine: isMine,
-                            // Item 62: tapping a dolphin history chip
-                            // replays the full-screen swim (the dolphin
-                            // is animation-only — the list holds no
-                            // static image). Re-keying restarts the
-                            // one-shot overlay even mid-swim.
-                            onTapDolphin: message.type == MessageType.dolphin
-                                ? () {
-                                    if (!mounted) return;
-                                    setState(() {
-                                      _swimVisible = true;
-                                      _swimKey++;
-                                    });
-                                  }
-                                : null,
                             onLongPress: () =>
                                 _showMessageActions(message, isMine),
                             onToggleReaction: (String emoji) =>
                                 _toggleReaction(message, emoji),
                             onQuoteTap: _jumpToMessage,
+                            // @AI citations (fix round, item 16): a
+                            // "Source" chip under an AI reply scrolls to
+                            // the source message (paging older history
+                            // when it is not loaded yet — see
+                            // [_jumpToMessage]).
+                            onCitationTap: _jumpToMessage,
                             replySenderName: replySenderName,
                             onRetry: message.status == MessageStatus.failed
                                 ? () {
@@ -1663,6 +1866,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       ],
                     ),
                   ),
+                // Private group @AI answer in flight (fix round,
+                // item 17): a thin progress line above the composer
+                // while the (local-only) answer is fetched.
+                if (_privateAiLoading)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      BlablaXSpace.md,
+                      BlablaXSpace.xs,
+                      BlablaXSpace.md,
+                      0,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        const Expanded(
+                          child: LinearProgressIndicator(),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          l10n.chat_askAiPrivateThinking,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
                 if (_editingMessage != null || _replyTo != null)
                   _ComposerPreview(
                     label: _editingMessage != null ? l10n.edit : l10n.reply,
@@ -1713,11 +1940,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                     onToggleEmoji: _toggleEmojiPicker,
                     emojiPickerOpen: _emojiPickerVisible,
                     onSend: _send,
-                    // While editing a message the button must stay Send
-                    // (confirming the edit); otherwise an empty composer
-                    // shows the dolphin quick-reaction instead.
-                    onSendDolphin:
-                        _editingMessage == null ? _sendDolphin : null,
                     onAttach: _attach,
                     onToggleRecording: _toggleRecording,
                   ),
@@ -1730,16 +1952,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   ),
               ],
             ),
-            // Full-screen swimming dolphin (item 53): over the whole
-            // chat, pointer-transparent, one-shot — the overlay removes
-            // itself via [_onSwimDone] when the swim finishes.
-            if (_swimVisible)
-              Positioned.fill(
-                child: SwimmingDolphinOverlay(
-                  key: ValueKey<int>(_swimKey),
-                  onDone: _onSwimDone,
-                ),
-              ),
           ],
         ),
       ),
@@ -1847,7 +2059,17 @@ class _ChatHeader extends StatelessWidget {
                           style: Theme.of(context)
                               .textTheme
                               .titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700),
+                              ?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                // Explicit theme colour (fix round
+                                // 2026-12-09, item 5): the chat/group
+                                // name must stay readable in light
+                                // mode — never inherit a colour from
+                                // an ancestor (bug 51 pattern).
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurface,
+                              ),
                         ),
                         if (subtitle != null)
                           Text(
@@ -2047,10 +2269,11 @@ class _AiMentionSuggestionRow extends StatelessWidget {
 /// of the pill: a blue "+" (the attach entry point). CENTER: the text
 /// field (placeholder `l10n.typeMessage` — "اكتب رسالة..." in Arabic).
 /// RIGHT end, INSIDE the same pill: a blue paperclip (attach, same
-/// honest action as "+"), a blue mic (record / stop), and the shared
-/// dolphin/send slot at the far right — the dolphin quick-reaction
-/// (item 42) while the field is empty, the gradient send arrow while
-/// there is text. The inner [Row] lays out left-to-right explicitly so
+/// honest action as "+"), a blue mic (record / stop), and the send
+/// button at the far right — the gradient send arrow (fix round
+/// 2026-12-09, item 4: the dolphin quick-reaction button that used
+/// to sit here while the field was empty is gone; Send is always
+/// shown). The inner [Row] lays out left-to-right explicitly so
 /// the mockup's order holds in every locale (an Arabic RTL ambient
 /// would otherwise mirror + to the right); the text field keeps its
 /// own per-content direction.
@@ -2065,6 +2288,12 @@ class _AiMentionSuggestionRow extends StatelessWidget {
 /// at every height with [Clip.antiAlias] — a height-growing stadium
 /// radius made the text block's corners sit at a different distance
 /// from the edge at every height as the text grew.
+///
+/// While recording (fix round, item 13) the pill collapses to a
+/// compact one-line recording box (red dot + timer + Stop) instead of
+/// the full two-line composer — it stays small and only the review bar
+/// after stopping (and a transcript, once "Show text" is tapped)
+/// enlarges anything.
 class _InputBar extends StatefulWidget {
   const _InputBar({
     required this.controller,
@@ -2074,7 +2303,6 @@ class _InputBar extends StatefulWidget {
     required this.onToggleEmoji,
     required this.emojiPickerOpen,
     required this.onSend,
-    required this.onSendDolphin,
     required this.onAttach,
     required this.onToggleRecording,
   });
@@ -2095,11 +2323,6 @@ class _InputBar extends StatefulWidget {
   final bool emojiPickerOpen;
 
   final VoidCallback onSend;
-
-  /// Dolphin quick-reaction (item 42): shown instead of Send while
-  /// the field is empty. Null while editing a message (the button
-  /// must stay Send to confirm the edit).
-  final VoidCallback? onSendDolphin;
 
   /// Attach action, shared by the "+" and the paperclip (both invoke
   /// the same honest attach action — no dead buttons).
@@ -2125,21 +2348,75 @@ class _InputBarState extends State<_InputBar> {
 
   void _onTextChanged() => setState(() {});
 
-  String get _recordLabel {
-    final int minutes = widget.recordSeconds ~/ 60;
-    final int seconds = widget.recordSeconds % 60;
-    return 'Recording $minutes:${seconds.toString().padLeft(2, '0')} — tap stop to review';
-  }
-
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     final AppLocalizations l10n = AppLocalizations.of(context);
-    // Empty composer (and not recording, not editing) shows the
-    // dolphin quick-reaction instead of Send; any text shows Send.
-    final bool showDolphin = widget.controller.text.trim().isEmpty &&
-        !widget.isRecording &&
-        widget.onSendDolphin != null;
+    if (widget.isRecording) {
+      // Compact recording box (fix round, item 13): while recording
+      // the composer collapses to ONE line — a red dot, the timer,
+      // and Stop. The two-line text field, attach, emoji and send stay
+      // hidden until recording stops; the review bar (VoiceReviewBar)
+      // is what enlarges after stopping, and a transcript only enlarges
+      // a voice bubble when "Show text" is tapped.
+      final int minutes = widget.recordSeconds ~/ 60;
+      final int seconds = widget.recordSeconds % 60;
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            BlablaXSpace.xs,
+            BlablaXSpace.xs,
+            BlablaXSpace.xs,
+            BlablaXSpace.sm,
+          ),
+          child: Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: (isDark
+                      ? BlablaXColors.surfaceElevatedDark
+                      : BlablaXColors.surfaceLight)
+                  .withOpacity(0.9),
+              borderRadius: BlablaXRadius.composerRadius,
+              border: Border.all(
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
+              boxShadow: BlablaXShadows.card(isDark: isDark),
+            ),
+            child: Row(
+              textDirection: TextDirection.ltr,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.only(left: BlablaXSpace.md),
+                  child: Icon(
+                    Icons.fiber_manual_record,
+                    size: 12,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+                const SizedBox(width: BlablaXSpace.sm),
+                Expanded(
+                  child: Text(
+                    '$minutes:${seconds.toString().padLeft(2, '0')} · ${l10n.chat_recordingTapToStop}',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                _ComposerIconButton(
+                  icon: Icons.stop,
+                  tooltip: 'Stop recording',
+                  color: Theme.of(context).colorScheme.error,
+                  onPressed: widget.onToggleRecording,
+                ),
+                const SizedBox(width: BlablaXSpace.xs),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
@@ -2164,7 +2441,7 @@ class _InputBarState extends State<_InputBar> {
             boxShadow: BlablaXShadows.card(isDark: isDark),
           ),
           // Explicit left-to-right order: "+" at the left end,
-          // paperclip / mic / dolphin-or-send at the right end, in
+          // paperclip / mic / send at the right end, in
           // every locale. (The text field keeps its own direction —
           // see its textDirection below — this only fixes the button
           // order, which an RTL ambient would otherwise mirror.)
@@ -2200,8 +2477,7 @@ class _InputBarState extends State<_InputBar> {
                   textInputAction: TextInputAction.newline,
                   textAlignVertical: TextAlignVertical.center,
                   decoration: InputDecoration(
-                    hintText:
-                        widget.isRecording ? _recordLabel : l10n.typeMessage,
+                    hintText: l10n.typeMessage,
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
                     focusedBorder: InputBorder.none,
@@ -2242,26 +2518,20 @@ class _InputBarState extends State<_InputBar> {
                 onPressed: widget.onToggleRecording,
               ),
               // The action button lives INSIDE the pill at its far
-              // right end: the dolphin quick-reaction while the
-              // field is empty, the gradient send arrow while
-              // there is text.
+              // right end: the gradient send arrow (fix round
+              // 2026-12-09, item 4 — the dolphin quick-reaction that
+              // used to show while the field was empty is gone).
               Padding(
                 padding: const EdgeInsets.only(
                   right: BlablaXSpace.sm,
                   bottom: BlablaXSpace.xs,
                   top: BlablaXSpace.xs,
                 ),
-                child: showDolphin
-                    ? DolphinButton(
-                        size: 44,
-                        tooltip: l10n.dolphinSend,
-                        onPressed: widget.onSendDolphin!,
-                      )
-                    : BubbleMarkButton(
-                        size: 44,
-                        tooltip: l10n.send,
-                        onPressed: widget.onSend,
-                      ),
+                child: BubbleMarkButton(
+                  size: 44,
+                  tooltip: l10n.send,
+                  onPressed: widget.onSend,
+                ),
               ),
             ],
           ),

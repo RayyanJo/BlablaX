@@ -395,6 +395,55 @@ String? pushMessageId(Map<String, dynamic> data) {
   return null;
 }
 
+/// Android notification group key for one conversation (fix round,
+/// 2026-12-09): all background system notifications for the same
+/// conversation must share this key so the tray bundles them under
+/// one per-conversation group (WhatsApp model: one collapsed entry
+/// per chat, tap opens that chat).
+///
+/// IMPLEMENTATION STATUS — read before assuming grouping works:
+/// the group key is defined here, but the app CANNOT apply it today,
+/// and this helper alone does not group anything:
+///
+/// - The backend sends FCM `notification` messages with no `android`
+///   config at all (backend/src/notifications/fcm.provider.ts sends
+///   only `{token, notification: {title, body}, data}` — no
+///   `channelId`, no `tag`, no group). When the app is backgrounded
+///   the OS displays such a message itself; the app never gets a
+///   chance to set a group on it, and the background handler
+///   ([firebaseMessagingBackgroundHandler]) cannot regroup a
+///   notification the OS already posted.
+/// - The FCM Admin SDK's `AndroidNotification` has no group field
+///   (only `tag`, which *replaces* rather than bundles, and
+///   `channelId`). Real Android grouping needs the client to build
+///   the notification itself (`NotificationCompat.setGroup` + a group
+///   summary), which needs data-only messages plus a local
+///   notifications plugin — both are backend / dependency changes
+///   outside this round (the backend is read-only here, and no
+///   `flutter_local_notifications` dependency exists).
+///
+/// What this helper IS for: the exact contract for that follow-up.
+/// When the backend switches message pushes to data-only (or adds
+/// the Android config), the group key for a conversation is
+/// `pushNotificationGroupKey(conversationId)` — same value the
+/// client-side display path must use — and the tap destination is
+/// already wired ([handleNotificationTap] routes to the conversation
+/// from `data.conversationId`). Pure so it can be unit-tested.
+///
+/// Verified in this round (read-only, backend untouched):
+/// - the sender is never pushed: `notifyNewMessage` skips
+///   `recipientId == senderId` (notifications.service.ts), so no
+///   sound/notification ever fires for the user's own messages;
+/// - silent in the open chat: [shouldSuppressForegroundPush] already
+///   suppresses the foreground banner for the open conversation, and
+///   the server stops treating the user as "viewing" a conversation
+///   once the app backgrounds (the socket room is left), so the
+///   system notification is the only signal then;
+/// - the top heads-up banner for other chats in the foreground is
+///   unchanged ([showForegroundMessage]).
+String pushNotificationGroupKey(String conversationId) =>
+    'blablax_chat_$conversationId';
+
 /// True when a foreground push for [conversationId] must NOT be shown
 /// because that conversation is already open on screen — the message
 /// itself appears live there. A push with no conversation id is never

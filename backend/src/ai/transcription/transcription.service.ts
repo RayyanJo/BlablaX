@@ -18,9 +18,11 @@
  *
  * Honest limits:
  *   - No key → a clear 502 naming GROQ_API_KEY. Never a fake transcript.
- *   - Per-user daily cap (env AI_TRANSCRIBE_DAILY_LIMIT, default 20),
+ *   - Per-user daily cap (env AI_TRANSCRIBE_DAILY_LIMIT, default 100),
  *     in-memory, lost on restart — same honesty as the other free-tier
- *     caps in this codebase.
+ *     caps in this codebase. Raised from 20 on 2026-12-09: Ibrahim hit
+ *     the 20/day cap in normal use. The cap is OUR OWN backend default,
+ *     not Groq's limit (Groq Whisper's free tier allows far more).
  *   - The dialect tag is a hint, not a model switch: Whisper gets the
  *     base ISO language (`ar` / `en`); see transcription-locales.ts.
  *   - MSA conversion is an optional post-step through the AI gateway
@@ -40,7 +42,7 @@ import { resolveTranscriptionLocale, type TranscriptionLocale } from './transcri
 export const WHISPER_MODEL = 'whisper-large-v3-turbo';
 export const WHISPER_BASE_URL = 'https://api.groq.com/openai/v1';
 export const TRANSCRIBE_MAX_AUDIO_BYTES = 25 * 1024 * 1024; // Groq audio limit
-export const TRANSCRIBE_DAILY_LIMIT_DEFAULT = 20;
+export const TRANSCRIBE_DAILY_LIMIT_DEFAULT = 100;
 
 export type TranscriptOutputStyle = 'verbatim' | 'msa';
 
@@ -107,9 +109,20 @@ export const LOW_CONFIDENCE_AVG_LOGPROB = -0.75;
 
 export class TranscriptionDailyCapExceededError extends Error {
   readonly status = 429;
+  /** The daily limit, how many were used, and how many remain (0 at throw time). */
+  readonly limit: number;
+  readonly used: number;
+  readonly remaining: number;
   constructor(limit: number, used: number) {
-    super(`Daily transcription limit reached (${used}/${limit} today). Try again tomorrow.`);
+    // Honest Arabic message (2026-12-09: Ibrahim hit the old 20/day
+    // cap and only saw a generic "daily limit finished"): it names
+    // the daily limit and the count used, so the user knows exactly
+    // where they stand instead of guessing.
+    super(`وصلت إلى الحد اليومي للنسخ الصوتي (${used}/${limit} رسالة صوتية اليوم). حاول مجدداً غداً.`);
     this.name = 'TranscriptionDailyCapExceededError';
+    this.limit = limit;
+    this.used = used;
+    this.remaining = Math.max(limit - used, 0);
   }
 }
 

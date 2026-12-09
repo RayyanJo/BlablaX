@@ -131,6 +131,66 @@ abstract class AppLocalizations {
   /// **'Bio must be 500 characters or fewer'**
   String get bioTooLong;
 
+  /// No description provided for @block_blockFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not block this user. Please try again.'**
+  String get block_blockFailed;
+
+  /// No description provided for @block_blockUser.
+  ///
+  /// In en, this message translates to:
+  /// **'Block'**
+  String get block_blockUser;
+
+  /// No description provided for @block_blockedUsers.
+  ///
+  /// In en, this message translates to:
+  /// **'Blocked users'**
+  String get block_blockedUsers;
+
+  /// No description provided for @block_confirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Block this user? They won\'t be able to send you messages.'**
+  String get block_confirm;
+
+  /// No description provided for @block_empty.
+  ///
+  /// In en, this message translates to:
+  /// **'No blocked users yet'**
+  String get block_empty;
+
+  /// No description provided for @block_listNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Users you blocked from this device.'**
+  String get block_listNote;
+
+  /// No description provided for @block_searchEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No users found'**
+  String get block_searchEmpty;
+
+  /// No description provided for @block_searchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by name or email'**
+  String get block_searchHint;
+
+  /// No description provided for @block_unblockUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Unblocking isn\'t available yet — the server doesn\'t offer an unblock option.'**
+  String get block_unblockUnavailable;
+
+  /// No description provided for @block_userBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'User blocked'**
+  String get block_userBlocked;
+
   /// No description provided for @blockedUsersNotAvailable.
   ///
   /// In en, this message translates to:
@@ -142,6 +202,102 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Change photo'**
   String get changePhoto;
+
+  /// No description provided for @chat_askAiPrivateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t get a private AI answer. Please try again.'**
+  String get chat_askAiPrivateFailed;
+
+  /// No description provided for @chat_askAiPrivateThinking.
+  ///
+  /// In en, this message translates to:
+  /// **'Asking AI privately…'**
+  String get chat_askAiPrivateThinking;
+
+  /// No description provided for @chat_askAiPrivateUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Private AI answers aren\'t available yet — please try again later.'**
+  String get chat_askAiPrivateUnavailable;
+
+  /// No description provided for @chat_conversationDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Conversation deleted'**
+  String get chat_conversationDeleted;
+
+  /// No description provided for @chat_deleteConversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete conversation'**
+  String get chat_deleteConversation;
+
+  /// No description provided for @chat_deleteConversationConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this conversation? It will be removed from your chats.'**
+  String get chat_deleteConversationConfirm;
+
+  /// No description provided for @chat_fallbackTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Chat'**
+  String get chat_fallbackTitle;
+
+  /// No description provided for @chat_groupFallbackTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Group'**
+  String get chat_groupFallbackTitle;
+
+  /// No description provided for @chat_leftGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'You left the group'**
+  String get chat_leftGroup;
+
+  /// No description provided for @chat_leaveGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave group'**
+  String get chat_leaveGroup;
+
+  /// No description provided for @chat_leaveGroupConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Leave this group? You will stop receiving its messages.'**
+  String get chat_leaveGroupConfirm;
+
+  /// No description provided for @chat_onlyYouCanSee.
+  ///
+  /// In en, this message translates to:
+  /// **'Only you can see this'**
+  String get chat_onlyYouCanSee;
+
+  /// No description provided for @chat_pin.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin'**
+  String get chat_pin;
+
+  /// No description provided for @chat_recordingTapToStop.
+  ///
+  /// In en, this message translates to:
+  /// **'Recording — tap stop'**
+  String get chat_recordingTapToStop;
+
+  /// No description provided for @chat_source.
+  ///
+  /// In en, this message translates to:
+  /// **'Source'**
+  String get chat_source;
+
+  /// No description provided for @chat_unpin.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin'**
+  String get chat_unpin;
 
   /// No description provided for @displayName.
   ///
@@ -358,6 +514,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Language'**
   String get language;
+
+  /// No description provided for @lang_chooseLanguage.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose your language'**
+  String get lang_chooseLanguage;
+
+  /// No description provided for @lang_chooseLanguageHint.
+  ///
+  /// In en, this message translates to:
+  /// **'You can change this later in Settings.'**
+  String get lang_chooseLanguageHint;
+
+  /// No description provided for @lang_continue.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue'**
+  String get lang_continue;
 
   /// No description provided for @lightMode.
   ///
@@ -1036,6 +1210,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not read that code. Try again.'**
   String get qrScanFailed;
+
+  /// No description provided for @qrPickFromGallery.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose from gallery'**
+  String get qrPickFromGallery;
+
+  /// No description provided for @qrNoCodeInImage.
+  ///
+  /// In en, this message translates to:
+  /// **'No QR code found in that image. Try another photo.'**
+  String get qrNoCodeInImage;
 
   /// No description provided for @startChat.
   ///

@@ -29,26 +29,41 @@ import '../../features/groups/presentation/screens/groups_screen.dart';
 import '../../features/contacts/presentation/screens/contacts_screen.dart';
 import '../../features/my_blablax/presentation/screens/my_blablax_screen.dart';
 import '../../features/settings/presentation/screens/active_sessions_screen.dart';
+import '../../features/settings/presentation/screens/blocked_users_screen.dart';
+import '../../features/settings/presentation/screens/language_choice_screen.dart';
 import '../../features/settings/presentation/screens/profile_screen.dart';
 import '../../features/settings/presentation/screens/settings_screen.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 
 import 'auth_state.dart';
+import 'home_tab.dart';
 import 'route_observer.dart';
 
-const _publicRoutes = ['/login', '/register', '/2fa', '/splash'];
+const _publicRoutes = ['/login', '/register', '/2fa', '/splash', '/language-choice'];
 
 final GoRouter appRouter = GoRouter(
   initialLocation: '/splash',
   refreshListenable: authState,
   observers: <NavigatorObserver>[routeObserver],
-  redirect: (context, state) {
+  redirect: (context, state) async {
     final isAuthenticated = authState.value;
     final location = state.matchedLocation;
     final isPublic = _publicRoutes.contains(location);
     if (!isAuthenticated && !isPublic) return '/login';
-    if (isAuthenticated && (location == '/login' || location == '/register')) {
+    if (isAuthenticated &&
+        (location == '/login' ||
+            location == '/register' ||
+            location == '/language-choice')) {
       return '/';
+    }
+    // First start (fix round, item 22): a signed-out user who never
+    // picked an app language sees the language-choice screen before
+    // login. Async only on this path — SharedPreferences is cached
+    // in-memory after the first read, so this costs one cheap lookup.
+    if (!isAuthenticated &&
+        location == '/login' &&
+        !await hasSavedLocaleChoice()) {
+      return '/language-choice';
     }
     return null;
   },
@@ -97,6 +112,14 @@ final GoRouter appRouter = GoRouter(
     GoRoute(
       path: '/profile',
       builder: (context, state) => const ProfileScreen(),
+    ),
+    GoRoute(
+      path: '/language-choice',
+      builder: (context, state) => const LanguageChoiceScreen(),
+    ),
+    GoRoute(
+      path: '/settings/blocked-users',
+      builder: (context, state) => const BlockedUsersScreen(),
     ),
     GoRoute(
       path: '/settings/sessions',
@@ -211,6 +234,55 @@ class _HomeScreenState extends State<HomeScreen> {
   late int _index = widget.initialTab;
 
   @override
+  void initState() {
+    super.initState();
+    // The shell's tab is shared state (see home_tab.dart): a fresh
+    // shell takes its tab from the route (`?tab=`), and the notifier
+    // is kept in sync so any screen can switch the tab directly.
+    // Set the value BEFORE adding the listener, so this widget's own
+    // listener does not fire for its initial value.
+    homeTabNotifier.value = widget.initialTab;
+    homeTabNotifier.addListener(_onTabChanged);
+  }
+
+  /// A tab switch requested from outside the shell (the chat screen's
+  /// bottom nav): switch immediately, without waiting for a route.
+  void _onTabChanged() {
+    if (!mounted) return;
+    final int tab = homeTabNotifier.value.clamp(0, 5);
+    if (_index != tab) {
+      setState(() => _index = tab);
+    }
+  }
+
+  @override
+  void didUpdateWidget(HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The router re-used this shell for a new `?tab=` location: the
+    // new initial tab wins. (The notifier listener then mirrors it
+    // into _index; assigning _index first keeps the listener quiet.)
+    if (widget.initialTab != oldWidget.initialTab) {
+      _index = widget.initialTab;
+      homeTabNotifier.value = widget.initialTab;
+    }
+  }
+
+  @override
+  void dispose() {
+    homeTabNotifier.removeListener(_onTabChanged);
+    super.dispose();
+  }
+
+  /// A tab tap inside the shell: switch directly (no route involved
+  /// — the shell IS the destination) and keep the shared tab in sync.
+  void _selectTab(int i) {
+    homeTabNotifier.value = i;
+    if (_index != i) {
+      setState(() => _index = i);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context);
     return Scaffold(
@@ -223,13 +295,13 @@ class _HomeScreenState extends State<HomeScreen> {
           const MyBlablaXScreen(),
           const ProfileScreen(),
           SettingsScreen(
-            onOpenProfile: () => setState(() => _index = 4),
+            onOpenProfile: () => _selectTab(4),
           ),
         ],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
+        onDestinationSelected: _selectTab,
         destinations: <NavigationDestination>[
           NavigationDestination(
             icon: const Icon(Icons.chat_bubble_outline_rounded),

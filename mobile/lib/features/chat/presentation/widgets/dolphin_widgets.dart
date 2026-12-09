@@ -1,9 +1,5 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
-
-import '../../data/models/message.dart';
 
 /// The bundled BlablaX logo (rebrand 2026-12-09 12:18, approved
 /// mockup v4 — Ibrahim): the blue letter B with a white dolphin
@@ -15,6 +11,14 @@ import '../../data/models/message.dart';
 ///   surfaces; the dolphin shows the background colour through the
 ///   hole, so it can never be a different shade.
 /// The old abstract swoosh is retired.
+///
+/// The logo itself stays — it IS the brand. What is gone (fix round
+/// 2026-12-09, item 4 — Ibrahim: remove the dolphin button AND its
+/// animation/movement from the entire app): the composer's dolphin
+/// quick-reaction button, the full-screen swimming overlay, the
+/// swimming loading indicator and the swim trigger. Old dolphin
+/// messages still render (a static chip, below) and the backend
+/// `dolphin` message type is untouched; they just never move again.
 const String kDolphinLogoAsset =
     'assets/images/blablax-logo-b-dolphin.png';
 const String kDolphinLogoWhiteAsset =
@@ -80,343 +84,40 @@ class DolphinLogo extends StatelessWidget {
 }
 
 /// The dolphin message's history entry (item 62 — the dolphin is
-/// ANIMATION-ONLY: Ibrahim does not want it to sit in the list like a
-/// sticker at all, only the movement). No static image: a small
-/// system-style pill — a tiny blue dolphin glyph + "Dolphin" /
-/// "دولفين" text. Tapping it replays the full-screen swim via [onTap]
-/// (wired by the chat screen); a null [onTap] still renders the pill
-/// without a tap affordance. The swim itself lives in
-/// [SwimmingDolphinOverlay].
+/// animation-only no longer: fix round 2026-12-09, item 4, removed
+/// the swim, so this is now a STATIC pill — a tiny blue dolphin
+/// glyph + "Dolphin" / "دولفين" text, no tap affordance, no replay).
+/// Old dolphin messages still render this way; new ones cannot be
+/// sent from the app any more (the composer button is gone).
 class DolphinMessageChip extends StatelessWidget {
-  const DolphinMessageChip({required this.onTap, super.key});
-
-  final VoidCallback? onTap;
+  const DolphinMessageChip({super.key});
 
   @override
   Widget build(BuildContext context) {
     final bool isArabic =
         Localizations.localeOf(context).languageCode == 'ar';
-    return Semantics(
-      button: true,
-      label: isArabic
-          ? 'دولفين — اضغط لإعادة الحركة'
-          : 'Dolphin — tap to replay',
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(BlablaXRadius.pill),
-        child: Container(
-          padding:
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: BlablaXColors.blue.withOpacity(0.12),
-            borderRadius: BorderRadius.circular(BlablaXRadius.pill),
-            border: Border.all(
-              color: BlablaXColors.blue.withOpacity(0.35),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              const DolphinLogo(size: 18),
-              const SizedBox(width: 6),
-              Text(
-                isArabic ? 'دولفين' : 'Dolphin',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: BlablaXColors.blue,
-                      fontWeight: FontWeight.w600,
-                    ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Decides whether a newly arrived list of messages should play the
-/// full-screen swim (item 53). Pure logic, so widget tests can cover
-/// the trigger without pumping a whole chat screen:
-///
-/// * the FIRST list a chat loads only seeds the seen ids — opening a
-///   chat full of old dolphins must not swim;
-/// * only the NEWEST message can trigger, and only once it is
-///   server-confirmed (not `sending`, not `failed`): the optimistic
-///   insert and the server confirmation carry different ids for the
-///   same message, so triggering on the optimistic one would swim
-///   twice for one send. Pagination only prepends older messages, so
-///   it can never make the newest message a new dolphin.
-class DolphinSwimTrigger {
-  final Set<String> _seenDolphinIds = <String>{};
-
-  bool shouldSwim({
-    required List<Message>? previous,
-    required List<Message> current,
-  }) {
-    bool trigger = false;
-    if (current.isNotEmpty) {
-      final Message last = current.last;
-      trigger = previous != null &&
-          last.type == MessageType.dolphin &&
-          last.status != MessageStatus.sending &&
-          last.status != MessageStatus.failed &&
-          !_seenDolphinIds.contains(last.id);
-    }
-    _seenDolphinIds.addAll(
-      current
-          .where((Message m) => m.type == MessageType.dolphin)
-          .map((Message m) => m.id),
-    );
-    return trigger;
-  }
-}
-
-/// A REAL swimming dolphin (item 53 — Ibrahim rejected the old
-/// in-place rise+settle: "either cancel the idea or give me something
-/// actually alive"). Our own B logo, drawn LARGE, swims ACROSS
-/// the whole chat screen from right to left (Arabic reading direction)
-/// along a gentle sine-wave path, its nose following the slope of the
-/// path, with a small bubble trail behind it. About 1.8 s, once, then
-/// it calls [onDone] (the caller removes the overlay) and stops —
-/// never looping, so widget tests can still settle.
-///
-/// The logo as drawn faces right (snout at the right); swimming
-/// right-to-left it is flipped horizontally so the snout leads.
-class SwimmingDolphinOverlay extends StatefulWidget {
-  const SwimmingDolphinOverlay({
-    required this.onDone,
-    this.size = 170,
-    super.key,
-  });
-
-  /// Called exactly once, when the swim finishes. The caller removes
-  /// this overlay then; the overlay never removes itself.
-  final VoidCallback onDone;
-
-  /// Logo size in logical pixels (clamped to 45% of the screen width
-  /// on narrow phones).
-  final double size;
-
-  static const Duration swimDuration = Duration(milliseconds: 1800);
-
-  /// Sine-wave path: [p] is 0 (off-screen right) to 1 (off-screen
-  /// left). The wave makes 1.5 undulations across the screen.
-  static Offset pathPoint(
-    double p,
-    double width,
-    double height,
-    double size,
-  ) {
-    final double x = width + size - p * (width + 2 * size);
-    final double midY = height * 0.42;
-    final double amplitude = math.min(56, height * 0.12);
-    final double y = midY + math.sin(p * 2 * math.pi * 1.5) * amplitude;
-    return Offset(x, y);
-  }
-
-  @override
-  State<SwimmingDolphinOverlay> createState() => _SwimmingDolphinOverlayState();
-}
-
-class _SwimmingDolphinOverlayState extends State<SwimmingDolphinOverlay>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: SwimmingDolphinOverlay.swimDuration,
-      vsync: this,
-    )..addStatusListener((AnimationStatus status) {
-        if (status == AnimationStatus.completed) widget.onDone();
-      });
-    _controller.forward();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Taps pass through: the swim is decoration over the chat, never
-    // a blocker (a dolphin arriving mid-scroll must not eat taps).
-    return IgnorePointer(
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final double width = constraints.maxWidth;
-          final double height = constraints.maxHeight;
-          final double size = math.min(widget.size, width * 0.45);
-          return AnimatedBuilder(
-            animation: _controller,
-            builder: (BuildContext context, Widget? child) {
-              final double p = _controller.value;
-              final Offset pos =
-                  SwimmingDolphinOverlay.pathPoint(p, width, height, size);
-              // Nose follows the path's slope: the derivative of the
-              // sine wave over the horizontal speed. The logo is
-              // flipped (it faces right, it swims left), so the tilt
-              // is measured against the leftward heading.
-              final double amplitude = math.min(56, height * 0.12);
-              final double dyDp = amplitude *
-                  2 *
-                  math.pi *
-                  1.5 *
-                  math.cos(p * 2 * math.pi * 1.5);
-              final double tilt = math.atan2(-dyDp, width + 2 * size);
-              // Fade in at the right edge, fade out at the left edge.
-              final double fade =
-                  p < 0.08 ? p / 0.08 : (p > 0.92 ? (1 - p) / 0.08 : 1);
-              return Stack(
-                children: <Widget>[
-                  // Bubble trail: a few small circles behind the
-                  // dolphin (to its right — it swims left), each
-                  // sitting on the path a little earlier, shrinking
-                  // and fading with distance.
-                  for (int i = 0; i < 5; i++)
-                    Builder(
-                      builder: (BuildContext context) {
-                        final double pt = p - 0.035 * (i + 1);
-                        if (pt < 0) return const SizedBox.shrink();                        final Offset trailPos =
-                            SwimmingDolphinOverlay.pathPoint(
-                          pt,
-                          width,
-                          height,
-                          size,
-                        );
-                        final double radius = 8 - i * 1.4;
-                        return Positioned(
-                          left: trailPos.dx + size * 0.62 + i * 12 - radius,
-                          top: trailPos.dy - size * 0.05 - radius,
-                          child: Opacity(
-                            opacity: (0.55 - i * 0.1) * fade,
-                            child: Container(
-                              width: radius * 2,
-                              height: radius * 2,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.white.withOpacity(0.65),
-                                // Item 62: the trail rings are the
-                                // approved BLUE, not teal — teal was the
-                                // off-brand colour in the swim (the
-                                // dolphin itself is the approved B logo
-                                // asset, branding/blablax-logo-b-dolphin.png).
-                                border: Border.all(
-                                  color: BlablaXColors.blue.withOpacity(0.7),
-                                  width: 1,
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  Positioned(
-                    left: pos.dx - size * 0.75,
-                    top: pos.dy - size * 0.75,
-                    child: Opacity(
-                      opacity: fade,
-                      child: SizedBox(
-                        width: size * 1.5,
-                        height: size * 1.5,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: <Widget>[
-                            // Soft blue water-glow behind the dolphin:
-                            // it keeps the logo readable on ANY chat
-                            // background — clean light or dark blue-black
-                            // (blue rebrand 2026-12-03 21:58).
-                            Container(
-                              width: size * 1.5,
-                              height: size * 1.5,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: RadialGradient(
-                                  colors: <Color>[
-                                    BlablaXColors.blue.withOpacity(0.28),
-                                    BlablaXColors.blue.withOpacity(0.0),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            Transform.rotate(
-                              angle: tilt,
-                              child: Transform.flip(
-                                flipX: true,
-                                // Rebrand 2026-12-09: the swim crosses
-                                // the clean light chat background in
-                                // light mode and dark blue-black in dark
-                                // mode — DolphinLogo picks its variant
-                                // by brightness (blue B / white B), so
-                                // it stays legible on both.
-                                child: DolphinLogo(size: size),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
-          );
-        },
-      ),
-    );
-  }
-}
-
-/// The composer's dolphin quick-reaction button (item 42, Messenger
-/// Like-button style): shown when the text field is empty, replacing
-/// Send. A pale blue disc with the B logo inside — the logo's
-/// variant follows the theme (blue B in light mode, white B in dark
-/// mode, rebrand 2026-12-09).
-class DolphinButton extends StatelessWidget {
-  const DolphinButton({
-    required this.onPressed,
-    required this.tooltip,
-    this.size = 48,
-    super.key,
-  });
-
-  final VoidCallback onPressed;
-  final String tooltip;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final bool isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      width: size,
-      height: size,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: isDark
-            ? BlablaXColors.surfaceElevatedDark
-            : BlablaXColors.surfaceSubtleLight,
+        color: BlablaXColors.blue.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(BlablaXRadius.pill),
         border: Border.all(
-          color: BlablaXColors.blue.withOpacity(0.45),
-          width: 1.5,
+          color: BlablaXColors.blue.withOpacity(0.35),
         ),
-        boxShadow: BlablaXShadows.floating(isDark: isDark),
       ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onPressed,
-          child: Tooltip(
-            message: tooltip,
-            child: const Padding(
-              padding: EdgeInsets.all(7),
-              child: DolphinLogo(size: 34),
-            ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          const DolphinLogo(size: 18),
+          const SizedBox(width: 6),
+          Text(
+            isArabic ? 'دولفين' : 'Dolphin',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: BlablaXColors.blue,
+                  fontWeight: FontWeight.w600,
+                ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -425,12 +126,10 @@ class DolphinButton extends StatelessWidget {
 /// The composer's send button (item 44 reference, restyled in the
 /// polish round — item 52: the old bubble-mark shape, three rounded
 /// corners and one sharp "tail" corner, read as inconsistent next to
-/// the pill composer and the circular dolphin button). It is now a
-/// CIRCLE, the same corner language as the dolphin quick-reaction
-/// button beside it and the gradient action buttons elsewhere: same
-/// 44 px size, same blue gradient, same floating shadow,
-/// white send arrow. The composer pill stays a 28 px-radius pill;
-/// every button in its row is a circle.
+/// the pill composer). It is a CIRCLE: 44 px, blue gradient, floating
+/// shadow, white send arrow. Fix round 2026-12-09, item 4: the send
+/// button is now ALWAYS shown (the dolphin quick-reaction button
+/// beside it is gone), so it is the composer's only action button.
 class BubbleMarkButton extends StatelessWidget {
   const BubbleMarkButton({
     required this.onPressed,
@@ -473,64 +172,10 @@ class BubbleMarkButton extends StatelessWidget {
   }
 }
 
-/// The dolphin swimming: a gentle side-to-side glide with a small bob,
-/// used while the AI is thinking and as the loading indicator (stretch).
-/// Repeating by design — callers must not use it where a test waits
-/// for the tree to settle with `pumpAndSettle`.
-class DolphinSwim extends StatefulWidget {
-  const DolphinSwim({this.size = 48, super.key});
-
-  final double size;
-
-  @override
-  State<DolphinSwim> createState() => _DolphinSwimState();
-}
-
-class _DolphinSwimState extends State<DolphinSwim>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 1600),
-      vsync: this,
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (BuildContext context, Widget? child) {
-        final double t = _controller.value * 2 * math.pi;
-        return Transform.translate(
-          offset:
-              Offset(math.sin(t) * widget.size * 0.18, -math.sin(t).abs() * 4),
-          child: Transform.rotate(
-            angle: math.cos(t) * 0.08,
-            child: child,
-          ),
-        );
-      },
-      child: DolphinLogo(size: widget.size),
-    );
-  }
-}
-
 /// Dolphin empty state: the logo above a title and an optional hint
 /// (stretch — replaces the plain "no chats" / "no messages yet" text).
-/// Static on purpose: a repeating swim here would keep scheduling
-/// frames forever, so any screen showing it could never settle in
-/// widget tests (the loading/thinking states keep the swim — they are
-/// transient, this one is not).
+/// Static on purpose: the logo never animates here, so any screen
+/// showing it can still settle in widget tests.
 class DolphinEmptyState extends StatelessWidget {
   const DolphinEmptyState({
     required this.title,

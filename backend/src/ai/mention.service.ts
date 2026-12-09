@@ -158,31 +158,47 @@ export class MentionService {
       );
     }
     const messages = this.buildMessages(input);
-    try {
-      const response = await this.gateway.chatFreeTier(
-        {
-          model: input.requestedModel ?? 'qwen/qwen3.8-27b',
-          messages,
-          maxTokens: MENTION_MAX_RESPONSE_TOKENS,
-        },
-        { userId: input.userId, conversationId: input.conversationId },
-        input.requestedModel ? { startModel: input.requestedModel } : undefined,
-      );
-      const content = (response.content ?? '').trim();
-      if (!content) {
-        throw new MentionRefusalError('The AI assistant returned an empty reply. Please try again.');
-      }
-      return content;
-    } catch (err) {
-      if (err instanceof MentionRefusalError) throw err;
-      if (err instanceof FreeTierDailyCapExceededError) {
-        throw new MentionRefusalError(
-          `Daily free AI limit reached (${err.used}/${err.limit} today). It resets at midnight UTC.`,
+    // Empty-reply incident (2026-12-09): the assistant twice posted
+    // "The AI assistant returned an empty reply" (11:10:56Z and
+    // 11:13:26Z), and the immediate retry then worked. Likely cause:
+    // the provider occasionally answers 200 with empty content (an
+    // empty stream, a content-filtered reply, or maxTokens exhausted
+    // before the first token), and the gateway returns that as a
+    // success instead of failing over — so the empty check below is
+    // the only place it surfaces. It was not reproducible on demand
+    // (no live key in this environment to force it), so the fix is
+    // one automatic retry on an empty reply: if the retry also comes
+    // back empty, the honest note is posted as before. The retry
+    // reuses the same gateway call, so it can count twice against the
+    // daily cap — negligible on a rare empty reply, and still cheaper
+    // than making the user retry by hand.
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const response = await this.gateway.chatFreeTier(
+          {
+            model: input.requestedModel ?? 'qwen/qwen3.8-27b',
+            messages,
+            maxTokens: MENTION_MAX_RESPONSE_TOKENS,
+          },
+          { userId: input.userId, conversationId: input.conversationId },
+          input.requestedModel ? { startModel: input.requestedModel } : undefined,
         );
+        const content = (response.content ?? '').trim();
+        if (content) return content;
+        this.logger.warn(
+          `@AI reply was empty for user ${input.userId} (attempt ${attempt}/2, model ${input.requestedModel ?? 'default'}); retrying once.`,
+        );
+      } catch (err) {
+        if (err instanceof FreeTierDailyCapExceededError) {
+          throw new MentionRefusalError(
+            `Daily free AI limit reached (${err.used}/${err.limit} today). It resets at midnight UTC.`,
+          );
+        }
+        this.logger.warn(`@AI reply failed for user ${input.userId}: ${(err as Error).message}`);
+        throw new MentionRefusalError('The AI assistant could not reply right now. Please try again later.');
       }
-      this.logger.warn(`@AI reply failed for user ${input.userId}: ${(err as Error).message}`);
-      throw new MentionRefusalError('The AI assistant could not reply right now. Please try again later.');
     }
+    throw new MentionRefusalError('The AI assistant returned an empty reply. Please try again.');
   }
 
   /**

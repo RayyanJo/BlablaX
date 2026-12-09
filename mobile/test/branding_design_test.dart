@@ -324,8 +324,7 @@ Finder _dolphinLogoImage() => find.byWidgetPredicate(
 /// Item 62 (no sticker): no large static dolphin image anywhere in the
 /// message list. The only Image allowed inside a [MessageBubble] is the
 /// history chip's tiny 18 px glyph — anything bigger is a sticker
-/// sitting in the list. (Scoped to bubbles: the composer's dolphin
-/// quick-reaction button legitimately carries a 34 px logo glyph.)
+/// sitting in the list.
 void _expectNoStickerImage(WidgetTester tester) {
   final Finder inBubbles = find.descendant(
     of: find.byType(MessageBubble),
@@ -395,7 +394,7 @@ void main() {
       );
       expect(find.text('home'), findsNothing);
 
-      // Past the minimum display (1.4 s) and the hard cap (5 s) the
+      // Past the minimum display (2.5 s) and the hard cap (5 s) the
       // splash must be gone — no artificial long wait.
       for (int i = 0; i < 12; i++) {
         await tester.pump(const Duration(milliseconds: 500));
@@ -403,9 +402,78 @@ void main() {
       expect(find.text('home'), findsOneWidget);
       expect(find.byKey(const Key('splash-logo')), findsNothing);
     });
+
+    testWidgets(
+        'ONE splash: the logo is static, only the waves animate '
+        '(fix round 2026-12-09, item 2)', (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final GoRouter router = GoRouter(
+        initialLocation: '/splash',
+        routes: <RouteBase>[
+          GoRoute(
+            path: '/splash',
+            builder: (BuildContext context, GoRouterState state) =>
+                const SplashScreen(),
+          ),
+          GoRoute(
+            path: '/',
+            builder: (BuildContext context, GoRouterState state) =>
+                const Scaffold(body: Text('home')),
+          ),
+          GoRoute(
+            path: '/login',
+            builder: (BuildContext context, GoRouterState state) =>
+                const Scaffold(body: Text('login')),
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            authProvider.overrideWith(
+              (Ref ref) => AuthNotifier(
+                _FakeAuthRepository(),
+                SecureStorageService(),
+              ),
+            ),
+          ],
+          child: MaterialApp.router(
+            routerConfig: router,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('en'),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // The logo is fully visible on the very first frame — no
+      // fade-in, no scale-up: it must never disappear and reappear
+      // (that was the "splash shows twice" Ibrahim reported).
+      expect(find.byKey(const Key('splash-logo')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SplashScreen),
+          matching: find.byType(Opacity),
+        ),
+        findsNothing,
+      );
+      // …and the background is in animated-waves mode: the waves
+      // drift while the logo stays put.
+      final BrandBackground background =
+          tester.widget<BrandBackground>(find.byType(BrandBackground));
+      expect(background.animateWaves, isTrue);
+      // The logo does not move between frames.
+      final Offset first = tester.getTopLeft(find.byKey(const Key('splash-logo')));
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(
+        tester.getTopLeft(find.byKey(const Key('splash-logo'))),
+        first,
+      );
+    });
   });
 
-  group('dolphin quick-reaction (item 42)', () {
+  group('dolphin button removed (fix round 2026-12-09, item 4)', () {
     late _FakeChatRepository repository;
     late _FakeSocketService socket;
 
@@ -419,56 +487,29 @@ void main() {
       socket.disposeFake();
     });
 
-    testWidgets('dolphin button replaces Send while the composer is empty',
+    testWidgets('Send is always shown; no dolphin button in the composer',
         (WidgetTester tester) async {
       await _pumpChatScreen(tester, repository, socket);
 
-      expect(find.byTooltip('Send a dolphin'), findsOneWidget);
-      expect(find.byIcon(Icons.send_rounded), findsNothing);
+      // The composer shows Send even while empty — the dolphin
+      // quick-reaction button is gone from the entire app.
+      expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+      expect(find.byTooltip('Send a dolphin'), findsNothing);
 
-      // Typing swaps the dolphin for Send; clearing brings it back.
+      // Typing keeps Send (there is no dolphin to swap back to).
       await tester.enterText(find.byType(TextField), 'hi');
       await tester.pump();
-      expect(find.byTooltip('Send a dolphin'), findsNothing);
       expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+      expect(find.byTooltip('Send a dolphin'), findsNothing);
 
       await tester.enterText(find.byType(TextField), '');
       await tester.pump();
-      expect(find.byTooltip('Send a dolphin'), findsOneWidget);
-    });
-
-    testWidgets('tapping the dolphin sends a real dolphin message',
-        (WidgetTester tester) async {
-      await _pumpChatScreen(tester, repository, socket);
-
-      await tester.tap(find.byTooltip('Send a dolphin'));
-      await _settle(tester);
-
-      expect(repository.sentTypes, contains(MessageType.dolphin));
-      // Item 62: the history entry is a minimal chip now, never a
-      // static sticker image — the chip's tiny glyph is still the
-      // bundled blue logo asset.
-      expect(find.byType(DolphinMessageChip), findsOneWidget);
-      _expectNoStickerImage(tester);
-      expect(_dolphinLogoImage(), findsWidgets);
-      // The full-screen swim (item 53) plays once for the newly sent
-      // dolphin, then removes itself when it finishes (~1.8 s).
-      for (int i = 0;
-          i < 10 && find.byType(SwimmingDolphinOverlay).evaluate().isEmpty;
-          i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-      expect(find.byType(SwimmingDolphinOverlay), findsOneWidget);
-      await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
-      expect(find.byType(SwimmingDolphinOverlay), findsNothing);
-      // The minimal chip record stays after the swim.
-      expect(find.byType(DolphinMessageChip), findsOneWidget);
+      expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     });
 
     testWidgets(
-        'a received dolphin renders the minimal chip, not a sticker',
-        (WidgetTester tester) async {
+        'a received dolphin renders the minimal static chip, not a '
+        'sticker, and never animates', (WidgetTester tester) async {
       repository.messages = <Message>[_dolphin('m1')];
       await _pumpChatScreen(tester, repository, socket);
 
@@ -479,25 +520,13 @@ void main() {
       expect(_dolphinLogoImage(), findsWidgets);
       // No bubble chrome around a dolphin message.
       expect(find.byType(TailedBubble), findsNothing);
-      // Opening a chat full of old dolphins must NOT swim: the swim
-      // only plays for a dolphin that arrives while the chat is open.
-      expect(find.byType(SwimmingDolphinOverlay), findsNothing);
-    });
-
-    testWidgets('tapping the dolphin chip replays the swim',
-        (WidgetTester tester) async {
-      repository.messages = <Message>[_dolphin('m1')];
-      await _pumpChatScreen(tester, repository, socket);
-
-      expect(find.byType(SwimmingDolphinOverlay), findsNothing);
+      // The chip is static: tapping it plays nothing (the swim is
+      // gone) and the chip stays exactly as it was.
       await tester.tap(find.byType(DolphinMessageChip));
       await tester.pump();
-      expect(find.byType(SwimmingDolphinOverlay), findsOneWidget);
-      // The one-shot swim finishes and removes itself; the chip stays.
       await tester.pump(const Duration(seconds: 2));
-      await tester.pump();
-      expect(find.byType(SwimmingDolphinOverlay), findsNothing);
       expect(find.byType(DolphinMessageChip), findsOneWidget);
+      _expectNoStickerImage(tester);
     });
   });
 

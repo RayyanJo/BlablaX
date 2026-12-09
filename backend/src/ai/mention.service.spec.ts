@@ -193,6 +193,36 @@ describe('MentionService', () => {
     ).rejects.toBeInstanceOf(MentionRefusalError);
   });
 
+  it('retries once on an empty reply, then answers (2026-12-09 empty-reply incident)', async () => {
+    const gw = stubGateway();
+    let calls = 0;
+    gw.chatFreeTier = async (req: any, ctx: any, opts?: any) => {
+      calls += 1;
+      return {
+        model: 'qwen/qwen3.8-27b',
+        provider: 'groq',
+        content: calls === 1 ? '   ' : 'Here is the answer.',
+        toolCalls: [],
+        usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 },
+        failoverUsed: false,
+        finishReason: 'stop' as const,
+      };
+    };
+    const svc = new MentionService(gw as never, stubUsers() as never);
+    const reply = await svc.generateReply({ userId: 'u1', conversationId: 'c1', history: [], prompt: 'hi', aiUserId: 'u-ai' });
+    expect(reply).toBe('Here is the answer.');
+    expect(calls).toBe(2);
+  });
+
+  it('refuses honestly only after the empty-reply retry also comes back empty', async () => {
+    const gw = stubGateway('');
+    const svc = new MentionService(gw as never, stubUsers() as never);
+    await expect(
+      svc.generateReply({ userId: 'u1', conversationId: 'c1', history: [], prompt: 'hi', aiUserId: 'u-ai' }),
+    ).rejects.toThrow(/empty reply/);
+    expect(gw.calls).toHaveLength(2);
+  });
+
   it('truncates a long history to the prompt budget', async () => {
     const gw = stubGateway();
     const svc = new MentionService(gw as never, stubUsers() as never);

@@ -37,8 +37,8 @@ class MessageBubble extends StatelessWidget {
     this.onLongPress,
     this.onToggleReaction,
     this.onQuoteTap,
+    this.onCitationTap,
     this.replySenderName,
-    this.onTapDolphin,
     super.key,
   });
 
@@ -56,6 +56,11 @@ class MessageBubble extends StatelessWidget {
   /// Called with the quoted message's id when the quote above the bubble
   /// is tapped, so the chat screen can scroll to the original.
   final ValueChanged<String>? onQuoteTap;
+
+  /// Called with a citation's message id when a "Source" chip under an
+  /// @AI reply is tapped, so the chat screen can scroll to the source
+  /// message. Null hides the tap affordance (chips still render).
+  final ValueChanged<String>? onCitationTap;
 
   /// Display name of the quoted message's sender ("You" / conversation
   /// title in a DM). Falls back to the sender id when null.
@@ -82,11 +87,6 @@ class MessageBubble extends StatelessWidget {
   /// Called when the user taps "Show text" on a voice note. Null hides
   /// the action (e.g. when there is no audio source to transcribe).
   final VoidCallback? onTranscribe;
-
-  /// Called when the dolphin history chip is tapped: the chat screen
-  /// replays the full-screen swim (item 62 — the dolphin is
-  /// animation-only; the list entry is a minimal chip, never a sticker).
-  final VoidCallback? onTapDolphin;
 
   String _timeLabel(DateTime createdAt) => formatTimeOfDay(createdAt);
 
@@ -360,9 +360,9 @@ class MessageBubble extends StatelessWidget {
       case MessageType.dolphin:
         // Rendered by the dedicated branch in [build] (no bubble
         // chrome, no static image — item 62: the history entry is a
-        // minimal chip, never a sticker); this keeps the switch
+        // minimal static chip, never a sticker); this keeps the switch
         // exhaustive for any other caller.
-        return DolphinMessageChip(onTap: onTapDolphin);
+        return const DolphinMessageChip();
       case MessageType.text:
         return _DirectionalText(message.text ?? '');
     }
@@ -507,6 +507,117 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
+  /// Source chips under an @AI reply (fix round, item 16): one
+  /// tappable chip per citation — "المصدر" + a short excerpt — that
+  /// scrolls to the source message via [onCitationTap]. Rendered only
+  /// when the backend attached citations to the reply; nothing when
+  /// absent (the common case for human messages and older payloads).
+  Widget _citations(BuildContext context) {
+    if (!message.isAiReply || message.citations.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final bool useWhite = isMine;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        children: message.citations.map((MessageCitation citation) {
+          final String excerpt = (citation.content ?? '').trim();
+          final String shortExcerpt = excerpt.length > 40
+              ? '${excerpt.substring(0, 40)}…'
+              : excerpt;
+          final String label = shortExcerpt.isEmpty
+              ? l10n.chat_source
+              : '${l10n.chat_source}: $shortExcerpt';
+          return InkWell(
+            key: ValueKey<String>('citation-${citation.messageId}'),
+            onTap: onCitationTap == null
+                ? null
+                : () => onCitationTap!(citation.messageId),
+            borderRadius: BorderRadius.circular(BlablaXRadius.pill),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: (useWhite
+                        ? Colors.white
+                        : Theme.of(context).colorScheme.onSurface)
+                    .withOpacity(0.12),
+                borderRadius: BorderRadius.circular(BlablaXRadius.pill),
+                border: Border.all(
+                  color: BlablaXColors.teal.withOpacity(0.5),
+                  width: 1,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Icon(
+                    Icons.link,
+                    size: 12,
+                    color: useWhite
+                        ? Colors.white
+                        : Theme.of(context).colorScheme.onSurface,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: useWhite
+                              ? Colors.white
+                              : Theme.of(context).colorScheme.onSurface,
+                        ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  /// "Only you can see this" marker for a local-only message (fix
+  /// round, item 17 — private group @AI Q&A): the bubble exists solely
+  /// on this device, so it is labelled as such and never mistaken for
+  /// a message the group can see.
+  Widget _localOnlyLabel(BuildContext context) {
+    if (!message.localOnly) return const SizedBox.shrink();
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final bool useWhite = isMine;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(
+            Icons.lock_outline,
+            size: 12,
+            color: useWhite
+                ? Colors.white.withOpacity(0.85)
+                : Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 3),
+          Text(
+            l10n.chat_onlyYouCanSee,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: 11,
+                  fontStyle: FontStyle.italic,
+                  color: useWhite
+                      ? Colors.white.withOpacity(0.85)
+                      : Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// The bubble's inner column: quote, content, reactions, status.
   /// Used by the tailed bubble; the dolphin branch reuses the
   /// reactions + status pieces without the bubble chrome.
@@ -520,6 +631,8 @@ class MessageBubble extends StatelessWidget {
         _forwardedLabel(context),
         if (message.replyTo != null) _quote(context),
         _content(context),
+        _citations(context),
+        _localOnlyLabel(context),
         _reactions(context),
         const SizedBox(height: 4),
         // Status corner: FIXED bottom-end position, high contrast,
@@ -550,10 +663,11 @@ class MessageBubble extends StatelessWidget {
         isMine ? Alignment.centerRight : Alignment.centerLeft;
 
     // Dolphin messages (item 42, restyled item 62): no bubble chrome
-    // and NO static dolphin image — the dolphin is animation-only, so
-    // the list entry is a minimal chip (tap replays the swim). Long-press
-    // still opens the same action menu (reply / star / delete) as any
-    // message. The status corner + reactions use theme colours here
+    // and NO static dolphin image — the list entry is a minimal
+    // static chip. Fix round 2026-12-09, item 4: the chip has no tap
+    // affordance any more (the swim is gone). Long-press still opens
+    // the same action menu (reply / star / delete) as any message.
+    // The status corner + reactions use theme colours here
     // (bug 51): white text has no bubble behind it, so in light mode it
     // would be white-on-light and invisible.
     if (message.type == MessageType.dolphin) {
@@ -572,7 +686,7 @@ class MessageBubble extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
                 _forwardedLabel(context, onBareBackground: true),
-                DolphinMessageChip(onTap: onTapDolphin),
+                const DolphinMessageChip(),
                 _reactions(context, onBareBackground: true),
                 const SizedBox(height: 4),
                 _statusCorner(context, onBareBackground: true),

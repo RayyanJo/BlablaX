@@ -18,8 +18,10 @@ import '../../../ai/data/transcription_service.dart';
 ///
 /// Transcript: the parent passes [transcript] once
 /// `POST /ai/transcribe` returns, plus [onTranscribe] to fetch it.
-/// Converted-to-MSA text is always labelled and the verbatim original
-/// is shown underneath — converted text is never presented as verbatim.
+/// Verbatim-first (fix round, item 18): when the backend converted to
+/// MSA, the verbatim original is the main text and the conversion is
+/// shown below it with its label — converted text is never presented
+/// as what was said.
 class VoiceNoteBubble extends StatefulWidget {
   const VoiceNoteBubble({
     required this.durationSeconds,
@@ -47,6 +49,19 @@ class VoiceNoteBubble extends StatefulWidget {
 
   @override
   State<VoiceNoteBubble> createState() => _VoiceNoteBubbleState();
+}
+
+/// The transcript text to show first (fix round, item 18): the
+/// verbatim original whenever the backend converted to MSA, so
+/// converted text is never presented as what was said. Verbatim
+/// transcripts (the default) show as-is. Pure, so it is unit-testable.
+String displayTranscriptText(TranscriptionResult result) {
+  if (result.convertedToMsa &&
+      result.originalText != null &&
+      result.originalText!.isNotEmpty) {
+    return result.originalText!;
+  }
+  return result.text;
 }
 
 class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
@@ -275,10 +290,17 @@ class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
                   ),
                 // Transcript text in its own direction (same
                 // first-strong-character rule as message bubbles).
+                // Verbatim-first (fix round, item 18): when the
+                // backend converted the transcript to MSA, the
+                // VERBATIM original is the main text — converted text
+                // is never shown as if it were what was said. The
+                // conversion follows below, with its label.
                 Directionality(
-                  textDirection: detectTextDirection(transcript.text) ??
+                  textDirection: detectTextDirection(
+                        displayTranscriptText(transcript),
+                      ) ??
                       Directionality.of(context),
-                  child: Text(transcript.text),
+                  child: Text(displayTranscriptText(transcript)),
                 ),
                 // Low-confidence transcript (diagnosed 2026-12-09):
                 // Whisper hallucinated on recordings that are mostly
@@ -327,12 +349,17 @@ class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
                     ),
                   ),
                 if (transcript.convertedToMsa &&
-                    transcript.originalText != null)
+                    transcript.originalText != null &&
+                    transcript.originalText!.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      'Original: ${transcript.originalText}',
-                      style: Theme.of(context).textTheme.bodySmall,
+                    child: Directionality(
+                      textDirection: detectTextDirection(transcript.text) ??
+                          Directionality.of(context),
+                      child: Text(
+                        transcript.text,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     ),
                   ),
               ],

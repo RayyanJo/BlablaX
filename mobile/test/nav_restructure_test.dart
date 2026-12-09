@@ -692,5 +692,82 @@ void main() {
         expect(find.text(label), findsWidgets, reason: label);
       }
     });
+
+    testWidgets(
+        'tapping a tab in a chat lands DIRECTLY on that tab, not on '
+        'the previous screen first (fix round 2026-12-09, item 12)',
+        (WidgetTester tester) async {
+      final _FakeChatRepository repository = _FakeChatRepository()
+        ..conversations = <Conversation>[_conversation('c1', 'Chat One')]
+        ..messages = <Message>[
+          Message(
+            id: 'm1',
+            conversationId: 'c1',
+            senderId: 'u2',
+            type: MessageType.text,
+            text: 'hello world',
+            createdAt: DateTime(2026, 12, 3, 10, 0),
+          ),
+        ];
+      final _FakeSocketService socket = _FakeSocketService();
+      addTearDown(socket.disposeFake);
+      // The real flow: the shell ('/') sits under the pushed chat
+      // route, exactly as on the phone. Tapping a tab must switch
+      // the shell to that tab — not pop back to the Chats list the
+      // chat was opened from.
+      final GoRouter router = GoRouter(
+        initialLocation: '/',
+        routes: <RouteBase>[
+          GoRoute(
+            path: '/',
+            builder: (_, GoRouterState state) {
+              final int tab = int.tryParse(
+                      state.uri.queryParameters['tab'] ?? '') ??
+                  0;
+              return HomeScreen(initialTab: tab.clamp(0, 5));
+            },
+          ),
+          GoRoute(
+            path: '/chat/:conversationId',
+            builder: (_, __) => const ChatScreen(conversationId: 'c1'),
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            socketServiceProvider.overrideWithValue(socket),
+            ..._overrides(repository, _FakeAiRepository()),
+          ],
+          child: MaterialApp.router(
+            routerConfig: router,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            locale: const Locale('en'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open the chat from the Chats list, like the user does.
+      expect(find.text('Chat One'), findsOneWidget);
+      await tester.tap(find.text('Chat One'));
+      await _settle(tester);
+      expect(find.text('hello world'), findsOneWidget);
+
+      // Tap Settings in the chat's bottom nav.
+      await tester.tap(find.text('Settings'));
+      await _settle(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+
+      // Direct landing on Settings: its profile card is showing…
+      expect(
+        find.text('Sign-in details are not available yet.'),
+        findsOneWidget,
+      );
+      // …and the Chats list the chat was opened from is NOT the
+      // visible screen (it must not flash through first).
+      expect(find.text('Chat One'), findsNothing);
+    });
   });
 }

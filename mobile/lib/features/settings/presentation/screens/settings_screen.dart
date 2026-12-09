@@ -61,6 +61,15 @@ Future<Locale?> loadSavedLocale() async {
   return null;
 }
 
+/// Whether the user has ever picked an app language (any stored value
+/// counts, including an explicit "system" choice). The first-start
+/// language screen (fix round, item 22) is shown only while this is
+/// false — see the router redirect in `app_router.dart`.
+Future<bool> hasSavedLocaleChoice() async {
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  return prefs.getString(_localePrefsKey) != null;
+}
+
 const String _themeModePrefsKey = 'blablax_theme_mode';
 
 /// Persist the theme choice so it survives restarts (it used to reset
@@ -317,17 +326,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   Icons.block_outlined,
                   color: BlablaXColors.blue,
                 ),
-                title: Text(l10n.privacy),
-                subtitle: Text(l10n.blockedUsersNotAvailable),
+                // Fix round, item 10: was a dead row showing a "not
+                // available yet" snackbar — the app never called the
+                // backend block endpoint. Now opens the blocked-users
+                // screen, which searches users and blocks via
+                // POST /users/block.
+                title: Text(l10n.block_blockedUsers),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  // TODO: blocked-users screen (backend).
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(l10n.blockedUsersNotAvailable),
-                    ),
-                  );
-                },
+                onTap: () => context.push('/settings/blocked-users'),
               ),
             ],
           ),

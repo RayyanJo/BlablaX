@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
@@ -59,11 +60,26 @@ class _QrScannerScreenState extends ConsumerState<QrScannerScreen> {
 
   Future<void> _onDetect(BarcodeCapture capture) async {
     if (_handling) return;
+    _handling = true;
+    try {
+      await _resolveCapture(capture);
+    } finally {
+      // Pause briefly after a notice so the same code does not retrigger
+      // every frame, then resume scanning. After a found profile the
+      // sheet's dismissal also resumes via the same path.
+      await _resetHandling();
+    }
+  }
+
+  /// Resolves one captured code (live scan or a photo from the
+  /// gallery — the same path, so a saved QR behaves exactly like a
+  /// scanned one). Never throws: every failure is an honest inline
+  /// notice and scanning continues.
+  Future<void> _resolveCapture(BarcodeCapture capture) async {
     final String? raw = capture.barcodes.isEmpty
         ? null
         : capture.barcodes.first.rawValue;
     if (raw == null || raw.isEmpty) return;
-    _handling = true;
     try {
       final QrScanResult result =
           await ref.read(qrScanHandlerProvider).resolve(raw);
@@ -98,20 +114,69 @@ class _QrScannerScreenState extends ConsumerState<QrScannerScreen> {
         _notice = AppLocalizations.of(context).qrScanFailed;
         _isNotBlablaX = false;
       });
-    } finally {
-      // Pause briefly after a notice so the same code does not retrigger
-      // every frame, then resume scanning. After a found profile the
-      // sheet's dismissal also resumes via the same path.
-      await Future<void>.delayed(const Duration(seconds: 2));
-      if (mounted) {
+    }
+  }
+
+  /// Pause, then clear the notice and resume handling. Shared by the
+  /// live scan and the gallery pick so both behave the same.
+  Future<void> _resetHandling() async {
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (mounted) {
+      setState(() {
+        _handling = false;
+        _notice = null;
+        _isNotBlablaX = false;
+      });
+    } else {
+      _handling = false;
+    }
+  }
+
+  /// Pick a saved QR image from the gallery and decode it (fix round
+  /// 2026-12-09, item 14 — Ibrahim: the scanner only worked live
+  /// from a second device's screen). The decoded code is resolved
+  /// exactly like a live scan; a photo with no code shows an honest
+  /// inline notice and the camera keeps scanning.
+  Future<void> _pickFromGallery() async {
+    if (_handling) return;
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final XFile? file;
+    try {
+      file = await ImagePicker().pickImage(source: ImageSource.gallery);
+    } catch (_) {
+      // A denied photo permission (or no gallery) is an honest
+      // inline message, not a crash — and the camera keeps scanning.
+      if (!mounted) return;
+      _handling = true;
+      setState(() {
+        _notice = l10n.qrScanFailed;
+        _isNotBlablaX = false;
+      });
+      await _resetHandling();
+      return;
+    }
+    if (file == null) return; // The user cancelled the picker.
+    _handling = true;
+    try {
+      final BarcodeCapture? capture =
+          await _controller.analyzeImage(file.path);
+      if (!mounted) return;
+      if (capture == null || capture.barcodes.isEmpty) {
         setState(() {
-          _handling = false;
-          _notice = null;
+          _notice = l10n.qrNoCodeInImage;
           _isNotBlablaX = false;
         });
-      } else {
-        _handling = false;
+        return;
       }
+      await _resolveCapture(capture);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _notice = l10n.qrScanFailed;
+        _isNotBlablaX = false;
+      });
+    } finally {
+      await _resetHandling();
     }
   }
 
@@ -190,69 +255,88 @@ class _QrScannerScreenState extends ConsumerState<QrScannerScreen> {
           onPressed: () => Navigator.of(context).pop(),
         ),
       ),
-      body: Stack(
-        children: <Widget>[
-          LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) {
-              final Size layoutSize = constraints.biggest;
-              final double side = layoutSize.width * 0.7;
-              final Rect scanWindow = Rect.fromCenter(
-                center: layoutSize.center(Offset.zero),
-                width: side,
-                height: side,
-              );
-              return MobileScanner(
-                controller: _controller,
-                onDetect: _onDetect,
-                scanWindow: scanWindow,
-                errorBuilder: _cameraError,
-                overlayBuilder:
-                    (BuildContext context, BoxConstraints constraints) {
-                  return _ScanFrame(scanWindow: scanWindow);
-                },
-              );
-            },
-          ),
-          Positioned(
-            left: BlablaXSpace.screenPadding,
-            right: BlablaXSpace.screenPadding,
-            bottom: BlablaXSpace.xxxl,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (_notice != null)
-                  Container(
-                    key: const Key('qrScannerNotice'),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: BlablaXSpace.md,
-                      vertical: BlablaXSpace.sm,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _isNotBlablaX
-                          ? Theme.of(context).colorScheme.errorContainer
-                          : Theme.of(context).colorScheme.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      _notice!,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
+      // SizedBox.expand: the camera layer fills the body even before
+      // the camera texture exists (startup / permission states) —
+      // without it the Stack sized to the texture (0 px in tests,
+      // and briefly 0 on a slow camera start) and the gallery
+      // button below slid off-screen.
+      body: SizedBox.expand(
+        child: Stack(
+          children: <Widget>[
+            LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints constraints) {
+                final Size layoutSize = constraints.biggest;
+                final double side = layoutSize.width * 0.7;
+                final Rect scanWindow = Rect.fromCenter(
+                  center: layoutSize.center(Offset.zero),
+                  width: side,
+                  height: side,
+                );
+                return MobileScanner(
+                  controller: _controller,
+                  onDetect: _onDetect,
+                  scanWindow: scanWindow,
+                  errorBuilder: _cameraError,
+                  overlayBuilder:
+                      (BuildContext context, BoxConstraints constraints) {
+                    return _ScanFrame(scanWindow: scanWindow);
+                  },
+                );
+              },
+            ),
+            Positioned(
+              left: BlablaXSpace.screenPadding,
+              right: BlablaXSpace.screenPadding,
+              bottom: BlablaXSpace.xxxl,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (_notice != null)
+                    Container(
+                      key: const Key('qrScannerNotice'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: BlablaXSpace.md,
+                        vertical: BlablaXSpace.sm,
+                      ),
+                      decoration: BoxDecoration(
                         color: _isNotBlablaX
-                            ? Theme.of(context).colorScheme.onErrorContainer
-                            : Theme.of(context).colorScheme.onSurface,
+                            ? Theme.of(context).colorScheme.errorContainer
+                            : Theme.of(context)
+                                .colorScheme
+                                .surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        _notice!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: _isNotBlablaX
+                              ? Theme.of(context).colorScheme.onErrorContainer
+                              : Theme.of(context).colorScheme.onSurface,
+                        ),
                       ),
                     ),
+                  if (_notice != null) const SizedBox(height: BlablaXSpace.md),
+                  // Gallery pick (fix round 2026-12-09, item 14): decode
+                  // a saved QR photo instead of scanning live. A filled
+                  // button so it stays legible over the camera preview.
+                  FilledButton.icon(
+                    key: const Key('qrGalleryButton'),
+                    onPressed: _pickFromGallery,
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: Text(l10n.qrPickFromGallery),
                   ),
-                if (_notice != null) const SizedBox(height: BlablaXSpace.md),
-                Text(
-                  l10n.qrScanHint,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white),
-                ),
-              ],
+                  const SizedBox(height: BlablaXSpace.md),
+                  Text(
+                    l10n.qrScanHint,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

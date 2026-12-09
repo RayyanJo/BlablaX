@@ -14,6 +14,7 @@ import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/models/message.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
 import '../providers/chat_provider.dart';
 import '../widgets/connection_status_banner.dart';
 import '../widgets/conversation_picker.dart';
@@ -171,12 +172,20 @@ class _ConversationListScreenState
     context.push('/chat/${picked.id}');
   }
 
-  /// Long-press actions for one conversation tile: Archive. Archiving
-  /// removes the conversation from this list at once (the notifier
-  /// drops it optimistically); on failure it comes back via refresh
-  /// and the error is reported.
+  /// Long-press actions for one conversation tile (fix round,
+  /// item 19 — WhatsApp-style DM menu): KEEPS the existing options
+  /// (Ask the conversation, Share guest link, Archive) and ADDS
+  /// Pin/Unpin, Block (DM only) and Delete conversation / Leave group.
+  /// Mute is deliberately NOT here: there is no backend mute endpoint
+  /// (`Conversation.isMuted` is never written server-side), so a mute
+  /// row would be decorative. Every row below does something real.
   Future<void> _showConversationActions(Conversation conversation) async {
     final AppLocalizations l10n = AppLocalizations.of(context);
+    final String currentUserId = ref.read(authProvider).user?.id ?? '';
+    final String? otherUserId =
+        conversation.otherParticipantId(currentUserId);
+    final bool pinned =
+        ref.read(pinnedConversationIdsProvider).contains(conversation.id);
     await showModalBottomSheet<void>(
       context: context,
       builder: (BuildContext sheetContext) {
@@ -184,6 +193,16 @@ class _ConversationListScreenState
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
+              ListTile(
+                leading: Icon(
+                  pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                ),
+                title: Text(pinned ? l10n.chat_unpin : l10n.chat_pin),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_togglePin(conversation));
+                },
+              ),
               ListTile(
                 leading: const Icon(Icons.question_answer_outlined),
                 title: Text(l10n.askConversation),
@@ -216,11 +235,159 @@ class _ConversationListScreenState
                   unawaited(_archive(conversation));
                 },
               ),
+              if (otherUserId != null)
+                ListTile(
+                  leading: const Icon(Icons.block_outlined),
+                  title: Text(l10n.block_blockUser),
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    unawaited(_blockUser(conversation, otherUserId));
+                  },
+                ),
+              ListTile(
+                leading: Icon(
+                  Icons.delete_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                title: Text(
+                  conversation.isGroup
+                      ? l10n.chat_leaveGroup
+                      : l10n.chat_deleteConversation,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_deleteConversation(conversation));
+                },
+              ),
             ],
           ),
         );
       },
     );
+  }
+
+  Future<void> _togglePin(Conversation conversation) async {
+    try {
+      await ref
+          .read(conversationsProvider.notifier)
+          .togglePin(conversation.id);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString())),
+      );
+    }
+  }
+
+  /// Delete (DM) / Leave (group): confirms first, then leaves the
+  /// conversation via the notifier (there is no backend
+  /// delete-conversation endpoint — leaving removes it from my list;
+  /// the other side keeps it). The list drops the row at once.
+  Future<void> _deleteConversation(Conversation conversation) async {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          content: Text(
+            conversation.isGroup
+                ? l10n.chat_leaveGroupConfirm
+                : l10n.chat_deleteConversationConfirm,
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(l10n.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(
+                conversation.isGroup
+                    ? l10n.chat_leaveGroup
+                    : l10n.chat_deleteConversation,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true) return;
+    try {
+      await ref
+          .read(conversationsProvider.notifier)
+          .leaveConversation(conversation.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            conversation.isGroup
+                ? l10n.chat_leftGroup
+                : l10n.chat_conversationDeleted,
+          ),
+        ),
+      );
+    } on AppException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    }
+  }
+
+  /// Blocks the DM's other user (`POST /users/block`): confirms first
+  /// (the existing `block_confirm` string), then the notifier blocks
+  /// and records the id for the Blocked users screen. The conversation
+  /// stays in the list — a blocked chat remains visible, its messages
+  /// just cannot be sent (the backend enforces the block on send).
+  Future<void> _blockUser(
+    Conversation conversation,
+    String otherUserId,
+  ) async {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          content: Text(l10n.block_confirm),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(l10n.cancel),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(
+                l10n.block_blockUser,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true) return;
+    try {
+      await ref
+          .read(conversationsProvider.notifier)
+          .blockUser(otherUserId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.block_userBlocked)),
+      );
+    } on AppException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.block_blockFailed)),
+      );
+    }
   }
 
   Future<void> _archive(Conversation conversation) async {
@@ -236,9 +403,22 @@ class _ConversationListScreenState
     }
   }
 
-  Widget _avatar(Conversation conversation) {
-    final String title =
-        conversation.title.isEmpty ? 'BlablaX' : conversation.title;
+  /// Display title (fix round, item 6): the notifier resolves a DM's
+  /// empty title to the other participant's display name
+  /// (`GET /users/:id/public`) before the list renders, so a title
+  /// is only still empty when the name could not be resolved (offline
+  /// / unknown user). The fallback is then a generic label — never a
+  /// wrong name, and never the old bare "Conversation" for a DM whose
+  /// partner's name was simply never looked up.
+  String _displayTitle(Conversation conversation, AppLocalizations l10n) {
+    if (conversation.title.isNotEmpty) return conversation.title;
+    return conversation.isGroup
+        ? l10n.chat_groupFallbackTitle
+        : l10n.chat_fallbackTitle;
+  }
+
+  Widget _avatar(Conversation conversation, AppLocalizations l10n) {
+    final String title = _displayTitle(conversation, l10n);
     // Gradient ring marks unread conversations; no online dot is shown
     // because presence is not part of the Conversation model yet.
     return PremiumAvatar(
@@ -495,11 +675,9 @@ class _ConversationListScreenState
                           filtered[showShortcuts ? index - 2 : index];
                       final Message? last = conversation.lastMessage;
                       return ListTile(
-                        leading: _avatar(conversation),
+                        leading: _avatar(conversation, l10n),
                         title: Text(
-                          conversation.title.isEmpty
-                              ? 'Conversation'
-                              : conversation.title,
+                          _displayTitle(conversation, l10n),
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontWeight: conversation.unreadCount > 0

@@ -1,4 +1,4 @@
-import { TranscriptionService, WHISPER_MODEL } from './transcription.service';
+import { TranscriptionDailyCapExceededError, TranscriptionService, WHISPER_MODEL } from './transcription.service';
 import { ProviderKeyMissingError } from '../providers/provider.interface';
 
 describe('TranscriptionService (mocked fetch — no live calls, no keys)', () => {
@@ -200,7 +200,7 @@ describe('TranscriptionService (mocked fetch — no live calls, no keys)', () =>
     expect(result.text).toBe('شو أخبارك؟');
   });
 
-  it('enforces the per-user daily cap', async () => {
+  it('enforces the per-user daily cap with an honest Arabic message naming the limit', async () => {
     process.env.GROQ_API_KEY = 'test-key-never-a-real-key';
     process.env.AI_TRANSCRIBE_DAILY_LIMIT = '1';
     mockWhisperFetch('hi', 'en');
@@ -211,14 +211,23 @@ describe('TranscriptionService (mocked fetch — no live calls, no keys)', () =>
       filename: 'n.m4a',
       mimeType: 'audio/m4a',
     });
-    await expect(
-      service.transcribe({
+    let thrown: unknown;
+    try {
+      await service.transcribe({
         userId: 'u-cap',
         audio: Buffer.from('a'),
         filename: 'n.m4a',
         mimeType: 'audio/m4a',
-      }),
-    ).rejects.toThrow(/Daily transcription limit/);
+      });
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(TranscriptionDailyCapExceededError);
+    expect((thrown as Error).message).toMatch(/الحد اليومي للنسخ الصوتي \(1\/1/);
+    expect((thrown as TranscriptionDailyCapExceededError).limit).toBe(1);
+    expect((thrown as TranscriptionDailyCapExceededError).used).toBe(1);
+    expect((thrown as TranscriptionDailyCapExceededError).remaining).toBe(0);
+    expect((thrown as TranscriptionDailyCapExceededError).status).toBe(429);
   });
 
   it('rejects empty and oversized audio', async () => {

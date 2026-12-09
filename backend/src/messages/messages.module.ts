@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { MessagesService } from './messages.service';
 import { MessagesController } from './messages.controller';
+import { AskAiController } from './ask-ai.controller';
 import { StarredController } from './starred.controller';
 import { MessageSearchController } from './message-search.controller';
 import { ConversationsModule } from '../conversations/conversations.module';
@@ -19,5 +20,5 @@ import { RealtimeModule } from '../realtime/realtime.module';
 // injects it (forwardRef, @Optional) to answer mentions. AiModule does
 // NOT import MessagesModule, so there is no module cycle.
 import { AiModule } from '../ai/ai.module';
-@Module({ imports: [DatabaseModule, ConversationsModule, MediaModule, NotificationsModule, ObservabilityModule, forwardRef(() => RealtimeModule), forwardRef(() => AiModule), JwtModule.registerAsync({ inject: [ConfigService], useFactory: (c: ConfigService) => ({ secret: c.get('jwt.accessSecret') }) })], controllers: [MessagesController, StarredController, MessageSearchController], providers: [MessagesService, JwtAuthGuard], exports: [MessagesService] })
+@Module({ imports: [DatabaseModule, ConversationsModule, MediaModule, NotificationsModule, ObservabilityModule, forwardRef(() => RealtimeModule), forwardRef(() => AiModule), JwtModule.registerAsync({ inject: [ConfigService], useFactory: (c: ConfigService) => ({ secret: c.get('jwt.accessSecret') }) })], controllers: [MessagesController, AskAiController, StarredController, MessageSearchController], providers: [MessagesService, JwtAuthGuard], exports: [MessagesService] })
 export class MessagesModule {}

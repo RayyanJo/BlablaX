@@ -240,6 +240,44 @@ class UserPresence {
   }
 }
 
+/// One citation attached to an AI reply (fix round, item 16): the
+/// @AI mention path returns the source messages the answer was drawn
+/// from, as `citations: [{messageId, content}]` on the reply message
+/// (the memory-ask API uses `snippet` instead of `content` — both
+/// are accepted). The bubble renders each one as a tappable "Source"
+/// chip that scrolls to the original message. Absent on older
+/// payloads = no citations, never a crash.
+class MessageCitation {
+  const MessageCitation({required this.messageId, this.content});
+
+  factory MessageCitation.fromJson(Map<String, dynamic> json) {
+    return MessageCitation(
+      messageId: (json['messageId'] as String?) ?? '',
+      content: (json['content'] as String?) ??
+          json['snippet'] as String?,
+    );
+  }
+
+  final String messageId;
+  final String? content;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'messageId': messageId,
+        if (content != null) 'content': content,
+      };
+}
+
+/// Parses the backend `citations` array; tolerates a missing/null value
+/// and entries without a usable message id (dropped, never rendered).
+List<MessageCitation> parseCitations(dynamic raw) {
+  final List<dynamic> list = (raw as List<dynamic>?) ?? const <dynamic>[];
+  return list
+      .whereType<Map<String, dynamic>>()
+      .map(MessageCitation.fromJson)
+      .where((MessageCitation c) => c.messageId.isNotEmpty)
+      .toList();
+}
+
 class Message {
   const Message({
     required this.id,
@@ -259,6 +297,8 @@ class Message {
     this.starredByMe = false,
     this.forwarded = false,
     this.isAiReply = false,
+    this.citations = const <MessageCitation>[],
+    this.localOnly = false,
   });
 
   factory Message.fromJson(Map<String, dynamic> json) {
@@ -308,6 +348,14 @@ class Message {
       // assistant (ai@blablax.local): MessageBubble shows the AI
       // badge on these messages. Absent on older payloads = false.
       isAiReply: json['isAiReply'] as bool? ?? false,
+      // Citations the @AI mention reply was drawn from (fix round,
+      // item 16): `[{messageId, content}]` on the reply message.
+      // Absent on older payloads and on human messages = none.
+      citations: parseCitations(json['citations']),
+      // Never set from the server: a local-only message (private
+      // group @AI Q&A, item 17) is created on this device only and
+      // never posted, so no payload ever carries it.
+      localOnly: false,
     );
   }
 
@@ -357,6 +405,18 @@ class Message {
   /// "AI" badge so the reply is never mistaken for a human's words.
   final bool isAiReply;
 
+  /// Source messages the @AI reply was drawn from (fix round,
+  /// item 16). Rendered as tappable "Source" chips under an AI reply;
+  /// empty (the common case) renders nothing.
+  final List<MessageCitation> citations;
+
+  /// True for a message that exists ONLY on this device: a private
+  /// group @AI question + answer (fix round, item 17) is shown in the
+  /// chat but never posted to the server, so nobody else ever sees
+  /// it. The bubble marks it "Only you can see this". Never set from
+  /// a server payload and never sent to the server.
+  final bool localOnly;
+
   /// Text for the conversation-list preview. A dolphin message has no
   /// text content, so it shows the localised "🐬 Dolphin" label instead
   /// of a blank line (or the misleading "No messages yet"). Media
@@ -401,6 +461,11 @@ class Message {
         'starredByMe': starredByMe,
         if (forwarded) 'forwarded': true,
         if (isAiReply) 'isAiReply': true,
+        if (citations.isNotEmpty)
+          'citations':
+              citations.map((MessageCitation c) => c.toJson()).toList(),
+        // localOnly is deliberately NOT serialised: a local-only
+        // message must never be sent to the server.
       };
 
   Message copyWith({
@@ -421,6 +486,8 @@ class Message {
     bool? starredByMe,
     bool? forwarded,
     bool? isAiReply,
+    List<MessageCitation>? citations,
+    bool? localOnly,
   }) {
     // Note: `editedAt` and `replyTo` cannot be cleared back to null via
     // copyWith (a null argument keeps the current value). Nothing in the
@@ -444,6 +511,8 @@ class Message {
       starredByMe: starredByMe ?? this.starredByMe,
       forwarded: forwarded ?? this.forwarded,
       isAiReply: isAiReply ?? this.isAiReply,
+      citations: citations ?? this.citations,
+      localOnly: localOnly ?? this.localOnly,
     );
   }
 }
@@ -521,6 +590,18 @@ class Conversation {
   /// one — this flag is carried so an archived item can still render
   /// its state on the Archived screen.
   final bool archived;
+
+  /// The other participant of a one-to-one DM (fix round, item 6):
+  /// the id whose public profile resolves the list title when the
+  /// backend sent no title. Null for groups, for a DM with no other
+  /// participant, and when [selfId] is not a participant at all.
+  String? otherParticipantId(String selfId) {
+    if (isGroup) return null;
+    final List<String> others =
+        participantIds.where((String id) => id != selfId).toList();
+    if (others.isEmpty) return null;
+    return others.first;
+  }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,

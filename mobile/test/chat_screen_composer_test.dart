@@ -18,7 +18,6 @@ import 'package:blablax/features/chat/data/repositories/chat_repository.dart';
 import 'package:blablax/features/chat/presentation/providers/chat_provider.dart';
 import 'package:blablax/features/chat/presentation/providers/realtime_chat.dart';
 import 'package:blablax/features/chat/presentation/screens/chat_screen.dart';
-import 'package:blablax/features/chat/presentation/widgets/dolphin_widgets.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 
 /// Records socket emits instead of talking to a server.
@@ -338,7 +337,7 @@ void main() {
 
   testWidgets(
       'composer matches the white mockup: one pill, + left, '
-      'paperclip / mic / dolphin-or-send right inside it',
+      'paperclip / mic / send right inside it',
       (WidgetTester tester) async {
     // Pumped in Arabic: the mockup's order (+ left, actions right)
     // must hold even under an RTL ambient — the pill's Row lays out
@@ -361,13 +360,12 @@ void main() {
     expect(find.byIcon(Icons.add), findsOneWidget);
     expect(find.byIcon(Icons.attach_file_outlined), findsOneWidget);
     expect(find.byIcon(Icons.mic_outlined), findsOneWidget);
-    // By type, not tooltip: the tooltip is localised ("أرسل دولفيناً"
-    // under this Arabic pump) while the button is the same widget.
-    expect(find.byType(DolphinButton), findsOneWidget);
-    expect(find.byIcon(Icons.send_rounded), findsNothing);
+    // Fix round 2026-12-09, item 4: the dolphin quick-reaction
+    // button is gone — Send is always shown, even while empty.
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
 
     // Visual order, left to right: "+" first, then the text field,
-    // then emoji, paperclip, mic, dolphin.
+    // then emoji, paperclip, mic, send.
     final double plusX = tester.getTopLeft(find.byIcon(Icons.add)).dx;
     final double fieldX = tester.getTopLeft(find.byType(TextField)).dx;
     final double emojiX = tester
@@ -376,26 +374,29 @@ void main() {
     final double clipX =
         tester.getTopLeft(find.byIcon(Icons.attach_file_outlined)).dx;
     final double micX = tester.getTopLeft(find.byIcon(Icons.mic_outlined)).dx;
-    final double dolphinX = tester.getTopLeft(find.byType(DolphinButton)).dx;
+    final double sendX = tester.getTopLeft(find.byIcon(Icons.send_rounded)).dx;
     expect(plusX, lessThan(fieldX));
     expect(fieldX, lessThan(emojiX));
     expect(emojiX, lessThan(clipX));
     expect(clipX, lessThan(micX));
-    expect(micX, lessThan(dolphinX));
+    expect(micX, lessThan(sendX));
 
     // The text field takes most of the row inside the single pill.
     final double fieldWidth = tester.getSize(find.byType(TextField)).width;
     expect(fieldWidth, greaterThan(500));
   });
 
-  testWidgets('typing swaps the dolphin for Send at the far right end',
+  testWidgets('Send stays at the far right end while typing',
       (WidgetTester tester) async {
     await _pumpChatScreen(tester, repository, socket);
+
+    // Fix round 2026-12-09, item 4: Send is shown even while the
+    // composer is empty (no dolphin button to swap with).
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'hi');
     await tester.pump();
 
-    expect(find.byType(DolphinButton), findsNothing);
     expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     // Send sits at the far right end, after the mic.
     final double micX = tester.getTopLeft(find.byIcon(Icons.mic_outlined)).dx;

@@ -6,7 +6,7 @@
 // result is then sent into any chat as a NORMAL image message (same
 // `type: "image"` + `mediaId` send as a photo), so it renders,
 // forwards and views like any image. Nothing is faked: while
-// generating the dolphin swims, a quota hit or a provider outage
+// generating a spinner shows, a quota hit or a provider outage
 // shows the server's real error message, and a failed preview never
 // blocks sending (the B2 mediaId is the source of truth, the preview
 // URL is a 15-minute presigned link that can expire).
@@ -25,7 +25,6 @@ import 'package:blablax/l10n/gen/app_localizations.dart';
 import '../../../chat/data/models/message.dart';
 import '../../../chat/presentation/providers/chat_provider.dart';
 import '../../../chat/presentation/widgets/conversation_picker.dart';
-import '../../../chat/presentation/widgets/dolphin_widgets.dart';
 import '../../../settings/data/sound_service.dart';
 import '../../data/models/ai_models.dart';
 import '../providers/ai_provider.dart';
@@ -47,7 +46,7 @@ class _AiImageScreenState extends ConsumerState<AiImageScreen> {
   // Elapsed seconds while a generation runs (diagnosed 2026-12-09:
   // the image itself arrives in ~5 s server-side, but the free
   // provider's shared-IP rate limit can add a retry, so the wait is
-  // real and the screen used to show only a swimming dolphin with no
+  // real and the screen used to show only a spinner with no
   // sense of time. The counter + the honest "usually 10–30 s" note
   // make the wait legible instead of feeling stuck).
   Timer? _elapsedTimer;
@@ -231,7 +230,7 @@ class _AiImageScreenState extends ConsumerState<AiImageScreen> {
           if (_generating) ...<Widget>[
             const Padding(
               padding: EdgeInsets.symmetric(vertical: BlablaXSpace.lg),
-              child: Center(child: DolphinSwim(size: 72)),
+              child: Center(child: CircularProgressIndicator()),
             ),
             Center(
               child: Text(

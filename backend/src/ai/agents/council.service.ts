@@ -524,7 +524,31 @@ export class CouncilService {
     }
     if (council.status === 'running') throw new Error('Council is already running.');
     if (council.status === 'stopped' || council.status === 'completed') {
-      throw new Error(`Council is ${council.status} and cannot be restarted.`);
+      // 2026-12-09 fix (live room "test"): the room showed Status:
+      // created in the app while every action failed with "Council is
+      // completed and cannot be restarted". Two causes: (1) a start()
+      // whose HTTP request timed out client-side keeps running
+      // server-side and completes the debate, so the app's create-time
+      // snapshot says "created" while the server says "completed";
+      // (2) a start() with every agenda item skipped completes
+      // instantly with zero turns. Either way the room is stuck
+      // contradicting itself, so start() no longer errors on it:
+      //   - a finished room (turns and/or proposals) is idempotent:
+      //     start returns the room with its proposals;
+      //   - a room that never actually debated (zero agent turns, zero
+      //     proposals) is repaired and runs for real — unless its
+      //     agenda is entirely skipped, in which case there is nothing
+      //     to debate and the view is returned as-is.
+      // A stopped room WITH turns stays terminal (the moderator
+      // stopped a real debate — restart would re-run it).
+      if (this.agentTurnCount(council) === 0 && council.proposals.length === 0) {
+        if (this.nextAgendaItems(council).length === 0) return this.view(council);
+        this.repairNeverDebated(council);
+      } else if (council.status === 'completed') {
+        return this.view(council);
+      } else {
+        throw new Error(`Council is ${council.status} and cannot be restarted.`);
+      }
     }
     if (!this.gateway) {
       throw new Error(
@@ -570,6 +594,9 @@ export class CouncilService {
   /** One debate turn for the current agenda item (also used by start()). */
   async stepTurn(ownerId: string, councilId: string): Promise<Council> {
     const council = this.requireOwned(councilId, ownerId);
+    // Idempotent like start(): a finished room shows its proposals
+    // instead of erroring (2026-12-09 fix, live room "test").
+    if (council.status === 'completed') return this.view(council);
     if (council.status !== 'running' && council.status !== 'created') {
       throw new Error(`Cannot take a turn while the council is ${council.status}.`);
     }
@@ -594,6 +621,31 @@ export class CouncilService {
     return council.messages.filter(
       (m) => m.agendaItemId === agendaItemId && m.senderType === 'agent',
     ).length;
+  }
+
+  /** Agent turns taken in this room, across all agenda items. */
+  private agentTurnCount(council: Council): number {
+    return council.messages.filter((m) => m.senderType === 'agent').length;
+  }
+
+  /**
+   * Repair a room that reached 'completed'/'stopped' without ever
+   * debating (zero agent turns, zero proposals): status back to
+   * 'created', any item left 'active' back to 'pending', stale error
+   * cleared. The store is in-memory, so a stuck live room is repaired
+   * in place — no migration, no data loss (there is nothing to lose:
+   * the room never produced a turn or a proposal).
+   */
+  private repairNeverDebated(council: Council): void {
+    council.status = 'created';
+    for (const item of council.agenda) {
+      if (item.status === 'active') item.status = 'pending';
+    }
+    council.lastError = null;
+    council.updatedAt = new Date();
+    void this.log(council, 'council_repaired', {
+      reason: 'completed/stopped without any agent turn',
+    });
   }
 
   private async debateItem(council: Council, item: CouncilAgendaItem): Promise<void> {
@@ -940,8 +992,10 @@ export class CouncilService {
 
   stop(ownerId: string, councilId: string): Council {
     const council = this.requireOwned(councilId, ownerId);
+    // Idempotent (2026-12-09 fix): stopping an already-finished room
+    // returns it instead of erroring.
     if (council.status === 'stopped' || council.status === 'completed') {
-      throw new Error(`Council is already ${council.status}.`);
+      return this.view(council);
     }
     council.status = 'stopped';
     council.updatedAt = new Date();

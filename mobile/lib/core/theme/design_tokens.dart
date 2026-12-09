@@ -79,9 +79,11 @@ class BlablaXColors {
     stops: <double>[0.0, 0.5, 1.0],
   );
 
-  /// Wave strokes on the deep background: white at low opacity, so
-  /// the waves read on the gradient without competing with the logo.
-  static const Color brandWave = Color(0x26FFFFFF);
+  /// Wave strokes on the deep background: white, clearly visible on
+  /// the gradient (fix round 2026-12-09, item 3 — 15% was invisible
+  /// on the login background, Ibrahim saw a plain dark surface).
+  /// 30% reads as waves without competing with the logo.
+  static const Color brandWave = Color(0x4DFFFFFF);
 
   /// Softer gradient for avatars / story rings.
   static const LinearGradient ringGradient = LinearGradient(

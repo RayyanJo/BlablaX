@@ -3,11 +3,15 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/network/live_dio.dart';
+import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
+import 'package:blablax/features/contacts/data/models/public_profile.dart';
 import 'package:blablax/features/media/data/image_quality.dart';
 import 'package:blablax/features/media/data/media_uploader.dart';
 import 'package:blablax/features/media/presentation/providers/media_providers.dart';
+import 'package:blablax/features/settings/data/block_repository.dart';
 import 'package:blablax/features/settings/data/sound_service.dart';
 import '../../data/models/message.dart';
 import '../../data/repositories/chat_repository.dart';
@@ -30,17 +34,84 @@ final conversationsProvider =
   ConversationsNotifier.new,
 );
 
+/// Pinned conversation ids (fix round, item 19): pinned chats sort
+/// above the rest (see [sortConversationsForList]). Persisted locally
+/// — there is no backend pin endpoint — so a pin survives restarts on
+/// this device. The notifier loads the set in [ConversationsNotifier.build]
+/// and [ConversationsNotifier.togglePin] keeps it in sync.
+final pinnedConversationIdsProvider =
+    StateProvider<Set<String>>((ref) => <String>{});
+
+/// Local pin store (SharedPreferences). Same pattern as
+/// [BlockedIdsStore]: ids only, no conversation content.
+class PinnedConversationsStore {
+  static const String prefsKey = 'blablax_pinned_conversation_ids';
+
+  static Future<Set<String>> load() async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    return (prefs.getStringList(prefsKey) ?? <String>[]).toSet();
+  }
+
+  static Future<void> save(Set<String> ids) async {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(prefsKey, ids.toList());
+  }
+}
+
+/// Conversation-list order (fix round, item 7): pinned conversations
+/// first (by last activity among themselves), then everyone else by
+/// last-message time, newest first. Pure, so it is unit-testable
+/// without pumping the list screen. Every place that sets the list
+/// state ([ConversationsNotifier.build]/[refresh]/[refreshSilently]/
+/// [updateLastMessage]) sorts through here — a new incoming message
+/// bumps its conversation to the top instead of only sorting on fetch.
+List<Conversation> sortConversationsForList(
+  List<Conversation> conversations, {
+  Set<String> pinnedIds = const <String>{},
+}) {
+  final List<Conversation> sorted = List<Conversation>.of(conversations);
+  sorted.sort((Conversation a, Conversation b) {
+    final bool aPinned = pinnedIds.contains(a.id);
+    final bool bPinned = pinnedIds.contains(b.id);
+    if (aPinned != bPinned) return aPinned ? -1 : 1;
+    return b.updatedAt.compareTo(a.updatedAt);
+  });
+  return sorted;
+}
+
 class ConversationsNotifier extends AsyncNotifier<List<Conversation>> {
+  /// Resolved DM display names by user id (fix round, item 6): the
+  /// backend sends no title for a DM and no display names at all, so
+  /// the notifier resolves the other participant via
+  /// `GET /users/:id/public` once and caches it — a refresh never
+  /// re-fetches a name it already knows.
+  final Map<String, PublicProfile> _resolvedProfiles =
+      <String, PublicProfile>{};
+
   @override
   Future<List<Conversation>> build() async {
+    ref.read(pinnedConversationIdsProvider.notifier).state =
+        await PinnedConversationsStore.load();
     final ChatRepository repository = ref.watch(chatRepositoryProvider);
-    return repository.getConversations();
+    final List<Conversation> conversations =
+        await repository.getConversations();
+    return _sorted(await _withResolvedTitles(conversations));
   }
+
+  /// The pinned ids currently in effect (for [sortConversationsForList]).
+  Set<String> get _pinnedIds => ref.read(pinnedConversationIdsProvider);
+
+  List<Conversation> _sorted(List<Conversation> conversations) =>
+      sortConversationsForList(conversations, pinnedIds: _pinnedIds);
 
   Future<void> refresh() async {
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(
-      () => ref.read(chatRepositoryProvider).getConversations(),
+      () async => _sorted(
+        await _withResolvedTitles(
+          await ref.read(chatRepositoryProvider).getConversations(),
+        ),
+      ),
     );
   }
 
@@ -51,11 +122,59 @@ class ConversationsNotifier extends AsyncNotifier<List<Conversation>> {
   /// error state.
   Future<void> refreshSilently() async {
     try {
-      final List<Conversation> fresh =
-          await ref.read(chatRepositoryProvider).getConversations();
+      final List<Conversation> fresh = _sorted(
+        await _withResolvedTitles(
+          await ref.read(chatRepositoryProvider).getConversations(),
+        ),
+      );
       state = AsyncValue.data(fresh);
     } catch (_) {
       // Best-effort: keep the last good list; the next poll retries.
+    }
+  }
+
+  /// Resolves list titles (fix round, item 6): a DM whose backend
+  /// title is empty gets the other participant's display name (and
+  /// avatar when the conversation has none) from `GET /users/:id/public`.
+  /// Groups keep their own title. A profile that cannot be fetched
+  /// (offline, unknown user) leaves the title empty — the list screen
+  /// falls back to a generic label instead of a wrong name. Fetches run
+  /// in parallel and only for DMs that still need a name.
+  Future<List<Conversation>> _withResolvedTitles(
+    List<Conversation> conversations,
+  ) async {
+    final String selfId = ref.read(authProvider).user?.id ?? '';
+    final List<Future<Conversation>> pending = conversations.map(
+      (Conversation c) async {
+        if (c.title.isNotEmpty) return c;
+        final String? otherId = c.otherParticipantId(selfId);
+        if (otherId == null) return c;
+        final PublicProfile? profile = await _resolveProfile(otherId);
+        if (profile == null || profile.displayName.isEmpty) return c;
+        return c.copyWith(
+          title: profile.displayName,
+          avatarUrl: c.avatarUrl ?? profile.avatarUrl,
+        );
+      },
+    ).toList();
+    return Future.wait(pending);
+  }
+
+  Future<PublicProfile?> _resolveProfile(String userId) async {
+    final PublicProfile? cached = _resolvedProfiles[userId];
+    if (cached != null) return cached;
+    try {
+      final Response<Map<String, dynamic>> res =
+          await ref.read(_chatDioProvider).get<Map<String, dynamic>>(
+                '/users/$userId/public',
+              );
+      final PublicProfile profile =
+          PublicProfile.fromJson(res.data ?? <String, dynamic>{});
+      _resolvedProfiles[userId] = profile;
+      return profile;
+    } catch (_) {
+      // Best-effort: an unresolvable name leaves the title empty.
+      return null;
     }
   }
 
@@ -106,19 +225,93 @@ class ConversationsNotifier extends AsyncNotifier<List<Conversation>> {
   }
 
   /// Updates the preview/last-message of one conversation in place after a
-  /// message is sent, without refetching the whole list.
+  /// message is sent, without refetching the whole list. Re-sorts (fix
+  /// round, item 7): a conversation with a new message jumps to the top
+  /// — the old in-place update kept it where it was until the next fetch.
   void updateLastMessage(String conversationId, Message message) {
     final List<Conversation>? current = state.valueOrNull;
     if (current == null) return;
     state = AsyncValue.data(
-      current
-          .map(
-            (Conversation c) => c.id == conversationId
-                ? c.copyWith(lastMessage: message, updatedAt: message.createdAt)
-                : c,
-          )
-          .toList(),
+      _sorted(
+        current
+            .map(
+              (Conversation c) => c.id == conversationId
+                  ? c.copyWith(
+                      lastMessage: message, updatedAt: message.createdAt)
+                  : c,
+            )
+            .toList(),
+      ),
     );
+  }
+
+  /// Pins or unpins a conversation (fix round, item 19). Local-only:
+  /// there is no backend pin endpoint, so the pin lives in
+  /// SharedPreferences on this device and the list sorts pinned chats
+  /// first (see [sortConversationsForList]). The list re-sorts at once.
+  Future<void> togglePin(String conversationId) async {
+    final Set<String> pinned = Set<String>.of(_pinnedIds);
+    if (pinned.contains(conversationId)) {
+      pinned.remove(conversationId);
+    } else {
+      pinned.add(conversationId);
+    }
+    ref.read(pinnedConversationIdsProvider.notifier).state = pinned;
+    await PinnedConversationsStore.save(pinned);
+    final List<Conversation>? current = state.valueOrNull;
+    if (current == null) return;
+    state = AsyncValue.data(_sorted(current));
+  }
+
+  /// Removes a conversation from this device's list (fix round,
+  /// item 19 — "delete conversation"). There is NO backend endpoint
+  /// to delete a conversation, so this uses the leave endpoint
+  /// (`DELETE /conversations/:id/participants/me`): leaving removes
+  /// the conversation from my list; the other participant keeps it.
+  /// For a group this is "leave group" (ownership transfers when the
+  /// owner leaves, per the backend). Removes the item optimistically;
+  /// on failure it comes back via refresh and the error is rethrown.
+  Future<void> leaveConversation(String conversationId) async {
+    final List<Conversation>? current = state.valueOrNull;
+    try {
+      await ref.read(_chatDioProvider).delete<void>(
+            '/conversations/$conversationId/participants/me',
+          );
+    } on DioException catch (e) {
+      throw AppException(
+        e.response?.data is Map<String, dynamic>
+            ? ((e.response?.data as Map<String, dynamic>)['message']
+                        ?.toString() ??
+                    'Could not remove this conversation.')
+            : 'Could not remove this conversation.',
+      );
+    }
+    if (current == null) return;
+    state = AsyncValue.data(
+      current.where((Conversation c) => c.id != conversationId).toList(),
+    );
+    ref.invalidate(archivedConversationsProvider);
+  }
+
+  /// Blocks the other user of a DM (`POST /users/block`, fix round,
+  /// item 19). Uses the shared [BlockRepository] so the id is also
+  /// recorded in [BlockedIdsStore] for the Blocked users screen. The
+  /// conversation stays in the list (WhatsApp behaviour: a blocked
+  /// chat remains visible, its messages just cannot be sent — the
+  /// backend enforces the block on send).
+  Future<void> blockUser(String userId) async {
+    try {
+      await BlockRepository(ref.read(_chatDioProvider)).blockUser(userId);
+      await BlockedIdsStore.recordBlocked(userId);
+    } on DioException catch (e) {
+      // BlockRepository does not map Dio errors itself: translate to
+      // AppException here so the UI can report it honestly.
+      final Object? data = e.response?.data;
+      final String message = data is Map<String, dynamic>
+          ? (data['message']?.toString() ?? 'Could not block this user.')
+          : 'Could not block this user.';
+      throw AppException(message);
+    }
   }
 }
 
@@ -330,6 +523,11 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     );
     final List<Message> current = state.valueOrNull ?? <Message>[];
     state = AsyncValue.data(<Message>[...current, optimistic]);
+    // Send swoosh on TAP (fix round): fires as soon as the optimistic
+    // message is added, before the server await — a slow confirm used
+    // to play the swoosh late, after the user had backgrounded the app.
+    // Best-effort inside the service (foreground gate lives there).
+    unawaited(ref.read(soundServiceProvider).playSend());
     try {
       final Message sent = await repository.sendMessage(
         conversationId: _conversationId,
@@ -350,9 +548,6 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       ref
           .read(conversationsProvider.notifier)
           .updateLastMessage(_conversationId, sent);
-      // Send swoosh (polish round, item 54): only on server confirm,
-      // never on a failed send. Best-effort inside the service.
-      unawaited(ref.read(soundServiceProvider).playSend());
     } on AppException {
       final List<Message> updated = (state.valueOrNull ?? <Message>[])
           .map(
@@ -362,6 +557,43 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
           .toList();
       state = AsyncValue.data(updated);
       rethrow;
+    }
+  }
+
+  /// Private @AI answer for a GROUP conversation (fix round,
+  /// item 17): `POST /conversations/:id/ask-ai` `{prompt}` returns
+  /// `{reply, citations}` and persists NO messages — the caller shows
+  /// the Q&A locally only, on the asker's device. A 404 means the
+  /// backend has not shipped the endpoint yet (Stream D): it surfaces
+  /// as an [AppException] with code `ask_ai_unavailable`, never as a
+  /// fake answer. DMs and the AI chat keep the normal mention flow
+  /// and never call this.
+  Future<PrivateAiAnswer> askAiPrivate(String prompt) async {
+    final String trimmed = prompt.trim();
+    if (trimmed.isEmpty) {
+      throw const AppException('Ask a question first.');
+    }
+    try {
+      final Response<Map<String, dynamic>> res =
+          await ref.read(_chatDioProvider).post<Map<String, dynamic>>(
+                '/conversations/$_conversationId/ask-ai',
+                data: <String, dynamic>{'prompt': trimmed},
+              );
+      final Map<String, dynamic> data = res.data ?? <String, dynamic>{};
+      return PrivateAiAnswer.fromJson(data);
+    } on DioException catch (e) {
+      final int? status = e.response?.statusCode;
+      if (status == 404) {
+        throw const AppException(
+          'Private AI answers are not available yet.',
+          code: 'ask_ai_unavailable',
+        );
+      }
+      final Object? raw = e.response?.data;
+      final String message = raw is Map<String, dynamic>
+          ? (raw['message']?.toString() ?? 'Could not ask the AI.')
+          : 'Could not ask the AI.';
+      throw AppException(message);
     }
   }
 
@@ -407,6 +639,9 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     );
     final List<Message> current = state.valueOrNull ?? <Message>[];
     state = AsyncValue.data(<Message>[...current, optimistic]);
+    // Send swoosh on TAP (fix round): fires with the optimistic bubble,
+    // before the upload + server await — see sendText.
+    unawaited(ref.read(soundServiceProvider).playSend());
     try {
       final MediaUploadResult uploaded =
           await ref.read(mediaUploaderProvider).uploadFile(
@@ -433,7 +668,6 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       ref
           .read(conversationsProvider.notifier)
           .updateLastMessage(_conversationId, sent);
-      unawaited(ref.read(soundServiceProvider).playSend());
     } on AppException {
       final List<Message> updated = (state.valueOrNull ?? <Message>[])
           .map(
@@ -477,6 +711,9 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     );
     final List<Message> current = state.valueOrNull ?? <Message>[];
     state = AsyncValue.data(<Message>[...current, optimistic]);
+    // Send swoosh on TAP (fix round): fires with the optimistic bubble,
+    // before the upload + server await — see sendText.
+    unawaited(ref.read(soundServiceProvider).playSend());
     try {
       // The recorder writes AAC-LC in a .m4a container; the backend's
       // allow-list has no audio/mp4, so the uploader sends it as
@@ -507,8 +744,6 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       ref
           .read(conversationsProvider.notifier)
           .updateLastMessage(_conversationId, sent);
-      // Send swoosh on server confirm (polish round, item 54).
-      unawaited(ref.read(soundServiceProvider).playSend());
     } on AppException {
       final List<Message> updated = (state.valueOrNull ?? <Message>[])
           .map(
@@ -561,9 +796,9 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       ref
           .read(conversationsProvider.notifier)
           .updateLastMessage(_conversationId, sent);
-      // Dolphin whoosh on server confirm (polish round, item 54): the
-      // swim overlay itself has no sound hook, so the whoosh plays from
-      // this send path, which is also what triggers the swim.
+      // Dolphin whoosh (polish round, item 54): plays from this send
+      // path. The swim overlay was removed in the fix round
+      // (2026-12-09); the whoosh remains for old dolphin messages.
       unawaited(ref.read(soundServiceProvider).playDolphin());
     } on AppException {
       final List<Message> updated = (state.valueOrNull ?? <Message>[])
@@ -662,6 +897,9 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     );
     final List<Message> current = state.valueOrNull ?? <Message>[];
     state = AsyncValue.data(<Message>[...current, optimistic]);
+    // Send swoosh on TAP (fix round): fires with the optimistic bubble,
+    // before the server await — see sendText.
+    unawaited(ref.read(soundServiceProvider).playSend());
     try {
       final Message sent = await repository.sendMessage(
         conversationId: _conversationId,
@@ -685,7 +923,6 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
       ref
           .read(conversationsProvider.notifier)
           .updateLastMessage(_conversationId, sent);
-      unawaited(ref.read(soundServiceProvider).playSend());
     } on AppException {
       final List<Message> updated = (state.valueOrNull ?? <Message>[])
           .map(
@@ -949,6 +1186,27 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
           .toList(),
     );
   }
+}
+
+/// The response of `POST /conversations/:id/ask-ai` (fix round,
+/// item 17): the private answer plus the source messages it was drawn
+/// from. Nothing here is persisted — the caller renders it locally only.
+class PrivateAiAnswer {
+  const PrivateAiAnswer({required this.reply, this.citations = const <MessageCitation>[]});
+
+  /// Parses the `POST .../ask-ai` response: `{reply, citations?}`.
+  /// A missing `reply` reads as an empty answer (the caller shows
+  /// nothing rather than crashing); citations tolerate the memory-ask
+  /// `snippet` shape too (see [parseCitations]).
+  factory PrivateAiAnswer.fromJson(Map<String, dynamic> json) {
+    return PrivateAiAnswer(
+      reply: (json['reply'] as String?) ?? '',
+      citations: parseCitations(json['citations']),
+    );
+  }
+
+  final String reply;
+  final List<MessageCitation> citations;
 }
 
 /// Bumped whenever a star changes anywhere (chat toggle, AI-chat

@@ -22,10 +22,20 @@ identity is the blue letter B with a white dolphin forming it.
 * Splash (``launch_image.png``): the white logo on transparency; the
   native launch background is the same deep gradient
   (@drawable/splash_background_gradient), so white shows through.
+  The canvas is 720 px so the logo renders at 180 dp — EXACTLY the
+  Flutter splash logo size (splash_screen.dart) — so the native frame
+  and the Flutter splash's first frame are identical (fix round
+  2026-12-09, item 2: one splash, static logo).
 
 Framing: the logo asset is tight-cropped (568x641, not square), so
 art is fitted INSIDE the target box preserving aspect ratio (never
 stretched to square).
+
+Icon sizing (fix round 2026-12-09, item 1 — Ibrahim: the logo was
+slightly clipped by the icon shape): the art is ~70% of the canvas
+on both the legacy icon and the adaptive foreground, leaving a clear
+padding margin inside every launcher mask. The old 89% legacy /
+81% adaptive fractions pushed the logo's edges into the mask.
 
 Usage:  python3 mobile/tools/generate_launcher_icon.py
         (run from the repo root or anywhere; paths are resolved
@@ -55,10 +65,15 @@ GRADIENT_STOPS = ((0.0, (0x08, 0x20, 0x61)),
 
 LEGACY_SIZES = (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96),
                 ("xxhdpi", 144), ("xxxhdpi", 192))
-LEGACY_ART_FRACTION = 172 / 192
+# Fix round 2026-12-09 item 1: ~70% art (was 172/192 legacy,
+# 350/432 adaptive) — the logo's edges were clipped by the icon
+# shape at the old fractions.
+LEGACY_ART_FRACTION = 0.70
 ADAPTIVE_SIZE = 432
-ADAPTIVE_ART_FRACTION = 350 / 432
-LAUNCH_IMAGE_SIZE = 512
+ADAPTIVE_ART_FRACTION = 0.70
+# 720 px canvas: the launch image lives in mipmap-xxxhdpi (4x), so
+# the logo renders at 180 dp — the Flutter splash logo size.
+LAUNCH_IMAGE_SIZE = 720
 
 
 def vertical_gradient(size: int) -> Image.Image:

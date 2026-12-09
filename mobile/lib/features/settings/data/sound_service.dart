@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,9 +15,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 ///   detected. The sounds are short (<0.4 s) and played at low volume
 ///   (0.4) to stay unobtrusive; the Settings toggle is the off switch.
 /// - The dolphin whoosh plays from the dolphin send path
-///   ([AppSoundService.playDolphin]); the swim overlay itself lives in
-///   another worker's files and has no sound hook, so no sound is wired
-///   into the overlay directly.
+///   ([AppSoundService.playDolphin]). The swim overlay was removed in
+///   the fix round (2026-12-09); the whoosh remains for old dolphin
+///   messages.
+/// - Foreground gate (fix round, 2026-12-09): NO in-app sound plays
+///   unless the app is in the foreground ([AppLifecycleState.resumed]).
+///   The gate lives once in [_play], so every sound — send swoosh,
+///   received ding, key click, dolphin — is covered. Without it a slow
+///   send confirm played the swoosh after the user had backgrounded
+///   the app, and the received ding doubled with the FCM system
+///   notification in the background.
 
 const String _soundsEnabledPrefsKey = 'blablax_sounds_enabled';
 
@@ -66,12 +74,33 @@ class JustAudioSoundPlayer implements SoundPlayer {
 }
 
 class AppSoundService {
-  AppSoundService({required SoundPlayer player, required bool Function() isEnabled})
-      : _player = player,
-        _isEnabled = isEnabled;
+  AppSoundService({
+    required SoundPlayer player,
+    required bool Function() isEnabled,
+    AppLifecycleState Function()? lifecycleState,
+  })  : _player = player,
+        _isEnabled = isEnabled,
+        _lifecycleState = lifecycleState ?? _defaultLifecycleState;
 
   final SoundPlayer _player;
   final bool Function() _isEnabled;
+
+  /// Current app lifecycle state. Injectable so tests can drive the
+  /// foreground gate without a widget binding; defaults to the real
+  /// [WidgetsBinding] state. A missing binding (or a null state) is
+  /// treated as foreground so sounds keep working in plain unit tests
+  /// and in early startup — the gate only ever *suppresses* sounds
+  /// when the lifecycle is positively known to be non-foreground.
+  final AppLifecycleState Function() _lifecycleState;
+
+  static AppLifecycleState _defaultLifecycleState() {
+    try {
+      return WidgetsBinding.instance.lifecycleState ??
+          AppLifecycleState.resumed;
+    } catch (_) {
+      return AppLifecycleState.resumed;
+    }
+  }
 
   /// Last key-click play: keystrokes are throttled so holding a key (or
   /// fast typing) does not stack overlapping clicks.
@@ -88,6 +117,12 @@ class AppSoundService {
 
   Future<void> _play(String asset) async {
     if (!_isEnabled()) return;
+    // Foreground gate (fix round, 2026-12-09): never play an in-app
+    // sound while the app is not in the foreground. A send confirm
+    // that arrives after the user backgrounded the app must stay
+    // silent (the system notification, if any, is the sound), and a
+    // received message must not ding on top of its FCM notification.
+    if (_lifecycleState() != AppLifecycleState.resumed) return;
     try {
       await _player.play(asset);
     } catch (_) {

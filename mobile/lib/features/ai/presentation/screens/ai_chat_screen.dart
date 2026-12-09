@@ -70,6 +70,22 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
   /// and dispose is where the dialogue is persisted on exit.
   late final AiChatNotifier _aiChatNotifier;
 
+  /// Whether the open-at-last-message jump (fix round, item 11)
+  /// already ran for this screen instance. Once only: the list rebuilds
+  /// on every stream chunk, and re-jumping would yank the user away
+  /// from where they scrolled to.
+  bool _jumpedToBottomOnOpen = false;
+
+  /// Opens at the LAST message (fix round, item 11): this list is a
+  /// forward list, so without this it opens at the oldest reply. Runs
+  /// once per screen instance and never again, so reading older replies
+  /// is never yanked away.
+  void _jumpToBottomOnOpen() {
+    if (_jumpedToBottomOnOpen) return;
+    _jumpedToBottomOnOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+  }
+
   @override
   void initState() {
     super.initState();
@@ -80,8 +96,14 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
     unawaited(_loadStars());
     // Round 4, item 36: the dialogue is no longer memory-only — the
     // saved conversation is restored on open, so leaving the app
-    // (or restarting it) no longer deletes it.
-    unawaited(_aiChatNotifier.restoreHistory());
+    // (or restarting it) no longer deletes it. The restore is async,
+    // so the open-at-last-message jump waits for it (fix round,
+    // item 11): without this the screen opens at the oldest reply.
+    unawaited(
+      _aiChatNotifier.restoreHistory().then((_) {
+        if (mounted) _jumpToBottomOnOpen();
+      }),
+    );
   }
 
   @override
@@ -458,6 +480,13 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
           (_) => _scrollToBottomIfNear(),
         );
       }
+      // First load (fix round, item 11): the history may already be
+      // restored before this listener first fires — open at the last
+      // message instead of the oldest reply. Once only (see
+      // [_jumpToBottomOnOpen]).
+      if ((previous?.isEmpty ?? true) && next.isNotEmpty) {
+        _jumpToBottomOnOpen();
+      }
     });
 
     final models = modelsAsync.valueOrNull ?? const <AiModel>[];
@@ -491,7 +520,7 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
         children: [
           Expanded(
             child: modelsAsync.when(
-              loading: () => const Center(child: DolphinSwim(size: 72)),
+              loading: () => const Center(child: CircularProgressIndicator()),
               error: (error, _) => _ErrorState(
                 message:
                     'Could not load models. Check your connection and try again.',
@@ -892,13 +921,18 @@ class _MessageBubbleState extends State<_MessageBubble> {
                 color: BlablaXColors.starGold,
               ),
             ),
-          // While streaming, the dolphin swims instead of a plain
-          // spinner (branding stretch); the blinking cursor stays.
+          // While streaming, a small spinner instead of a plain
+          // text cursor (fix round 2026-12-09, item 4 — the
+          // swimming dolphin is gone); the blinking cursor stays.
           if (message.isStreaming)
             const Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                DolphinSwim(size: 28),
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
                 SizedBox(width: 6),
                 // Blinking-cursor stand-in: a small pulsing dot via progress
                 // indicator above; content grows as chunks arrive.

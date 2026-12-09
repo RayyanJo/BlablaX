@@ -27,10 +27,88 @@ class AppLocalizationsAr extends AppLocalizations {
   String get bioTooLong => 'يجب أن تكون النبذة 500 حرف كحد أقصى';
 
   @override
+  String get block_blockFailed => 'تعذّر حظر هذا المستخدم. حاول مرة أخرى.';
+
+  @override
+  String get block_blockUser => 'حظر';
+
+  @override
+  String get block_blockedUsers => 'المستخدمون المحظورون';
+
+  @override
+  String get block_confirm => 'حظر هذا المستخدم؟ لن يتمكن من إرسال رسائل إليك.';
+
+  @override
+  String get block_empty => 'لا يوجد مستخدمون محظورون بعد';
+
+  @override
+  String get block_listNote => 'المستخدمون الذين حظرتهم من هذا الجهاز.';
+
+  @override
+  String get block_searchEmpty => 'لم يتم العثور على مستخدمين';
+
+  @override
+  String get block_searchHint => 'ابحث بالاسم أو البريد الإلكتروني';
+
+  @override
+  String get block_unblockUnavailable => 'إلغاء الحظر غير متاح بعد — الخادم لا يوفر خيار إلغاء الحظر.';
+
+  @override
+  String get block_userBlocked => 'تم حظر المستخدم';
+
+  @override
   String get blockedUsersNotAvailable => 'المستخدمون المحظورون غير متاحين بعد';
 
   @override
   String get changePhoto => 'تغيير الصورة';
+
+  @override
+  String get chat_askAiPrivateFailed => 'تعذّر الحصول على إجابة خاصة. حاول مجدداً.';
+
+  @override
+  String get chat_askAiPrivateThinking => 'جارٍ سؤال الذكاء الاصطناعي بشكل خاص…';
+
+  @override
+  String get chat_askAiPrivateUnavailable => 'الإجابات الخاصة من الذكاء الاصطناعي غير متوفرة بعد — حاول مجدداً لاحقاً.';
+
+  @override
+  String get chat_conversationDeleted => 'تم حذف المحادثة';
+
+  @override
+  String get chat_deleteConversation => 'حذف المحادثة';
+
+  @override
+  String get chat_deleteConversationConfirm => 'حذف هذه المحادثة؟ ستتم إزالتها من محادثاتك.';
+
+  @override
+  String get chat_fallbackTitle => 'محادثة';
+
+  @override
+  String get chat_groupFallbackTitle => 'مجموعة';
+
+  @override
+  String get chat_leftGroup => 'لقد غادرت المجموعة';
+
+  @override
+  String get chat_leaveGroup => 'مغادرة المجموعة';
+
+  @override
+  String get chat_leaveGroupConfirm => 'مغادرة هذه المجموعة؟ ستتوقف عن تلقي رسائلها.';
+
+  @override
+  String get chat_onlyYouCanSee => 'أنت فقط من يرى هذا';
+
+  @override
+  String get chat_pin => 'تثبيت';
+
+  @override
+  String get chat_recordingTapToStop => 'جارٍ التسجيل — اضغط للإيقاف';
+
+  @override
+  String get chat_source => 'المصدر';
+
+  @override
+  String get chat_unpin => 'إلغاء التثبيت';
 
   @override
   String get displayName => 'الاسم الظاهر';
@@ -139,6 +217,15 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get language => 'اللغة';
+
+  @override
+  String get lang_chooseLanguage => 'اختر لغتك';
+
+  @override
+  String get lang_chooseLanguageHint => 'يمكنك تغيير هذا لاحقًا من الإعدادات.';
+
+  @override
+  String get lang_continue => 'متابعة';
 
   @override
   String get lightMode => 'الوضع الفاتح';
@@ -480,6 +567,12 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get qrScanFailed => 'تعذّرت قراءة ذلك الرمز. حاول مجدداً.';
+
+  @override
+  String get qrPickFromGallery => 'اختيار من المعرض';
+
+  @override
+  String get qrNoCodeInImage => 'لا يوجد رمز QR في هذه الصورة. جرّب صورة أخرى.';
 
   @override
   String get startChat => 'ابدأ المحادثة';

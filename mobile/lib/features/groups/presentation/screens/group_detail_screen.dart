@@ -187,7 +187,16 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(group?.title.isEmpty ?? true ? 'Group' : group!.title),
+        // Explicit theme colour (fix round 2026-12-09, item 5):
+        // the group name must stay readable in light mode — it
+        // must never inherit a light colour from an ancestor.
+        // (Size/weight still come from the AppBar theme.)
+        title: Text(
+          group?.title.isEmpty ?? true ? 'Group' : group!.title,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
+        ),
         actions: <Widget>[
           IconButton(
             icon: Icon(
@@ -253,7 +262,15 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                     ),
                   ],
                 ),
-                title: Text(group.title.isEmpty ? 'Group' : group.title),
+                // Explicit theme colour (fix round 2026-12-09,
+                // item 5): the group name must stay readable in
+                // light mode, like the AppBar title above.
+                title: Text(
+                  group.title.isEmpty ? 'Group' : group.title,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
                 subtitle: Text('${members.length} members'),
               ),
               const Divider(),
