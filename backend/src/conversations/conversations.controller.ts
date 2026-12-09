@@ -1,7 +1,7 @@
-import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { ConversationsService } from './conversations.service';
-import { AddParticipantDto, CreateConversationDto, CreateDmDto, SetArchivedDto, SetConversationAvatarDto, SetDisappearingDto } from './dto';
+import { AddParticipantDto, CreateConversationDto, CreateDmDto, SetArchivedDto, SetConversationAvatarDto, SetDisappearingDto, SetParticipantRoleDto } from './dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 @Controller('conversations') @UseGuards(JwtAuthGuard)
@@ -21,8 +21,23 @@ export class ConversationsController {
   // NOTE: 'archived' MUST be declared before ':id' — otherwise Nest
   // captures 'archived' as a conversation id.
   @Get('archived') listArchived(@CurrentUser('sub') id: string) { return this.convs.listArchived(id); }
-  @Get(':id') get(@Param('id') id: string) { return this.convs.get(id); }
-  @Post(':id/participants') add(@Param('id') id: string, @Body() dto: AddParticipantDto) { return this.convs.addParticipant(id, dto.userId, (dto.role as 'member') || 'member'); }
+  @Get(':id') get(@Param('id') id: string, @CurrentUser('sub') userId: string) { return this.convs.get(id, userId); }
+  /** Add a participant (owner/admin only; only the owner may grant 'admin'). */
+  @Post(':id/participants') add(@Param('id') id: string, @CurrentUser('sub') userId: string, @Body() dto: AddParticipantDto) {
+    return this.convs.addParticipant(userId, id, dto.userId, (dto.role as 'member') || 'member');
+  }
+  // NOTE: 'me' MUST be declared before ':userId' — otherwise Nest
+  // captures 'me' as a user id. Same reason 'archived' precedes ':id'.
+  /** Leave the conversation (the owner leaving transfers ownership). */
+  @Delete(':id/participants/me') leave(@Param('id') id: string, @CurrentUser('sub') userId: string) { return this.convs.leaveConversation(id, userId); }
+  /** Remove a participant (owner only; the owner cannot be removed). */
+  @Delete(':id/participants/:userId') remove(@Param('id') id: string, @CurrentUser('sub') callerId: string, @Param('userId') userId: string) {
+    return this.convs.removeParticipant(callerId, id, userId);
+  }
+  /** Change a participant's role (owner only, 'member' | 'admin'). */
+  @Patch(':id/participants/:userId/role') setRole(@Param('id') id: string, @CurrentUser('sub') callerId: string, @Param('userId') userId: string, @Body() dto: SetParticipantRoleDto) {
+    return this.convs.setParticipantRole(callerId, id, userId, dto.role as 'member' | 'admin');
+  }
   /** Archive / unarchive a conversation for the caller only. Any participant may archive for themselves. */
   @Patch(':id/archive') async setArchived(@Param('id') id: string, @CurrentUser('sub') userId: string, @Body() dto: SetArchivedDto) {
     return this.convs.setArchived(id, userId, dto.archived);

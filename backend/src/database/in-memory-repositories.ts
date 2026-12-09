@@ -103,6 +103,17 @@ export class InMemoryConversationRepository implements ConversationRepository {
     if (!c.participants.some((p) => p.userId === userId)) c.participants.push({ userId, role, joinedAt: new Date() });
     return c;
   }
+  async removeParticipant(id: string, userId: string): Promise<Conversation | undefined> {
+    const c = this.convs.get(id); if (!c) return undefined;
+    c.participants = c.participants.filter((p) => p.userId !== userId);
+    return c;
+  }
+  async setParticipantRole(id: string, userId: string, role: Participant['role']): Promise<Conversation | undefined> {
+    const c = this.convs.get(id); if (!c) return undefined;
+    const p = c.participants.find((x) => x.userId === userId);
+    if (p) p.role = role;
+    return c;
+  }
   async setAvatar(id: string, avatarUrl: string): Promise<Conversation | undefined> {
     const c = this.convs.get(id); if (!c) return undefined; c.avatarUrl = avatarUrl; return c;
   }

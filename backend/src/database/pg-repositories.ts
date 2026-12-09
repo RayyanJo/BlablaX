@@ -216,6 +216,14 @@ export class PgConversationRepository implements ConversationRepository {
     );
     return this.get(id);
   }
+  async removeParticipant(id: string, userId: string): Promise<Conversation | undefined> {
+    await this.pool.query('DELETE FROM conversation_participants WHERE conversation_id = $1 AND user_id = $2', [id, userId]);
+    return this.get(id);
+  }
+  async setParticipantRole(id: string, userId: string, role: Participant['role']): Promise<Conversation | undefined> {
+    await this.pool.query('UPDATE conversation_participants SET role = $1 WHERE conversation_id = $2 AND user_id = $3', [role, id, userId]);
+    return this.get(id);
+  }
   async setAvatar(id: string, avatarUrl: string): Promise<Conversation | undefined> {
     const { rows } = await this.pool.query('UPDATE conversations SET avatar_url = $1 WHERE id = $2 RETURNING *', [avatarUrl, id]);
     if (!rows[0]) return undefined;

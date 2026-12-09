@@ -83,6 +83,18 @@ export interface ConversationRepository {
   listForUser(userId: string): Promise<Conversation[]>;
   isParticipant(id: string, userId: string): Promise<boolean>;
   addParticipant(id: string, userId: string, role: Participant['role']): Promise<Conversation | undefined>;
+  /**
+   * Remove one participant (leave / owner removal). Undefined when the
+   * conversation does not exist; removing a non-participant is a no-op
+   * that still returns the conversation.
+   */
+  removeParticipant(id: string, userId: string): Promise<Conversation | undefined>;
+  /**
+   * Change one participant's role (owner transfer on leave / owner
+   * promotion-demotion). Undefined when the conversation does not
+   * exist; a non-participant target leaves the conversation unchanged.
+   */
+  setParticipantRole(id: string, userId: string, role: Participant['role']): Promise<Conversation | undefined>;
   /** Set the conversation (group) picture reference (`avatar_url`, same `media:<id>` convention as users). Undefined when the conversation does not exist. */
   setAvatar(id: string, avatarUrl: string): Promise<Conversation | undefined>;
   /** The conversation whose stored avatar references this media asset (see findByAvatarMediaId on UserRepository). */

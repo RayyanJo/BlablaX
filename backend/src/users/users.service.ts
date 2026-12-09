@@ -2,6 +2,8 @@ import { Inject, Injectable, BadRequestException, NotFoundException, Optional } 
 import { USER_REPOSITORY, UserRepository } from '../database/repositories';
 import { isPlanName } from '../subscriptions/plans';
 import { MediaService } from '../media/media.service';
+/** Strict UUID shape: Pg throws a 500 on a malformed uuid, so ids from the URL 404 here first (same rule as conversations). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type UserRole = 'user' | 'moderator' | 'admin';
 export interface PrivacySettings { showLastSeen: boolean; allowAiInGroups: boolean; allowMessagesFromStrangers: boolean; }
 export interface UserRecord { id: string; email: string; displayName: string; bio?: string; avatarUrl?: string; role: UserRole; /** Null for Google-only accounts (no password). */ passwordHash: string | null; privacy: PrivacySettings; createdAt: Date; banned?: boolean; /** Subscription plan; 'free' when unset. Quota dimensions only — no prices (see src/subscriptions/plans.ts). */ plan?: string; /** Google `sub` for accounts created or linked via Google sign-in. */ googleId?: string; /** 'email' (default) or 'google'. */ provider?: string; }
@@ -128,9 +130,35 @@ export class UsersService {
     if (resolved === undefined) return view;
     return { ...view, avatarUrl: resolved };
   }
-  /** Public profile for any user (QR scan / add-friend): 404 when unknown. */
+  /** Public profile for any user (QR scan / add-friend): 404 when unknown, or when the id is not a UUID (Pg would 500). */
   async getPublicProfile(id: string): Promise<{ id: string; displayName: string; bio?: string; avatarUrl?: string }> {
+    if (!UUID_RE.test(id)) throw new NotFoundException('User not found');
     const u = await this.repo.findById(id); if (!u) throw new NotFoundException('User not found'); return this.safePublicViewResolved(u);
+  }
+  /**
+   * Viewer-aware profile view for GET /users/:id (leak fix, Part B).
+   * 404 when the user does not exist. The caller themself gets the full
+   * publicViewResolved (their own email/plan/role/privacy); ANY other
+   * viewer gets ONLY the safe public view {id, displayName, bio,
+   * avatarUrl} — never email, plan, role, banned, googleId, provider
+   * or privacy. A missing/undefined viewer is treated as "other".
+   */
+  async getViewFor(id: string, viewerId: string | undefined): Promise<Omit<UserRecord, 'passwordHash'> | { id: string; displayName: string; bio?: string; avatarUrl?: string }> {
+    const u = await this.repo.findById(id); if (!u) throw new NotFoundException('User not found');
+    if (viewerId !== undefined && viewerId === id) return this.publicViewResolved(u);
+    return this.safePublicViewResolved(u);
+  }
+  /**
+   * Public user search for GET /users/search (Part B). An empty or
+   * whitespace-only query returns [] without touching the repository
+   * (the Pg search would otherwise match everything with `%%`).
+   * Every result is mapped through safePublicViewResolved — email and
+   * all other private fields are never returned.
+   */
+  async searchPublic(query: string): Promise<Array<{ id: string; displayName: string; bio?: string; avatarUrl?: string }>> {
+    if (!query || !query.trim()) return [];
+    const results = await this.repo.search(query);
+    return Promise.all(results.map((u) => this.safePublicViewResolved(u)));
   }
   private async require(id: string): Promise<UserRecord> { const u = await this.repo.findById(id); if (!u) throw new NotFoundException('User not found'); return u; }
 }

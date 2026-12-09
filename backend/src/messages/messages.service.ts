@@ -120,6 +120,27 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
   }
   onModuleDestroy() { if (this.expiryTimer) clearInterval(this.expiryTimer); }
   async send(conversationId: string, senderId: string, type: MessageType, content?: string, mediaId?: string, replyToId?: string, participantIds?: string[]): Promise<Message> {
+    // Security round C — block enforcement (fail-closed, before the
+    // message is persisted): when the user repository is wired and
+    // participantIds names other participants, a block in EITHER
+    // direction between the sender and ANY other participant refuses
+    // the whole send with 403 (isBlocked is symmetric, so one call
+    // per other participant covers both directions). This covers DMs
+    // (the single other participant) and groups (any participant).
+    // Documented trade-off: one member can therefore silence another
+    // in every shared group; the softer per-recipient delivery
+    // filtering is a later round, not this one. When no user
+    // repository is wired (older manual constructions) or
+    // participantIds is empty/undefined, the check is skipped and
+    // send behaves exactly as before.
+    if (this.users && participantIds && participantIds.length > 0) {
+      const others = participantIds.filter((id) => id !== senderId);
+      for (const other of others) {
+        if (await this.users.isBlocked(senderId, other)) {
+          throw new ForbiddenException('Cannot send a message to a blocked user');
+        }
+      }
+    }
     // Media gate (Phase 1 batch B): an image/video/voice/file message
     // carrying a mediaId must reference a ready asset the sender owns
     // (400 otherwise). Messages without a mediaId are unchanged.

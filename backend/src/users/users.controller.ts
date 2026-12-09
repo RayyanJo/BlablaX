@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Inject, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Inject, NotFoundException, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { BlockDto, SetAvatarDto, UpdatePrivacyDto, UpdateProfileDto } from './dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { PRESENCE_STORE } from '../database/repositories';
 import type { PresenceStore } from '../database/presence-store';
+/** Strict UUID check (v1–v5 shape) — guards GET /users/:id against Pg 500s on garbage ids. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 @Controller('users')
 @UseGuards(JwtAuthGuard)
 export class UsersController {
@@ -40,7 +42,19 @@ export class UsersController {
     }
   }
   @Get(':id/public') async publicProfile(@Param('id') id: string) { return this.users.getPublicProfile(id); }
-  @Get(':id') async get(@Param('id') id: string) { const u = await this.users.findById(id); return u ? this.users.publicViewResolved(u) : { error: 'not found' }; }
+  /**
+   * Public user search — MUST be declared before `@Get(':id')`: Nest
+   * matches routes in declaration order, and without this `search`
+   * would fall through to `:id` with id='search' (Pg then 500s with
+   * "invalid input syntax for type uuid"). Empty/missing q returns [].
+   */
+  @Get('search') async search(@Query('q') q?: string) { return this.users.searchPublic(q ?? ''); }
+  @Get(':id') async get(@Param('id') id: string, @CurrentUser('sub') callerId: string) {
+    // A non-UUID id can never be a user: 404 here instead of letting
+    // Pg throw a 500 ("invalid input syntax for type uuid").
+    if (!UUID_RE.test(id)) throw new NotFoundException('User not found');
+    return this.users.getViewFor(id, callerId);
+  }
   @Post('block') block(@CurrentUser('sub') id: string, @Body() dto: BlockDto) { return this.users.block(id, dto.targetUserId, dto.reason); }
   @Post('report') report(@CurrentUser('sub') id: string, @Body() dto: BlockDto) { return this.users.report(id, dto.targetUserId, dto.reason || 'reported'); }
 }

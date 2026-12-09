@@ -7,6 +7,8 @@ export interface Participant { userId: string; role: 'owner' | 'admin' | 'member
 export interface Conversation { id: string; type: ConversationType; title?: string; participants: Participant[]; createdBy: string; createdAt: Date; disappearingSeconds?: number | null; /** Group picture: a plain https URL, or a `media:<assetId>` reference resolved to a fresh presigned GET URL at serialization time (same convention as user avatars). */ avatarUrl?: string; /** Latest non-deleted message, attached by listForUser only (null when the conversation has no surviving message). The app parses it with Message.fromJson for the list tile preview. */ lastMessage?: Message | null; /** Last-activity time: the last message's createdAt, else createdAt. The app's tile time reads this (updatedAt), falling back to createdAt. */ updatedAt?: Date; }
 /** Allowed disappearing-message timers: null = off, else 1 day / 7 days / 90 days. */
 export const ALLOWED_DISAPPEARING_SECONDS: ReadonlyArray<number> = [86400, 604800, 7776000];
+/** Canonical UUID shape (v1–v5). Pg throws a 500 on a non-UUID id sent to a uuid column, so ids from the URL are validated against this first and 404 instead. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * ConversationsService — business rules only; persistence lives in the
  * injected ConversationRepository (Postgres when DATABASE_URL is set,
@@ -26,8 +28,33 @@ export class ConversationsService {
     // a `media:` avatar reference is omitted, never leaked raw.
     @Optional() private readonly media?: MediaService,
   ) {}
-  create(createdBy: string, type: ConversationType, participantIds: string[], title?: string): Promise<Conversation> {
+  /**
+   * Load a conversation or 404. A non-UUID id 404s here instead of
+   * letting Pg throw a 500 on the uuid column. Shared by every
+   * participant-gated method below (get / add / leave / remove / role).
+   */
+  private async requireConversation(id: string): Promise<Conversation> {
+    if (!UUID_RE.test(id)) throw new NotFoundException('Conversation not found');
+    const c = await this.repo.get(id);
+    if (!c) throw new NotFoundException('Conversation not found');
+    return c;
+  }
+  /**
+   * Create a conversation. When the users repo is wired (the real
+   * module always wires it), a block in either direction between the
+   * creator and any participant 403s — a blocked user must not be
+   * pulled into a conversation with the person who blocked them (or
+   * whom they blocked). Without the repo the check is skipped, so
+   * older manual constructions keep working.
+   */
+  async create(createdBy: string, type: ConversationType, participantIds: string[], title?: string): Promise<Conversation> {
     const ids = Array.from(new Set([createdBy, ...participantIds]));
+    if (this.users) {
+      for (const other of ids) {
+        if (other === createdBy) continue;
+        if (await this.users.isBlocked(createdBy, other)) throw new ForbiddenException('Cannot create a conversation with a blocked user');
+      }
+    }
     const participants: Participant[] = ids.map((userId, i) => ({ userId, role: i === 0 ? 'owner' : 'member', joinedAt: new Date() }));
     return this.repo.create({ createdBy, type, title, participants });
   }
@@ -46,12 +73,27 @@ export class ConversationsService {
     if (!this.users) throw new Error('getOrCreateDm requires a UserRepository');
     const [caller, other] = await Promise.all([this.users.findById(callerId), this.users.findById(otherUserId)]);
     if (!caller || !other) throw new NotFoundException('User not found');
+    // A block in either direction bars the DM — including returning an
+    // EXISTING one, so a block also cuts off a conversation created
+    // before the block. isBlocked is symmetric (checks both directions).
+    if (await this.users.isBlocked(callerId, otherUserId)) throw new ForbiddenException('Cannot create a DM with a blocked user');
     const existing = await this.repo.findDmByParticipants(callerId, otherUserId);
     if (existing) return { conversation: existing, created: false };
     const conversation = await this.create(callerId, ConversationType.DM, [otherUserId]);
     return { conversation, created: true };
   }
-  async get(id: string): Promise<Conversation> { const c = await this.repo.get(id); if (!c) throw new NotFoundException('Conversation not found'); return this.resolveAvatar(c); }
+  /**
+   * One conversation by id. Without a viewer the behaviour is
+   * unchanged (internal callers: messages, communities, disappearing
+   * timer). WITH a viewer, a non-participant gets 403 — a conversation
+   * must never be readable by a stranger. A non-UUID id 404s (Pg
+   * throws a 500 on a malformed uuid, see UUID_RE).
+   */
+  async get(id: string, viewerId?: string): Promise<Conversation> {
+    const c = await this.requireConversation(id);
+    if (viewerId !== undefined && !c.participants.some((p) => p.userId === viewerId)) throw new ForbiddenException('Not a participant');
+    return this.resolveAvatar(c);
+  }
   /**
    * Set the group picture from a ready media asset the caller owns.
    * The conversation has roles (owner/admin/member), so only the
@@ -61,8 +103,7 @@ export class ConversationsService {
    * `media:<assetId>` reference and resolved at serialization time.
    */
   async setAvatar(conversationId: string, userId: string, mediaId: string): Promise<Conversation> {
-    const c = await this.repo.get(conversationId);
-    if (!c) throw new NotFoundException('Conversation not found');
+    const c = await this.requireConversation(conversationId);
     const me = c.participants.find((p) => p.userId === userId);
     if (!me) throw new ForbiddenException('Not a participant');
     if (me.role !== 'owner' && me.role !== 'admin') throw new ForbiddenException('Only the owner or an admin can change the group picture');
@@ -130,8 +171,7 @@ export class ConversationsService {
    * not a participant.
    */
   async setArchived(conversationId: string, userId: string, archived: boolean): Promise<{ conversationId: string; archived: boolean }> {
-    const c = await this.repo.get(conversationId);
-    if (!c) throw new NotFoundException('Conversation not found');
+    const c = await this.requireConversation(conversationId);
     if (!c.participants.some((p) => p.userId === userId)) throw new ForbiddenException('Not a participant');
     await this.repo.setArchived(userId, conversationId, archived);
     return { conversationId, archived };
@@ -145,8 +185,110 @@ export class ConversationsService {
     return this.repo.clearArchivedForConversationExcept(conversationId, exceptUserId);
   }
   isParticipant(id: string, userId: string): Promise<boolean> { return this.repo.isParticipant(id, userId); }
-  async addParticipant(id: string, userId: string, role: Participant['role'] = 'member'): Promise<Conversation> {
-    const c = await this.repo.addParticipant(id, userId, role); if (!c) throw new NotFoundException('Conversation not found'); return c;
+  /**
+   * Add a participant — HTTP path (caller-checked). 404 missing
+   * conversation; 403 caller not a participant; 403 caller neither
+   * owner nor admin; 403 only the owner may grant 'admin'; 400 invalid
+   * role; 404 unknown target user (when the users repo is wired); 403
+   * a block between the target and the caller or any current
+   * participant (when the users repo is wired).
+   */
+  async addParticipant(callerId: string, id: string, userId: string, role: Participant['role']): Promise<Conversation>;
+  /**
+   * Add a participant — INTERNAL path (3 args), kept for
+   * CommunitiesService.addCommunityMember / addChannelMember: those
+   * already authorized the adder as a community owner/admin, and
+   * community membership itself grants channel access, so no caller
+   * checks run here. Same persistence as before (no-op when the user
+   * is already a participant). The 4-arg form above is the only one
+   * the HTTP controller uses.
+   */
+  async addParticipant(id: string, userId: string, role?: Participant['role']): Promise<Conversation>;
+  async addParticipant(...args: unknown[]): Promise<Conversation> {
+    if (args.length >= 4) {
+      const [callerId, id, userId, role] = args as [string, string, string, Participant['role']];
+      return this.addParticipantChecked(callerId, id, userId, role);
+    }
+    const [id, userId, role = 'member'] = args as [string, string, Participant['role']?];
+    const c = await this.repo.addParticipant(id, userId, role);
+    if (!c) throw new NotFoundException('Conversation not found');
+    return c;
+  }
+  private async addParticipantChecked(callerId: string, id: string, userId: string, role: Participant['role']): Promise<Conversation> {
+    const c = await this.requireConversation(id);
+    const caller = c.participants.find((p) => p.userId === callerId);
+    if (!caller) throw new ForbiddenException('Not a participant');
+    if (caller.role !== 'owner' && caller.role !== 'admin') throw new ForbiddenException('Only the owner or an admin can add participants');
+    if (role === 'admin' && caller.role !== 'owner') throw new ForbiddenException('Only the owner can add an admin');
+    if (role !== 'member' && role !== 'admin') throw new BadRequestException("role must be 'member' or 'admin'");
+    if (this.users) {
+      if (!(await this.users.findById(userId))) throw new NotFoundException('User not found');
+      if (await this.users.isBlocked(callerId, userId)) throw new ForbiddenException('Cannot add a blocked user');
+      for (const p of c.participants) {
+        if (p.userId !== callerId && (await this.users.isBlocked(p.userId, userId))) throw new ForbiddenException('Cannot add a user blocked by a participant');
+      }
+    }
+    const updated = await this.repo.addParticipant(id, userId, role);
+    if (!updated) throw new NotFoundException('Conversation not found');
+    return updated;
+  }
+  /**
+   * Leave a conversation (DELETE /participants/me). 404 missing, 403
+   * non-participant. When the OWNER leaves and others remain,
+   * ownership passes to the earliest-joined remaining ADMIN, else the
+   * earliest-joined remaining member; when the owner was the last
+   * participant the conversation is simply left empty.
+   */
+  async leaveConversation(id: string, userId: string): Promise<Conversation> {
+    const c = await this.requireConversation(id);
+    const me = c.participants.find((p) => p.userId === userId);
+    if (!me) throw new ForbiddenException('Not a participant');
+    const updated = await this.repo.removeParticipant(id, userId);
+    if (!updated) throw new NotFoundException('Conversation not found');
+    if (me.role === 'owner' && updated.participants.length > 0) {
+      const rank = (r: Participant['role']) => (r === 'admin' ? 0 : 1);
+      const next = [...updated.participants].sort((a, b) => rank(a.role) - rank(b.role) || a.joinedAt.getTime() - b.joinedAt.getTime())[0];
+      const withOwner = await this.repo.setParticipantRole(id, next.userId, 'owner');
+      return withOwner ?? updated;
+    }
+    return updated;
+  }
+  /**
+   * Remove a participant (owner only). 404 missing conversation, 403
+   * caller not a participant / not the owner, 403 the target IS the
+   * owner (ownership moves only by the owner leaving), 404 the target
+   * is not a participant.
+   */
+  async removeParticipant(callerId: string, id: string, userId: string): Promise<Conversation> {
+    const c = await this.requireConversation(id);
+    const caller = c.participants.find((p) => p.userId === callerId);
+    if (!caller) throw new ForbiddenException('Not a participant');
+    if (caller.role !== 'owner') throw new ForbiddenException('Only the owner can remove participants');
+    const target = c.participants.find((p) => p.userId === userId);
+    if (!target) throw new NotFoundException('Participant not found');
+    if (target.role === 'owner') throw new ForbiddenException('Cannot remove the owner');
+    const updated = await this.repo.removeParticipant(id, userId);
+    if (!updated) throw new NotFoundException('Conversation not found');
+    return updated;
+  }
+  /**
+   * Change a participant's role (owner only, 'member' | 'admin'). 404
+   * missing conversation / target not a participant, 403 caller not
+   * the owner, 403 the target IS the owner, 400 invalid role
+   * ('owner' is not grantable here — ownership moves only by leaving).
+   */
+  async setParticipantRole(callerId: string, id: string, userId: string, role: Participant['role']): Promise<Conversation> {
+    const c = await this.requireConversation(id);
+    const caller = c.participants.find((p) => p.userId === callerId);
+    if (!caller) throw new ForbiddenException('Not a participant');
+    if (caller.role !== 'owner') throw new ForbiddenException('Only the owner can change participant roles');
+    const target = c.participants.find((p) => p.userId === userId);
+    if (!target) throw new NotFoundException('Participant not found');
+    if (target.role === 'owner') throw new ForbiddenException('Cannot change the owner’s role');
+    if (role !== 'member' && role !== 'admin') throw new BadRequestException("role must be 'member' or 'admin'");
+    const updated = await this.repo.setParticipantRole(id, userId, role);
+    if (!updated) throw new NotFoundException('Conversation not found');
+    return updated;
   }
   /**
    * Set the disappearing-message timer for a conversation (null = off).
