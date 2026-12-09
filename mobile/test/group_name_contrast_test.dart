@@ -122,5 +122,23 @@ void main() {
         reason: 'group name must stay readable in dark mode',
       );
     });
+
+    testWidgets('dark mode: header tile title is light on the dark body',
+        (WidgetTester tester) async {
+      await pumpGroup(tester, AppTheme.darkTheme);
+
+      final Finder title = find.descendant(
+        of: find.byType(ListView),
+        matching: find.text('Test'),
+      );
+      expect(title, findsOneWidget);
+      final Color? color = tester.widget<Text>(title).style?.color;
+      expect(color, isNotNull, reason: 'the title must pin its colour');
+      expect(
+        _contrast(color!, BlablaXColors.backgroundDark),
+        greaterThanOrEqualTo(4.5),
+        reason: 'group name must stay readable in dark mode',
+      );
+    });
   });
 }

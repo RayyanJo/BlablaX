@@ -208,6 +208,7 @@ void main() {
     ));
     final List<String> chunks = await repository
         .sendChatMessage(modelId: 'm1', history: _history)
+        .map((AiChatChunk chunk) => chunk.text)
         .toList();
     expect(chunks, <String>['مرحبا']);
   });

@@ -352,7 +352,10 @@ export class AiGatewayService {
           yielded = true;
           totalCompletion += chunk.delta.length;
           if (chunk.usage) usage = chunk.usage;
-          yield { ...chunk, done: chunk.done };
+          // The final chunk carries the model that actually served
+          // the reply (failover-aware) — the client must not assume
+          // the requested model answered.
+          yield chunk.done ? { ...chunk, model: candidate.model.id } : { ...chunk, done: chunk.done };
           if (chunk.done) break;
         }
         // Reconcile usage: prefer provider-reported usage; fall back to an
@@ -377,7 +380,8 @@ export class AiGatewayService {
         // the client may have received a partial reply. The controller
         // marks the stream as failed-over so the client can discard the
         // partial output. See AI_GATEWAY.md § Streaming & failover.
-        yield { delta: '', done: true };
+        // The closing chunk names the model whose partial output it is.
+        yield { delta: '', done: true, model: candidate.model.id };
         return;
       }
     }
@@ -517,7 +521,8 @@ export class AiGatewayService {
           yielded = true;
           totalCompletion += chunk.delta.length;
           if (chunk.usage) usage = chunk.usage;
-          yield { ...chunk, done: chunk.done };
+          // Final chunk carries the serving model (see streamChat).
+          yield chunk.done ? { ...chunk, model: candidate.model } : { ...chunk, done: chunk.done };
           if (chunk.done) break;
         }
         breaker.recordSuccess(candidate.provider);
@@ -541,7 +546,7 @@ export class AiGatewayService {
         this.logger.warn(`Free-tier stream provider ${candidate.provider} failed: ${(err as Error).message}`);
         if (!isFailoverEligible(err)) break;
         if (!yielded) continue; // Nothing reached the client yet (e.g. Gemini 402 before the first chunk): try the next link instead of ending the stream empty.
-        yield { delta: '', done: true };
+        yield { delta: '', done: true, model: candidate.model };
         return;
       }
     }

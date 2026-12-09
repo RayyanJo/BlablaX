@@ -1,5 +1,5 @@
 /**
- * BlablaX — `npm run migrate`: applies migrations 001–011 to Postgres,
+ * BlablaX — `npm run migrate`: applies migrations 001–012 to Postgres,
  * in order.
  *
  * - 001_init.sql: base tables (users, conversations, messages, ...).
@@ -40,6 +40,10 @@
  *   + appointments board), `memory_guest_links` (SHA-256 token hash
  *   only), `memory_ai_usage` (daily ask+extract cap, successes only).
  *   Idempotent (IF NOT EXISTS).
+ * - 012_fix_round_2.sql: fix round 2 — `muted` + `last_read_at` on
+ *   conversation_participants (mute toggle, unread counts),
+ *   `citations` JSONB on messages (@AI citations persistence).
+ *   Idempotent (IF NOT EXISTS).
  *
  * Usage:  DATABASE_URL=postgres://blablax:<password>@localhost:5432/blablax npm run migrate
  * (or `docker compose up` — the compose stack applies 001 on first start.)
@@ -53,7 +57,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { Pool } from 'pg';
 
-const MIGRATIONS = ['001_init.sql', '002_search_trgm.sql', '003_google_auth.sql', '004_phase1_batch_a.sql', '005_push_devices.sql', '006_starred_archive.sql', '007_dolphin_message_type.sql', '008_media_batch_b.sql', '009_ai_image_generations.sql', '010_session_client_info.sql', '011_memory.sql'];
+const MIGRATIONS = ['001_init.sql', '002_search_trgm.sql', '003_google_auth.sql', '004_phase1_batch_a.sql', '005_push_devices.sql', '006_starred_archive.sql', '007_dolphin_message_type.sql', '008_media_batch_b.sql', '009_ai_image_generations.sql', '010_session_client_info.sql', '011_memory.sql', '012_fix_round_2.sql'];
 
 async function main(): Promise<void> {
   const url = process.env.DATABASE_URL;

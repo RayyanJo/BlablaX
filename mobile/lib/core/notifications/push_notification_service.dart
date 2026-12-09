@@ -353,17 +353,35 @@ class PushNotificationService {
               child: Opacity(opacity: value, child: child),
             );
           },
-          child: ForegroundPushBanner(
-            title: title.isEmpty ? 'BlablaX' : title,
-            body: body,
-            onTap: () {
-              dismissForegroundBanner();
-              final String? id = conversationId;
-              if (id != null && id.isNotEmpty) {
-                onOpenConversation?.call(id, pushMessageId(message.data));
-              }
-            },
-            onDismiss: dismissForegroundBanner,
+          // Small top strip ONLY (fix round 2, item 3): an overlay
+          // entry's child is laid out with TIGHT full-screen
+          // constraints (Flutter's overlay theater uses
+          // BoxConstraints.tight(size), like StackFit.expand), so the
+          // bare banner was stretched to fill the whole screen. The
+          // Align makes the entry content-sized and top-anchored, and
+          // the ConstrainedBox caps its height at a quarter of the
+          // screen — the card itself stays compact (title + 2-line
+          // body) with the banner's own 12 px side margins.
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight:
+                    MediaQuery.of(bannerContext).size.height * 0.25,
+              ),
+              child: ForegroundPushBanner(
+                title: title.isEmpty ? 'BlablaX' : title,
+                body: body,
+                onTap: () {
+                  dismissForegroundBanner();
+                  final String? id = conversationId;
+                  if (id != null && id.isNotEmpty) {
+                    onOpenConversation?.call(id, pushMessageId(message.data));
+                  }
+                },
+                onDismiss: dismissForegroundBanner,
+              ),
+            ),
           ),
         );
       },

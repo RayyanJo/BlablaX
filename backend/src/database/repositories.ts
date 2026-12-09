@@ -64,6 +64,10 @@ export interface UserRepository {
   setPlan(id: string, plan: string): Promise<UserRecord | undefined>;
   block(blockerId: string, targetUserId: string, reason?: string): Promise<BlockRecord>;
   isBlocked(a: string, b: string): Promise<boolean>;
+  /** Blocks the caller created, newest first (GET /users/blocked). */
+  listBlocked(blockerId: string): Promise<BlockRecord[]>;
+  /** Remove one block; true when a row was deleted, false when there was nothing to unblock. */
+  unblock(blockerId: string, targetUserId: string): Promise<boolean>;
   report(reporterId: string, targetUserId: string, reason: string): Promise<ReportRecord>;
   listReports(): Promise<ReportRecord[]>;
   /** Mark a report reviewed/actioned; undefined when the report does not exist. */
@@ -118,6 +122,24 @@ export interface ConversationRepository {
    * for its recipients but not for the sender.
    */
   clearArchivedForConversationExcept(conversationId: string, exceptUserId: string): Promise<void>;
+  /** Mute / unmute a conversation for ONE participant (migration 012 `muted` flag). Undefined when the conversation does not exist. */
+  setMuted(conversationId: string, userId: string, muted: boolean): Promise<Conversation | undefined>;
+  /**
+   * Hard-delete a conversation row (DELETE /conversations/:id). The
+   * participants, messages and archive rows cascade (FK ON DELETE
+   * CASCADE) — the conversation is gone for EVERY participant, not
+   * just the caller. True when a row was deleted.
+   */
+  deleteConversation(id: string): Promise<boolean>;
+  /**
+   * Advance one participant's last-read watermark (migration 012
+   * `last_read_at`) — only forward, never back (GREATEST). The
+   * watermark is the created_at of the newest message the user has
+   * seen; messages after it are unread for them.
+   */
+  setLastRead(conversationId: string, userId: string, at: Date): Promise<void>;
+  /** Every conversation the user participates in -> their watermark (null = never read). */
+  lastReadForUser(userId: string): Promise<Map<string, Date | null>>;
 }
 
 /**
@@ -132,7 +154,7 @@ export interface ConversationRepository {
 export interface MessageCursor { id: string; createdAt: Date; }
 
 export interface MessageRepository {
-  create(input: { conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; replyToId?: string }): Promise<Message>;
+  create(input: { conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; replyToId?: string; /** @AI citations grounding this reply (migration 012 `citations` JSONB); stored verbatim. */ citations?: Array<{ messageId: string; content: string }> }): Promise<Message>;
   findById(id: string): Promise<Message | undefined>;
   /**
    * The (first) message carrying this media asset, if any. Used by
@@ -162,6 +184,17 @@ export interface MessageRepository {
    * each tile can show a preview + time without an N+1 history fetch.
    */
   latestForConversations(conversationIds: string[]): Promise<Map<string, Message>>;
+  /**
+   * Unread counts for one user across many conversations (GET
+   * /conversations `unreadCount`). Counts non-deleted messages from
+   * OTHER senders created after the user's last-read watermark for
+   * that conversation (all of them when the watermark is null =
+   * never read). Conversations with zero unread are absent from the
+   * map. The Pg implementation reads the watermark from
+   * conversation_participants directly (the map is for the in-memory
+   * fallback, which has no cross-repository access).
+   */
+  countUnreadForUser(userId: string, conversationIds: string[], lastReadAt: Map<string, Date | null>): Promise<Map<string, number>>;
   updateContent(id: string, content: string): Promise<Message | undefined>;
   softDelete(id: string): Promise<Message | undefined>;
   addReader(id: string, userId: string): Promise<Message | undefined>;

@@ -124,9 +124,13 @@ abstract class AiRepository {
 
   /// Streams assistant reply chunks for a chat turn.
   ///
-  /// Each emitted string is one incremental chunk of the assistant's
-  /// content. The final chunk is followed by stream close.
-  Stream<String> sendChatMessage({
+  /// Each emitted chunk is one incremental piece of the assistant's
+  /// content. The final chunk is followed by stream close. A chunk
+  /// also carries the serving model id ([AiChatChunk.model]) when the
+  /// backend reported it in its SSE frame — after a failover that id
+  /// differs from the requested [modelId], and the UI shows it under
+  /// the reply instead of pretending the requested model answered.
+  Stream<AiChatChunk> sendChatMessage({
     required String modelId,
     required List<AiChatMessage> history,
     String? agentId,
@@ -203,7 +207,7 @@ class AiRepositoryImpl implements AiRepository {
   }
 
   @override
-  Stream<String> sendChatMessage({
+  Stream<AiChatChunk> sendChatMessage({
     required String modelId,
     required List<AiChatMessage> history,
     String? agentId,
@@ -318,12 +322,25 @@ class AiRepositoryImpl implements AiRepository {
                   code: aiChatErrorCode(kind),
                 );
               }
+              // The model that actually served this turn (fix round 2,
+              // item 8c): the backend reports it in a `model` field on
+              // its frames — usually the final `done` frame, sometimes
+              // an early one. A frame can carry a model with no delta
+              // (the closing frame): yield it as an empty-text chunk
+              // so the provider still learns who answered.
+              final String? servingModel = json['model'] as String?;
               if (json['done'] == true) {
+                if (servingModel != null && servingModel.isNotEmpty) {
+                  yield AiChatChunk(text: '', model: servingModel);
+                }
                 sawCleanEnd = true;
                 return;
               }
               final delta = json['delta'] as String?;
-              if (delta != null && delta.isNotEmpty) yield delta;
+              if ((delta != null && delta.isNotEmpty) ||
+                  (servingModel != null && servingModel.isNotEmpty)) {
+                yield AiChatChunk(text: delta ?? '', model: servingModel);
+              }
             }
           }
         }

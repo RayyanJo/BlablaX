@@ -79,7 +79,13 @@ export interface MentionGateway {
     req: { model: string; messages: AiMessage[]; maxTokens?: number },
     ctx: { userId: string; conversationId?: string },
     opts?: { startModel?: string; arabicHeavy?: boolean },
-  ): Promise<{ content: string }>;
+  ): Promise<{ content: string; model: string }>;
+}
+
+/** What generateReply returns: the reply text + the model id that actually served it (failover-aware). */
+export interface MentionReplyResult {
+  content: string;
+  model: string;
 }
 
 const MENTION_SYSTEM_PROMPT =
@@ -138,8 +144,8 @@ export class MentionService {
     return existing?.id;
   }
 
-  /** Generate one @AI reply, or throw a MentionRefusalError with the note to post. */
-  async generateReply(input: MentionReplyInput): Promise<string> {
+  /** Generate one @AI reply, or throw a MentionRefusalError with the note to post. Returns the reply text plus the model id that actually served it (the failover model when the requested one could not serve — the caller reports this id, never the requested one). */
+  async generateReply(input: MentionReplyInput): Promise<MentionReplyResult> {
     if (input.isE2ee) {
       throw new MentionRefusalError(
         'This conversation is end-to-end encrypted, so the AI assistant cannot read it. ' +
@@ -184,7 +190,11 @@ export class MentionService {
           input.requestedModel ? { startModel: input.requestedModel } : undefined,
         );
         const content = (response.content ?? '').trim();
-        if (content) return content;
+        // The serving model: the gateway reports the model that
+        // really answered (response.model); the fallback only covers
+        // stub gateways in tests that return content alone.
+        const model = response.model ?? input.requestedModel ?? 'qwen/qwen3.8-27b';
+        if (content) return { content, model };
         this.logger.warn(
           `@AI reply was empty for user ${input.userId} (attempt ${attempt}/2, model ${input.requestedModel ?? 'default'}); retrying once.`,
         );

@@ -336,11 +336,20 @@ class MessageBubble extends StatelessWidget {
         // pass at build time, which differs for items built
         // off-screen during a fast scroll. A fixed width makes the
         // bubble lay out identically on first paint, every time.
-        final double voiceWidth =
-            (MediaQuery.of(context).size.width * 0.55).clamp(200.0, 260.0);
+        // Fix round 2, item 3: the SENT bubble (light-green) was as
+        // wide as a received one — it is narrower now (and compact
+        // inside). Received bubbles keep the old width. The recording
+        // review bar is a different widget (chat_screen.dart) and is
+        // untouched.
+        final double voiceWidth = isMine
+            ? (MediaQuery.of(context).size.width * 0.42)
+                .clamp(150.0, 200.0)
+            : (MediaQuery.of(context).size.width * 0.55)
+                .clamp(200.0, 260.0);
         return SizedBox(
           width: voiceWidth,
           child: VoiceNoteBubble(
+            compact: isMine,
             durationSeconds: message.durationSeconds ?? 0,
             isPlaying: isVoiceNotePlaying,
             onPlay: onPlayVoiceNote ?? () {},

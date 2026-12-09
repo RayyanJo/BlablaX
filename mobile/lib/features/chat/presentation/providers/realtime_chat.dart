@@ -77,7 +77,12 @@ class RealtimeChatService {
 
   SocketService get _socket => _ref.read(socketServiceProvider);
 
-  bool _subscribed = false;
+  /// True once the connection-state stream listener is attached.
+  /// Only the *stream* listener is once-only: it must attach before
+  /// connecting, because the broadcast stream drops events emitted
+  /// before a listener attaches. The socket event handlers below are
+  /// NOT once-only — see [_subscribeSocketEvents].
+  bool _listeningToConnectionState = false;
   String? _openConversationId;
 
   /// The conversation currently open on screen, if any. Null once the
@@ -106,28 +111,42 @@ class RealtimeChatService {
   /// conversation, so we only emit `true` on the transition.
   bool _typingSent = false;
 
-  /// Connects the socket (no-op when already connected) and registers the
-  /// event handlers once. Safe to call on every chat open.
+  /// Connects the socket and registers the event handlers. Safe to call
+  /// on every chat open.
+  ///
+  /// The two subscriptions have OPPOSITE ordering requirements — mixing
+  /// them up was the live-refresh bug (fix round 2, item 1):
+  ///
+  /// - the connection-state *stream* listener attaches BEFORE
+  ///   connecting: [SocketService.connect] returns before the handshake
+  ///   completes, and the broadcast connectionState stream drops events
+  ///   emitted before a listener attaches. Subscribing after connect()
+  ///   loses a fast 'connected' event — then the room is never joined
+  ///   and polling never starts, and an open chat silently stops
+  ///   receiving live messages until it is reopened.
+  /// - the socket *event* handlers (`message:new`, …) attach AFTER
+  ///   connecting: [SocketService.on] is `_socket?.on(…)` — a silent
+  ///   no-op while no socket exists yet — and [SocketService.connect]
+  ///   is what creates the socket. The old code registered the handlers
+  ///   before connect(), when `_socket` was still null, so every one
+  ///   of them was dropped; a once-only flag then prevented any later
+  ///   re-registration. The room join still worked (it runs after
+  ///   connect, when the socket exists), so the server treated the user
+  ///   as "viewing" the chat and suppressed its pushes — while the
+  ///   client had no listener for the `message:new` events the server
+  ///   kept sending into the room. An incoming message therefore never
+  ///   rendered until exit/re-enter refetched via REST. The polling
+  ///   fallback never saved it either: it only runs while the socket
+  ///   is down, and the socket was connected.
   Future<void> ensureConnected() async {
-    // Subscribe BEFORE connecting: SocketService.connect() returns
-    // before the handshake completes, and the broadcast
-    // connectionState stream drops events emitted before a listener
-    // attaches. Subscribing after connect() loses a fast 'connected'
-    // event — then the room is never joined and polling never starts,
-    // and an open chat silently stops receiving live messages until
-    // it is reopened (proven bug, 2026-12-09).
-    if (!_subscribed) {
-      _subscribed = true;
+    if (!_listeningToConnectionState) {
+      _listeningToConnectionState = true;
       _socket.connectionState.listen(_onConnectionState);
-      _socket.on('message:new', _onMessageNew);
-      _socket.on('message:edited', _onMessageEdited);
-      _socket.on('message:deleted', _onMessageDeleted);
-      _socket.on('message:reaction', _onMessageReaction);
-      _socket.on('messages:offline', _onMessagesOffline);
-      _socket.on('typing', _onTyping);
-      _socket.on('presence', _onPresence);
     }
     await _socket.connect();
+    // The socket exists from here on (unless misconfigured, in which
+    // case `on`/`off` stay silent no-ops and polling takes over).
+    _subscribeSocketEvents();
     _ref.read(socketConnectedProvider.notifier).state = _socket.isConnected;
     // Reconcile: if the socket is already connected (fast handshake,
     // or a previous screen connected it), the 'connected' event fired
@@ -141,6 +160,34 @@ class RealtimeChatService {
     }
   }
 
+  /// (Re-)attaches the socket event handlers to the CURRENT socket
+  /// ([SocketService.connect] creates the socket, and a later connect
+  /// after a drop creates a new one — handlers registered on a previous
+  /// socket instance never carry over). Idempotent: each `off` first
+  /// removes any previous registration, so a second attach (reconnect,
+  /// re-open) can never double-fire a handler — socket.io's `on`
+  /// appends without dedup, and a doubled `message:new` handler would
+  /// append every incoming message twice. Called after every connect
+  /// (see [ensureConnected]) and on every 'connected' event (see
+  /// [_onConnectionState]), so a socket that is (re)created at any
+  /// point always ends up with its handlers.
+  void _subscribeSocketEvents() {
+    _socket.off('message:new');
+    _socket.on('message:new', _onMessageNew);
+    _socket.off('message:edited');
+    _socket.on('message:edited', _onMessageEdited);
+    _socket.off('message:deleted');
+    _socket.on('message:deleted', _onMessageDeleted);
+    _socket.off('message:reaction');
+    _socket.on('message:reaction', _onMessageReaction);
+    _socket.off('messages:offline');
+    _socket.on('messages:offline', _onMessagesOffline);
+    _socket.off('typing');
+    _socket.on('typing', _onTyping);
+    _socket.off('presence');
+    _socket.on('presence', _onPresence);
+  }
+
   /// Socket state changes, from the listener registered in
   /// [ensureConnected]: mirrors the state to the providers the UI
   /// reads, re-joins the open room on (re)connect, and runs the REST
@@ -152,6 +199,10 @@ class RealtimeChatService {
     _ref.read(socketConnectionStateProvider.notifier).state = state;
     if (state == SocketConnectionState.connected) {
       _stopPolling();
+      // A (re)connect may have (re)created the socket — re-attach the
+      // event handlers to the current instance (idempotent: off then
+      // on, see [_subscribeSocketEvents]).
+      _subscribeSocketEvents();
       // (Re-)join the open room: rooms are per-connection, so a
       // reconnect silently drops membership otherwise.
       _emitJoin();

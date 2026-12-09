@@ -3,8 +3,8 @@ import { ConversationType } from './dto';
 import { CONVERSATION_REPOSITORY, ConversationRepository, MESSAGE_REPOSITORY, MessageRepository, USER_REPOSITORY, UserRepository } from '../database/repositories';
 import type { Message } from '../messages/messages.service';
 import { MediaService } from '../media/media.service';
-export interface Participant { userId: string; role: 'owner' | 'admin' | 'member'; joinedAt: Date; }
-export interface Conversation { id: string; type: ConversationType; title?: string; participants: Participant[]; createdBy: string; createdAt: Date; disappearingSeconds?: number | null; /** Group picture: a plain https URL, or a `media:<assetId>` reference resolved to a fresh presigned GET URL at serialization time (same convention as user avatars). */ avatarUrl?: string; /** Latest non-deleted message, attached by listForUser only (null when the conversation has no surviving message). The app parses it with Message.fromJson for the list tile preview. */ lastMessage?: Message | null; /** Last-activity time: the last message's createdAt, else createdAt. The app's tile time reads this (updatedAt), falling back to createdAt. */ updatedAt?: Date; }
+export interface Participant { userId: string; role: 'owner' | 'admin' | 'member'; joinedAt: Date; /** Mute flag for this membership (migration 012). False/absent = unmuted. */ muted?: boolean; }
+export interface Conversation { id: string; type: ConversationType; title?: string; participants: Participant[]; createdBy: string; createdAt: Date; disappearingSeconds?: number | null; /** Group picture: a plain https URL, or a `media:<assetId>` reference resolved to a fresh presigned GET URL at serialization time (same convention as user avatars). */ avatarUrl?: string; /** Latest non-deleted message, attached by listForUser only (null when the conversation has no surviving message). The app parses it with Message.fromJson for the list tile preview. */ lastMessage?: Message | null; /** Last-activity time: the last message's createdAt, else createdAt. The app's tile time reads this (updatedAt), falling back to createdAt. */ updatedAt?: Date; /** The CALLER's mute state for this conversation (from their own membership row). Attached by listForUser / listArchived / get-with-viewer. */ muted?: boolean; /** Unread messages for the CALLER: non-deleted messages from OTHER senders created after the caller's last-read watermark (all of them when never read). Attached by listForUser / listArchived / get-with-viewer; 0 when everything is read. */ unreadCount?: number; }
 /** Allowed disappearing-message timers: null = off, else 1 day / 7 days / 90 days. */
 export const ALLOWED_DISAPPEARING_SECONDS: ReadonlyArray<number> = [86400, 604800, 7776000];
 /** Canonical UUID shape (v1–v5). Pg throws a 500 on a non-UUID id sent to a uuid column, so ids from the URL are validated against this first and 404 instead. */
@@ -92,7 +92,10 @@ export class ConversationsService {
   async get(id: string, viewerId?: string): Promise<Conversation> {
     const c = await this.requireConversation(id);
     if (viewerId !== undefined && !c.participants.some((p) => p.userId === viewerId)) throw new ForbiddenException('Not a participant');
-    return this.resolveAvatar(c);
+    const resolved = await this.resolveAvatar(c);
+    if (viewerId === undefined) return resolved;
+    const [withState] = await this.attachReadState([resolved], viewerId);
+    return withState;
   }
   /**
    * Set the group picture from a ready media asset the caller owns.
@@ -140,7 +143,7 @@ export class ConversationsService {
     if (convs.length === 0) return convs;
     const archived = new Set(await this.repo.listArchivedForUser(userId));
     const visible = convs.filter((c) => !archived.has(c.id));
-    return this.resolveAvatars(await this.attachLatest(visible));
+    return this.attachReadState(await this.resolveAvatars(await this.attachLatest(visible)), userId);
   }
   /**
    * The user's ARCHIVED conversations, with the same lastMessage /
@@ -152,7 +155,7 @@ export class ConversationsService {
     const archived = await this.repo.listArchivedForUser(userId);
     const order = new Map(archived.map((id, i) => [id, i]));
     const mine = convs.filter((c) => order.has(c.id)).sort((a, b) => (order.get(a.id) as number) - (order.get(b.id) as number));
-    return this.resolveAvatars(await this.attachLatest(mine));
+    return this.attachReadState(await this.resolveAvatars(await this.attachLatest(mine)), userId);
   }
   /** Attach lastMessage + updatedAt to each conversation (one batched lookup). */
   private async attachLatest(convs: Conversation[]): Promise<Conversation[]> {
@@ -162,6 +165,90 @@ export class ConversationsService {
       const last = latest.get(c.id);
       return { ...c, lastMessage: last ?? null, updatedAt: last?.createdAt ?? c.createdAt };
     });
+  }
+  /**
+   * Attach the CALLER's per-conversation read state: `muted` (their
+   * own membership flag) and `unreadCount` (non-deleted messages from
+   * other senders after their last-read watermark). Two batched
+   * lookups for the whole list — never one query per conversation.
+   */
+  private async attachReadState(convs: Conversation[], userId: string): Promise<Conversation[]> {
+    if (convs.length === 0) return convs;
+    const lastRead = await this.repo.lastReadForUser(userId);
+    const unread = await this.messages.countUnreadForUser(userId, convs.map((c) => c.id), lastRead);
+    return convs.map((c) => ({
+      ...c,
+      muted: c.participants.find((p) => p.userId === userId)?.muted ?? false,
+      unreadCount: unread.get(c.id) ?? 0,
+    }));
+  }
+  /**
+   * Mute / unmute a conversation for the caller only (PATCH
+   * /conversations/:id/mute). 404 unknown conversation, 403
+   * non-member. Muting only silences notifications for the caller —
+   * it never hides the conversation or stops messages arriving.
+   * Returns `{conversationId, muted}`.
+   */
+  async setMuted(conversationId: string, userId: string, muted: boolean): Promise<{ conversationId: string; muted: boolean }> {
+    const c = await this.requireConversation(conversationId);
+    if (!c.participants.some((p) => p.userId === userId)) throw new ForbiddenException('Not a participant');
+    const updated = await this.repo.setMuted(conversationId, userId, muted);
+    if (!updated) throw new NotFoundException('Conversation not found');
+    return { conversationId, muted };
+  }
+  /**
+   * Mark a conversation read for the caller (POST
+   * /conversations/:id/read): the watermark advances to the newest
+   * surviving message (or now, when the conversation is empty), so
+   * `unreadCount` becomes 0. 404 unknown, 403 non-member.
+   */
+  async markRead(conversationId: string, userId: string): Promise<{ conversationId: string; unreadCount: number }> {
+    const c = await this.requireConversation(conversationId);
+    if (!c.participants.some((p) => p.userId === userId)) throw new ForbiddenException('Not a participant');
+    const latest = await this.messages.latestForConversations([conversationId]);
+    await this.repo.setLastRead(conversationId, userId, latest.get(conversationId)?.createdAt ?? new Date());
+    return { conversationId, unreadCount: 0 };
+  }
+  /**
+   * Best-effort watermark advance for a message-list fetch: the
+   * watermark moves to the newest message the caller just received
+   * (never backwards — setLastRead takes the GREATEST). Never throws:
+   * a read-marker failure must never fail message history. A stale
+   * (paged-back) fetch cannot regress the watermark.
+   */
+  async markReadUpTo(conversationId: string, userId: string, at: Date): Promise<void> {
+    try {
+      if (!(await this.repo.isParticipant(conversationId, userId))) return;
+      await this.repo.setLastRead(conversationId, userId, at);
+    } catch {
+      // Best-effort only (see markRead callers).
+    }
+  }
+  /**
+   * Hard-delete a conversation (DELETE /conversations/:id).
+   *
+   * Semantics (documented contract):
+   * - DM: EITHER participant may delete it. The conversation row,
+   *   ALL its messages and ALL memberships are hard-deleted — the
+   *   conversation disappears from BOTH users' lists and cannot be
+   *   undone. A new DM between the same pair can be created later
+   *   (getOrCreateDm) and starts empty.
+   * - Group / channel: ONLY the owner may delete it (a member gets
+   *   403 and must use leave instead). Same hard delete for everyone:
+   *   row + messages + memberships are gone for all participants.
+   * - 404 unknown conversation, 403 non-participant (or non-owner
+   *   for a group). Returns `{deleted: true, conversationId}`.
+   */
+  async deleteConversation(id: string, userId: string): Promise<{ deleted: boolean; conversationId: string }> {
+    const c = await this.requireConversation(id);
+    const me = c.participants.find((p) => p.userId === userId);
+    if (!me) throw new ForbiddenException('Not a participant');
+    if (c.type !== ConversationType.DM && me.role !== 'owner') {
+      throw new ForbiddenException('Only the owner can delete a group');
+    }
+    const deleted = await this.repo.deleteConversation(id);
+    if (!deleted) throw new NotFoundException('Conversation not found');
+    return { deleted: true, conversationId: id };
   }
   /**
    * Archive / unarchive a conversation for ONE user only (per-user row

@@ -41,12 +41,12 @@ class _FakeAiRepository implements AiRepository {
   Future<void> deleteAgent(String agentId) => throw UnimplementedError();
 
   @override
-  Stream<String> sendChatMessage({
+  Stream<AiChatChunk> sendChatMessage({
     required String modelId,
     required List<AiChatMessage> history,
     String? agentId,
 }) =>
-      const Stream<String>.empty();
+      const Stream<AiChatChunk>.empty();
 
   @override
   Future<AiUsage> getUsage() => throw UnimplementedError();
@@ -57,6 +57,17 @@ class _FakeAiRepository implements AiRepository {
     required AiImageSize size,
   }) =>
       throw UnimplementedError();
+}
+
+/// A repository whose model list arrives late (fix round 2, item 2):
+/// the history restore finishes first, while the screen still shows
+/// the models loading spinner instead of the message list.
+class _DelayedModelsRepository extends _FakeAiRepository {
+  @override
+  Future<List<AiModel>> listModels() async {
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    return super.listModels();
+  }
 }
 
 AiChatMessage _message(String id, AiMessageRole role, String content) {
@@ -311,6 +322,48 @@ void main() {
     await _pumpFrames(tester);
     expect(
       find.text('second fresh reply at the bottom — and it keeps growing'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'opens at the last message even when the models load AFTER the saved history',
+      (WidgetTester tester) async {
+    // Fix round 2, item 2: the old jump ran exactly once, right after
+    // the history restore — while the models were still loading the
+    // screen showed a spinner instead of the list, so the scroll
+    // controller had no clients, the jump silently no-opped, and the
+    // flag was already spent: the chat opened at the oldest reply
+    // (Ibrahim's phone test 4). The models here arrive 300 ms after
+    // the history, so the jump must wait for the laid-out list.
+    const AiChatHistoryStore store = AiChatHistoryStore();
+    await store.save(
+      List<AiChatMessage>.generate(
+        20,
+        (int i) => _message(
+          'm$i',
+          i.isEven ? AiMessageRole.user : AiMessageRole.assistant,
+          'saved message number $i with enough text to fill the list',
+        ),
+      ),
+    );
+
+    final _DelayedModelsRepository repository = _DelayedModelsRepository();
+    final ProviderContainer container = ProviderContainer(
+      overrides: <Override>[
+        aiRepositoryProvider.overrideWithValue(repository),
+        aiChatProvider.overrideWith(
+          (Ref ref) => AiChatNotifier(repository),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await _pumpAiChatScreen(tester, container);
+
+    // The newest saved message is visible right away — not the oldest.
+    expect(
+      find.text('saved message number 19 with enough text to fill the list'),
       findsOneWidget,
     );
   });

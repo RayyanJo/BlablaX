@@ -3,7 +3,10 @@
  *
  *   POST /conversations/:id/ask-ai
  *   body     { "prompt": string, "model"?: string }
- *   response { "reply": string, "citations": [{ "messageId": string, "content"?: string }] }
+ *   response { "reply": string, "citations": [{ "messageId": string, "content"?: string }], "model": string }
+ *   ("model" is the id that actually served the answer — the failover
+ *   model when the requested one could not serve, never the requested
+ *   id when something else answered.)
  *
  * In a group, an @AI question + answer posted as messages is visible
  * to the whole group. This endpoint is the private alternative: the

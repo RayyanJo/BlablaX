@@ -32,12 +32,20 @@ class VoiceNoteBubble extends StatefulWidget {
     this.transcriptLocaleLabel,
     this.isTranscribing = false,
     this.onTranscribe,
+    this.compact = false,
     super.key,
   });
 
   final int durationSeconds;
   final bool isPlaying;
   final VoidCallback onPlay;
+
+  /// Compact layout (fix round 2, item 3): tighter icon + gaps for a
+  /// SENT voice-note bubble, which must read smaller than a received
+  /// one. Defaults to false — the recording review bar
+  /// (chat_screen.dart) and received bubbles keep the roomy layout
+  /// Ibrahim approved.
+  final bool compact;
 
   /// Local file path or remote URL of the audio. Null = no audio yet.
   final String? audioSource;
@@ -215,6 +223,12 @@ class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
               tooltip: hasAudio
                   ? (widget.isPlaying ? 'Pause' : 'Play voice note')
                   : 'No audio file',
+              // Compact sent bubbles get a smaller tap target + no
+              // default 8 px padding, so the row reads visibly tighter.
+              padding: widget.compact ? EdgeInsets.zero : null,
+              constraints: widget.compact
+                  ? const BoxConstraints.tightFor(width: 36, height: 36)
+                  : null,
             ),
             Flexible(
               child: Column(

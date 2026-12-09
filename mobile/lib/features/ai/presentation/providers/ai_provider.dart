@@ -94,12 +94,19 @@ String aiChatErrorText(AiChatErrorKind kind, {required bool isArabic}) {
 /// Qwen model when the backend lists it; otherwise fall back to
 /// whatever the backend lists first. Never a hardcoded id that is not
 /// in the list, and never a null crash on an empty list.
+///
+/// Fix round 2, item 8b: disabled models (`enabled: false` — the dead
+/// Gemini models) are never the default either: they are skipped
+/// entirely, so a list where only the dead models are enabled-first
+/// still defaults to a live one. Null when no enabled model exists.
 String? defaultModelId(List<AiModel> models) {
-  if (models.isEmpty) return null;
-  for (final AiModel model in models) {
+  final List<AiModel> enabled =
+      models.where((AiModel m) => m.enabled).toList();
+  if (enabled.isEmpty) return null;
+  for (final AiModel model in enabled) {
     if (model.id == 'qwen/qwen3.8-27b') return model.id;
   }
-  return models.first.id;
+  return enabled.first.id;
 }
 
 final selectedModelIdProvider = StateProvider<String?>((ref) => null);
@@ -241,8 +248,18 @@ class AiChatNotifier extends StateNotifier<List<AiChatMessage>> {
         agentId: agentId,
       );
       final buffer = StringBuffer();
+      // The model that actually served this turn, as reported by the
+      // backend in its SSE frames (fix round 2, item 8c): after a
+      // failover this differs from the requested [modelId], and the
+      // screen shows it under the reply. Stays null when the backend
+      // never reports one — the label is then hidden, never guessed.
+      String? servingModelId;
       await for (final chunk in stream) {
-        buffer.write(chunk);
+        if (chunk.model != null && chunk.model!.isNotEmpty) {
+          servingModelId = chunk.model;
+        }
+        if (chunk.text.isEmpty) continue;
+        buffer.write(chunk.text);
         _updateMessage(
           assistantId,
           (m) => m.copyWith(content: buffer.toString()),
@@ -254,7 +271,11 @@ class AiChatNotifier extends StateNotifier<List<AiChatMessage>> {
       if (!hasContent) _errorKinds[assistantId] = AiChatErrorKind.unknown;
       _updateMessage(
         assistantId,
-        (m) => m.copyWith(isStreaming: false, hasError: !hasContent),
+        (m) => m.copyWith(
+          isStreaming: false,
+          hasError: !hasContent,
+          servingModelId: servingModelId,
+        ),
       );
       // The turn is complete: persist now, not on the debounce — a
       // kill right after the reply must not lose it.

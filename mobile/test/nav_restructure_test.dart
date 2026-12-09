@@ -318,7 +318,7 @@ class _FakeAiRepository implements AiRepository {
   Future<void> deleteAgent(String agentId) => throw UnimplementedError();
 
   @override
-  Stream<String> sendChatMessage({
+  Stream<AiChatChunk> sendChatMessage({
     required String modelId,
     required List<AiChatMessage> history,
     String? agentId,

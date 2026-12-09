@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:blablax/core/storage/secure_storage_service.dart';
 import 'package:blablax/features/auth/data/models/auth_models.dart';
 import 'package:blablax/features/auth/data/models/active_session.dart';
@@ -10,6 +11,7 @@ import 'package:blablax/features/auth/data/repositories/auth_repository.dart';
 import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
 import 'package:blablax/features/auth/presentation/screens/login_screen.dart';
 import 'package:blablax/features/auth/presentation/screens/register_screen.dart';
+import 'package:blablax/features/settings/presentation/screens/settings_screen.dart';
 
 /// Item 61 — "two circles spin together": the login screen passed the
 /// ONE shared [AuthState.isLoading] flag to both the Sign in button and
@@ -223,6 +225,86 @@ void main() {
       expect(
         find.widgetWithText(FilledButton, 'Create account'),
         findsNothing,
+      );
+    });
+  });
+
+  group('login language picker (fix round 2, item 6)', () {
+    Future<ProviderContainer> pumpLoginWithContainer(
+      WidgetTester tester,
+    ) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final ProviderContainer container = ProviderContainer(
+        overrides: <Override>[
+          authRepositoryProvider.overrideWithValue(
+            HangingAuthRepository(),
+          ),
+          secureStorageProvider
+              .overrideWithValue(_NoSavedSessionStorage()),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: LoginScreen()),
+        ),
+      );
+      // Let the startup session restore finish so the screen is idle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      return container;
+    }
+
+    testWidgets('the picker is on the login screen and switches locale',
+        (WidgetTester tester) async {
+      // Fix round 2, item 6: after logout the language-choice screen
+      // NEVER appears (the router only shows it when no locale is
+      // saved) — so the login screen itself carries a compact
+      // Arabic/English picker. It must switch the app locale
+      // immediately (localeProvider, watched by the app) AND persist
+      // it (blablax_locale) — logout deliberately does NOT clear it.
+      final ProviderContainer container =
+          await pumpLoginWithContainer(tester);
+
+      expect(
+        find.byKey(const Key('loginLanguagePicker')),
+        findsOneWidget,
+      );
+      expect(find.text('العربية'), findsOneWidget);
+      expect(find.text('English'), findsOneWidget);
+      // The login form is untouched: same fields and buttons.
+      expect(find.text('Sign in'), findsOneWidget);
+      expect(find.text('Continue with Google'), findsOneWidget);
+
+      // The login form is long: in the test viewport the picker sits
+      // below the fold, so scroll it into view before tapping (the
+      // real phone scrolls the same way — the screen is a
+      // SingleChildScrollView).
+      await tester.ensureVisible(
+        find.byKey(const Key('loginLanguagePicker')),
+      );
+      await tester.pump();
+      // The test platform locale is English, so English starts
+      // selected: switch to Arabic first, then back to English.
+      await tester.tap(find.text('العربية'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(container.read(localeProvider), const Locale('ar'));
+      expect(
+        (await SharedPreferences.getInstance()).getString('blablax_locale'),
+        'ar',
+      );
+
+      await tester.tap(find.text('English'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(container.read(localeProvider), const Locale('en'));
+      expect(
+        (await SharedPreferences.getInstance()).getString('blablax_locale'),
+        'en',
       );
     });
   });

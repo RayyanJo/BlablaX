@@ -95,14 +95,30 @@ export class OpenAiAdapter implements IAiProvider {
       );
     }
     const data = (await res.json()) as {
-      choices: Array<{
+      choices?: Array<{
         message: { content?: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> };
         finish_reason?: string;
       }>;
+      error?: { message?: string; code?: number | string };
       usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
       model: string;
     };
-    const choice = data.choices[0];
+    // Same 200-with-error shape as the compatible adapter (see there
+    // for the openrouter/free incident): a top-level `error` object
+    // instead of `choices` must surface as a ProviderRequestError,
+    // never as a status-less TypeError from an unguarded
+    // `data.choices[0]`.
+    const upstreamError = data.error;
+    if (upstreamError) {
+      throw new ProviderRequestError(
+        `OpenAI chat failed (upstream error): ${upstreamError.message ?? 'unknown error'}`,
+        typeof upstreamError.code === 'number' ? upstreamError.code : 502,
+      );
+    }
+    const choice = data.choices?.[0];
+    if (!choice) {
+      throw new ProviderRequestError('OpenAI chat returned no choices', 502);
+    }
     const content = choice?.message?.content ?? '';
     const usage: TokenUsage = data.usage
       ? { promptTokens: data.usage.prompt_tokens, completionTokens: data.usage.completion_tokens, totalTokens: data.usage.total_tokens }
@@ -166,11 +182,22 @@ export class OpenAiAdapter implements IAiProvider {
       let data: {
         choices?: Array<{ delta?: { content?: string | null; tool_calls?: Array<{ index: number; id?: string; function?: { name?: string; arguments?: string } }> }; finish_reason?: string | null }>;
         usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+        error?: { message?: string; code?: number | string };
       };
       try {
         data = JSON.parse(payload);
       } catch {
         continue; // Skip malformed SSE frames; do not fail the whole stream.
+      }
+      // Same 200-with-error shape as chat(): an upstream failure can
+      // arrive as an SSE `error` frame. Fail honestly instead of
+      // skipping it as an empty frame and ending with an empty success.
+      const upstreamError = data.error;
+      if (upstreamError) {
+        throw new ProviderRequestError(
+          `OpenAI stream failed (upstream error): ${upstreamError.message ?? 'unknown error'}`,
+          typeof upstreamError.code === 'number' ? upstreamError.code : 502,
+        );
       }
       const delta = data.choices?.[0]?.delta;
       const usage = data.usage

@@ -68,6 +68,35 @@ export class UsersService {
     return this.repo.block(blockerId, targetUserId, reason);
   }
   isBlocked(a: string, b: string): Promise<boolean> { return this.repo.isBlocked(a, b); }
+  /**
+   * Users the caller blocked (GET /users/blocked), newest block
+   * first. Each entry is the blocked user's QR-safe public view plus
+   * when the block was created and the optional reason — never email,
+   * plan or role. A block whose target row is gone (should not
+   * happen: blocks cascade on user delete) is skipped.
+   */
+  async listBlocked(blockerId: string): Promise<Array<{ id: string; displayName: string; bio?: string; avatarUrl?: string; blockedAt: Date; reason?: string }>> {
+    await this.require(blockerId);
+    const blocks = await this.repo.listBlocked(blockerId);
+    const out: Array<{ id: string; displayName: string; bio?: string; avatarUrl?: string; blockedAt: Date; reason?: string }> = [];
+    for (const b of blocks) {
+      const u = await this.repo.findById(b.targetUserId);
+      if (!u) continue;
+      out.push({ ...(await this.safePublicViewResolved(u)), blockedAt: b.createdAt, reason: b.reason });
+    }
+    return out;
+  }
+  /**
+   * Unblock a user (DELETE /users/block/:userId). Idempotent:
+   * `{unblocked: false}` when there was no block to remove. 404 when
+   * either user does not exist. Unblocking does NOT restore any
+   * conversation — a DM deleted while blocked stays deleted, and a
+   * DM that still exists becomes usable again.
+   */
+  async unblock(blockerId: string, targetUserId: string): Promise<{ unblocked: boolean }> {
+    await this.require(blockerId); await this.require(targetUserId);
+    return { unblocked: await this.repo.unblock(blockerId, targetUserId) };
+  }
   async report(reporterId: string, targetUserId: string, reason: string): Promise<ReportRecord> {
     await this.require(reporterId); await this.require(targetUserId);
     return this.repo.report(reporterId, targetUserId, reason);

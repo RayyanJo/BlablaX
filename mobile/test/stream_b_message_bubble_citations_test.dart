@@ -104,6 +104,49 @@ void main() {
       );
       expect(find.textContaining('Source'), findsNothing);
     });
+
+    testWidgets(
+        'citations parsed from a server payload render after a fresh list load',
+        (WidgetTester tester) async {
+      // Fix round 2, item 9: citations must survive a fresh list
+      // load — they arrive in the message payload from the server,
+      // not only on the live @AI reply object. Parse the payload
+      // exactly as the list loader does (Message.fromJson), then
+      // render the bubble: the Source chips must be there.
+      final Message fromServer = Message.fromJson(<String, dynamic>{
+        'id': 'm-ai',
+        'conversationId': 'c1',
+        'senderId': 'ai@blablax.local',
+        'type': 'text',
+        'content': 'The restaurant is on Friday.',
+        'createdAt': '2026-12-09T10:00:00.000',
+        'isAiReply': true,
+        'citations': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'messageId': 'm-source',
+            'content': 'قررنا نروح عالمطعم يوم الجمعة',
+          },
+        ],
+      });
+      expect(fromServer.citations, hasLength(1));
+      expect(fromServer.citations.first.messageId, 'm-source');
+
+      String? tappedId;
+      await _pumpBubble(
+        tester,
+        fromServer,
+        onCitationTap: (String id) => tappedId = id,
+      );
+      expect(find.textContaining('Source'), findsOneWidget);
+      expect(
+        find.textContaining('قررنا نروح عالمطعم'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.textContaining('Source'));
+      await tester.pump();
+      expect(tappedId, 'm-source');
+    });
   });
 
   group('MessageBubble local-only marker (fix round, item 17)', () {

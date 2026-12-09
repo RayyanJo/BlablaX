@@ -34,13 +34,20 @@ class ModelSelector extends ConsumerWidget {
         },
       ),
       data: (models) {
-        if (models.isEmpty) {
+        // Fix round 2, item 8b: disabled models (backend
+        // `enabled: false` — the dead Gemini models) are never shown:
+        // not as the current selection, not in the sheet. A list with
+        // no enabled model at all is "no models", not a dead default.
+        final List<AiModel> enabled =
+            models.where((AiModel m) => m.enabled).toList();
+        if (enabled.isEmpty) {
           return const _DisabledSelector(label: 'No models available');
         }
-        final selected = models.where((m) => m.id == selectedModelId).firstOrNull ??
-            models.first;
+        final selected =
+            enabled.where((m) => m.id == selectedModelId).firstOrNull ??
+                enabled.first;
         return InkWell(
-          onTap: () => _showModelSheet(context, models, selected),
+          onTap: () => _showModelSheet(context, enabled, selected),
           borderRadius: BorderRadius.circular(20),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),

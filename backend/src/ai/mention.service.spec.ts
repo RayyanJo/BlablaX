@@ -91,7 +91,9 @@ describe('MentionService', () => {
       prompt: 'what is the answer?',
       aiUserId: 'u-ai',
     });
-    expect(reply).toBe('The answer is 42.');
+    expect(reply.content).toBe('The answer is 42.');
+    // The result names the model that actually served the reply.
+    expect(reply.model).toBe('qwen/qwen3.8-27b');
     expect(gw.calls).toHaveLength(1);
     const req = gw.calls[0].req as { model: string; messages: Array<{ role: string; content: string }>; maxTokens?: number };
     // The trigger message is replaced by the parsed prompt as the last
@@ -210,7 +212,8 @@ describe('MentionService', () => {
     };
     const svc = new MentionService(gw as never, stubUsers() as never);
     const reply = await svc.generateReply({ userId: 'u1', conversationId: 'c1', history: [], prompt: 'hi', aiUserId: 'u-ai' });
-    expect(reply).toBe('Here is the answer.');
+    expect(reply.content).toBe('Here is the answer.');
+    expect(reply.model).toBe('qwen/qwen3.8-27b');
     expect(calls).toBe(2);
   });
 

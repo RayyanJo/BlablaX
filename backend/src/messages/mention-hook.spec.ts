@@ -18,7 +18,7 @@ async function flush(times = 10): Promise<void> {
 }
 
 function stubMention(impl?: Partial<{
-  generateReply: (input: any) => Promise<string>;
+  generateReply: (input: any) => Promise<{ content: string; model: string }>;
   getAiUserId: () => Promise<string | undefined>;
 }>) {
   const calls: any[] = [];
@@ -30,7 +30,7 @@ function stubMention(impl?: Partial<{
       impl?.generateReply ??
       (async (input: any) => {
         calls.push(input);
-        return 'AI reply here.';
+        return { content: 'AI reply here.', model: 'qwen/qwen3.8-27b' };
       }),
   };
 }
@@ -94,15 +94,25 @@ describe('MessagesService @AI mention hook', () => {
     const reply = listed[2];
     expect(reply.senderId).toBe(AI_ID);
     expect(reply.content).toBe('AI reply here.');
+    // Fix round 2, item 4: citations are persisted on the message row
+    // (migration 012), so a RE-LISTED reply carries them too — the
+    // old in-memory-only behaviour is gone (see the live copy below,
+    // which is the same row).
+    expect(reply.citations).toBeDefined();
+    expect(reply.citations![0].messageId).toBe(seed.id);
+    expect(reply.citations![0].content).toMatch(/المطعم/);
+    // The reply text itself stays clean.
+    expect(reply.content).not.toMatch(/المطعم/);
     // The live (realtime) copy is the delivered message object: it
     // carries citations as a JSON field, and the reply text itself
-    // stays clean. (A re-listed message does not carry them — they
-    // are attached in-memory only, no migration; see Message.citations.)
+    // stays clean.
     const live = emitted.find((e) => e.message.senderId === AI_ID)!.message;
     expect(live.citations).toBeDefined();
     expect(live.citations[0].messageId).toBe(seed.id);
     expect(live.citations[0].content).toMatch(/المطعم/);
     expect(live.content).not.toMatch(/المطعم/);
+    // The delivered reply names the model that actually served it.
+    expect(live.model).toBe('qwen/qwen3.8-27b');
     // Survives JSON serialization to the app unchanged.
     expect(JSON.parse(JSON.stringify(live)).citations[0].messageId).toBe(seed.id);
   });
@@ -123,7 +133,7 @@ describe('MessagesService @AI mention hook', () => {
     const mention = stubMention({
       generateReply: async () => {
         calls += 1;
-        return '@AI again and again';
+        return { content: '@AI again and again', model: 'qwen/qwen3.8-27b' };
       },
     });
     const { s } = setup(mention);
@@ -135,8 +145,8 @@ describe('MessagesService @AI mention hook', () => {
   });
 
   it('send() returns before the AI reply arrives (fire-and-forget)', async () => {
-    let release!: (v: string) => void;
-    const pending = new Promise<string>((resolve) => {
+    let release!: (v: { content: string; model: string }) => void;
+    const pending = new Promise<{ content: string; model: string }>((resolve) => {
       release = resolve;
     });
     const mention = stubMention({ generateReply: async () => pending });
@@ -145,7 +155,7 @@ describe('MessagesService @AI mention hook', () => {
     expect(sent.content).toBe('@AI slow one');
     // The reply has not arrived yet — and send() did not wait for it.
     expect(await s.list('c1')).toHaveLength(1);
-    release('Finally, the answer.');
+    release({ content: 'Finally, the answer.', model: 'qwen/qwen3.8-27b' });
     await flush();
     const listed = await s.list('c1');
     expect(listed).toHaveLength(2);

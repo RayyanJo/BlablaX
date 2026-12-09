@@ -233,4 +233,50 @@ void main() {
       expect(find.byType(ForegroundPushBanner), findsNothing);
     });
   });
+
+  group('banner size — small top strip (fix round 2, item 3)', () {
+    testWidgets('banner fits in a small top strip, never full screen',
+        (WidgetTester tester) async {
+      await _pumpApp(tester);
+      PushNotificationService.showForegroundMessage(
+        _message(
+          conversationId: 'c-other',
+          body: 'A longer body that wraps onto a second line in the banner',
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(ForegroundPushBanner), findsOneWidget);
+
+      // The overlay theater lays out a bare entry child with TIGHT
+      // full-screen constraints, so before the fix the banner filled
+      // the whole screen. Now it must be a small strip at the top:
+      // at most a quarter of the screen height, top-anchored, with
+      // side margins (narrower than the screen, but nearly as wide).
+      // Measured on the visible card (the banner's Material): the
+      // banner widget's own box is full-width by layout (its SafeArea
+      // + Padding pass the width through), while the card — the
+      // visible, tappable surface — carries the 12 px side margins.
+      final Finder card = find.descendant(
+        of: find.byType(ForegroundPushBanner),
+        matching: find.byType(Material),
+      );
+      expect(card, findsOneWidget);
+      final Size screen = tester.getSize(find.byType(MaterialApp));
+      final Size cardSize = tester.getSize(card);
+      final Offset topLeft = tester.getTopLeft(card);
+      expect(
+        cardSize.height,
+        lessThanOrEqualTo(screen.height * 0.25),
+        reason: 'banner height ${cardSize.height} exceeds a quarter '
+            'of the screen height ${screen.height}',
+      );
+      expect(topLeft.dy, lessThan(48));
+      expect(cardSize.width, lessThan(screen.width));
+      expect(cardSize.width, greaterThan(screen.width * 0.8));
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+    });
+  });
 }

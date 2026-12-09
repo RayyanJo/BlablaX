@@ -31,8 +31,19 @@ const ENV_VAR = 'GEMINI_API_KEY';
 const ENV_VAR_ALIAS = 'GOOGLE_GEMINI_API_KEY';
 
 export const GEMINI_MODELS: AiModelInfo[] = [
-  { id: 'gemini-2.5-flash', provider: 'gemini', displayName: 'Gemini 2.5 Flash', contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsStreaming: true, supportsVision: true, supportsTools: true, inputPricePer1k: 0.0003, outputPricePer1k: 0.0025, premium: false, enabled: true },
-  { id: 'gemini-2.5-pro', provider: 'gemini', displayName: 'Gemini 2.5 Pro', contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsStreaming: true, supportsVision: true, supportsTools: true, inputPricePer1k: 0.00125, outputPricePer1k: 0.01, premium: true, enabled: true },
+  // DISABLED (fix round 2, item 5b — verified 2026-12-09): both Gemini
+  // models return 402 on this account ("switched to prepay, credit
+  // balance required" — $0 credit) and NEVER actually serve; every
+  // call silently fails over to Qwen. They stay in the catalogue with
+  // enabled:false so GET /ai/models still lists them and the app's
+  // picker can filter them out (and show why), instead of the picker
+  // offering a model that can never answer. listModels() below returns
+  // them as-is (including enabled:false); supportsModel() and the
+  // registry's selectRoute() still refuse them, so no new chat can
+  // start on Gemini. Re-enable only after the Gemini billing is fixed
+  // (prepay credits topped up) and a live call succeeds.
+  { id: 'gemini-2.5-flash', provider: 'gemini', displayName: 'Gemini 2.5 Flash', contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsStreaming: true, supportsVision: true, supportsTools: true, inputPricePer1k: 0.0003, outputPricePer1k: 0.0025, premium: false, enabled: false },
+  { id: 'gemini-2.5-pro', provider: 'gemini', displayName: 'Gemini 2.5 Pro', contextWindow: 1_048_576, maxOutputTokens: 65_536, supportsStreaming: true, supportsVision: true, supportsTools: true, inputPricePer1k: 0.00125, outputPricePer1k: 0.01, premium: true, enabled: false },
   // NOTE (verified 2026-12-02 against the live model list): there is no
   // `gemini-3.8-flash` — that id was removed from the registry. The
   // free-tier fallback is `gemini-2.5-flash` above (see GEMINI_FALLBACK_MODEL
@@ -55,7 +66,13 @@ export class GeminiAdapter implements IAiProvider {
   }
 
   async listModels(): Promise<AiModelInfo[]> {
-    return GEMINI_MODELS.filter((m) => m.enabled);
+    // Returns the full catalogue INCLUDING enabled:false models: the
+    // app's picker filters on `enabled` (contract, fix round 2 item
+    // 5b) instead of the server silently dropping dead models from
+    // the list. Routing (selectRoute) and supportsModel() below still
+    // refuse disabled models, so listing them can never start a chat
+    // on one.
+    return GEMINI_MODELS.map((m) => ({ ...m }));
   }
 
   async supportsModel(modelId: string): Promise<boolean> {

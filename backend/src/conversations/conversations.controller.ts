@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { ConversationsService } from './conversations.service';
-import { AddParticipantDto, CreateConversationDto, CreateDmDto, SetArchivedDto, SetConversationAvatarDto, SetDisappearingDto, SetParticipantRoleDto } from './dto';
+import { AddParticipantDto, CreateConversationDto, CreateDmDto, SetArchivedDto, SetConversationAvatarDto, SetDisappearingDto, SetMutedDto, SetParticipantRoleDto } from './dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 @Controller('conversations') @UseGuards(JwtAuthGuard)
@@ -22,6 +22,19 @@ export class ConversationsController {
   // captures 'archived' as a conversation id.
   @Get('archived') listArchived(@CurrentUser('sub') id: string) { return this.convs.listArchived(id); }
   @Get(':id') get(@Param('id') id: string, @CurrentUser('sub') userId: string) { return this.convs.get(id, userId); }
+  /**
+   * Hard-delete a conversation (DELETE /conversations/:id). DM: either
+   * participant deletes it for both. Group/channel: owner only
+   * (members get 403 — use leave). Row + messages + memberships are
+   * gone for everyone; see ConversationsService.deleteConversation.
+   */
+  @Delete(':id') deleteConversation(@Param('id') id: string, @CurrentUser('sub') userId: string) { return this.convs.deleteConversation(id, userId); }
+  /** Mute / unmute a conversation for the caller only (notification silence, never hides it). */
+  @Patch(':id/mute') async setMuted(@Param('id') id: string, @CurrentUser('sub') userId: string, @Body() dto: SetMutedDto) {
+    return this.convs.setMuted(id, userId, dto.muted);
+  }
+  /** Mark a conversation read for the caller (watermark -> newest message, unreadCount becomes 0). */
+  @Post(':id/read') async markRead(@Param('id') id: string, @CurrentUser('sub') userId: string) { return this.convs.markRead(id, userId); }
   /** Add a participant (owner/admin only; only the owner may grant 'admin'). */
   @Post(':id/participants') add(@Param('id') id: string, @CurrentUser('sub') userId: string, @Body() dto: AddParticipantDto) {
     return this.convs.addParticipant(userId, id, dto.userId, (dto.role as 'member') || 'member');

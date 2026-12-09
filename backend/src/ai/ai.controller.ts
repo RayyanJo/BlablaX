@@ -35,6 +35,7 @@ import {
 } from '@nestjs/common';
 import type { Response, Request } from 'express';
 import { AiGatewayService, E2eeAiAccessDeniedError, FreeTierChainExhaustedError, FreeTierDailyCapExceededError, QuotaExceededError, RateLimitedError } from './ai-gateway.service';
+import { defaultFreeTierModel, isArabicHeavy } from './free-tier';
 import { ImageGenerationService, ImagePromptInvalidError, ImageProviderError, ImageQuotaExceededError } from './image-generation.service';
 import { UsageService } from './usage.service';
 import { ChatRequest, ProviderKeyMissingError } from './providers/provider.interface';
@@ -118,9 +119,15 @@ export class AiController {
   @Post('chat/free')
   async chatFree(@Body() body: ChatBody & { arabicHeavy?: boolean }, @Req() req: AuthenticatedRequest) {
     try {
+      // No model passed: the Arabic chain start (qwen) for
+      // Arabic-heavy chats, gpt-oss-120b otherwise — the same default
+      // the chain itself would pick, so the request, the chain and
+      // the returned `model` agree.
+      const arabicHeavy = body.arabicHeavy ?? isArabicHeavy(body.messages ?? []);
+      const model = body.model ?? defaultFreeTierModel(arabicHeavy);
       const response = await this.gateway.chatFreeTier(
         {
-          model: body.model ?? 'openai/gpt-oss-120b',
+          model,
           messages: body.messages,
           temperature: body.temperature,
           maxTokens: body.maxTokens,
@@ -138,7 +145,7 @@ export class AiController {
           conversationId: body.conversationId,
           requestId: body.requestId,
         },
-        { startModel: body.model, arabicHeavy: body.arabicHeavy },
+        { startModel: model, arabicHeavy },
       );
       return response;
     } catch (err) {
@@ -152,9 +159,11 @@ export class AiController {
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     try {
+      const arabicHeavy = body.arabicHeavy ?? isArabicHeavy(body.messages ?? []);
+      const model = body.model ?? defaultFreeTierModel(arabicHeavy);
       for await (const chunk of this.gateway.streamFreeTier(
         {
-          model: body.model ?? 'openai/gpt-oss-120b',
+          model,
           messages: body.messages,
           temperature: body.temperature,
           maxTokens: body.maxTokens,
@@ -172,7 +181,7 @@ export class AiController {
           conversationId: body.conversationId,
           requestId: body.requestId,
         },
-        { startModel: body.model, arabicHeavy: body.arabicHeavy },
+        { startModel: model, arabicHeavy },
       )) {
         res.write(`data: ${JSON.stringify(chunk)}\n\n`);
         if (chunk.done) break;

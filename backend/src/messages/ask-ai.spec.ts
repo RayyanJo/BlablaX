@@ -20,7 +20,7 @@ function realMention() {
   const gateway = {
     chatFreeTier: async (req: any, ctx: any, opts?: any) => {
       gatewayCalls.push({ req, ctx, opts });
-      return { content: 'AI reply here.' };
+      return { content: 'AI reply here.', model: 'qwen/qwen3.8-27b' };
     },
   };
   const users = {
@@ -78,6 +78,8 @@ describe('MessagesService.askAi (private @AI Q&A)', () => {
     const before = await s.list('c1', 50, 'u1');
     const result = await s.askAi('u1', 'c1', 'متى نروح على المطعم؟');
     expect(result.reply).toBe('AI reply here.');
+    // The answer names the model that actually served it.
+    expect(result.model).toBe('qwen/qwen3.8-27b');
     // The question's tokens (نروح / المطعم) match the seeded message.
     expect(result.citations.length).toBeGreaterThanOrEqual(1);
     expect(result.citations[0].messageId).toBe(seed.id);

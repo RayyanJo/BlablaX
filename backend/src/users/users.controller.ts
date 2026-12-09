@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, NotFoundException, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Inject, NotFoundException, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { BlockDto, SetAvatarDto, UpdatePrivacyDto, UpdateProfileDto } from './dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -49,6 +49,12 @@ export class UsersController {
    * "invalid input syntax for type uuid"). Empty/missing q returns [].
    */
   @Get('search') async search(@Query('q') q?: string) { return this.users.searchPublic(q ?? ''); }
+  /**
+   * Users the caller blocked (blocked-users screen), newest first.
+   * Declared before `@Get(':id')` for the same reason as 'search':
+   * otherwise 'blocked' would be captured as a user id.
+   */
+  @Get('blocked') async listBlocked(@CurrentUser('sub') id: string) { return this.users.listBlocked(id); }
   @Get(':id') async get(@Param('id') id: string, @CurrentUser('sub') callerId: string) {
     // A non-UUID id can never be a user: 404 here instead of letting
     // Pg throw a 500 ("invalid input syntax for type uuid").
@@ -56,5 +62,14 @@ export class UsersController {
     return this.users.getViewFor(id, callerId);
   }
   @Post('block') block(@CurrentUser('sub') id: string, @Body() dto: BlockDto) { return this.users.block(id, dto.targetUserId, dto.reason); }
+  /**
+   * Unblock a user (DELETE /users/block/:userId). Idempotent:
+   * `{unblocked: false}` when there was no block. A malformed id
+   * 404s instead of letting Pg throw a 500 on the uuid column.
+   */
+  @Delete('block/:userId') unblock(@CurrentUser('sub') id: string, @Param('userId') targetId: string) {
+    if (!UUID_RE.test(targetId)) throw new NotFoundException('User not found');
+    return this.users.unblock(id, targetId);
+  }
   @Post('report') report(@CurrentUser('sub') id: string, @Body() dto: BlockDto) { return this.users.report(id, dto.targetUserId, dto.reason || 'reported'); }
 }

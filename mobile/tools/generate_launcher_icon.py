@@ -32,9 +32,11 @@ art is fitted INSIDE the target box preserving aspect ratio (never
 stretched to square).
 
 Icon sizing (fix round 2026-12-09, item 1 — Ibrahim: the logo was
-slightly clipped by the icon shape): the art is ~70% of the canvas
-on both the legacy icon and the adaptive foreground, leaving a clear
-padding margin inside every launcher mask. The old 89% legacy /
+slightly clipped by the icon shape): the art is ~60% of the canvas
+on both the legacy icon and the adaptive foreground (measured: the
+visible B + dolphin occupies ~52% of the canvas width), leaving
+generous padding inside every launcher mask. The previous 70%
+still measured 61% wide and touched the mask; the old 89% legacy /
 81% adaptive fractions pushed the logo's edges into the mask.
 
 Usage:  python3 mobile/tools/generate_launcher_icon.py
@@ -68,9 +70,16 @@ LEGACY_SIZES = (("mdpi", 48), ("hdpi", 72), ("xhdpi", 96),
 # Fix round 2026-12-09 item 1: ~70% art (was 172/192 legacy,
 # 350/432 adaptive) — the logo's edges were clipped by the icon
 # shape at the old fractions.
-LEGACY_ART_FRACTION = 0.70
+# Fix round 2 (2026-12-09): 0.70 was STILL not enough — the visible
+# art measured 61% of the canvas width on the xxxhdpi foreground
+# (bbox 85..347 of 432 px), so the B + dolphin still touched the
+# launcher mask. At 0.60 the visible art is ~52% of the canvas width
+# (DeepSeek-icon style: generous empty space on all sides), safely
+# inside every launcher mask (adaptive safe zone ~61%). The logo art
+# itself is unchanged — only its scale/placement in the icon.
+LEGACY_ART_FRACTION = 0.60
 ADAPTIVE_SIZE = 432
-ADAPTIVE_ART_FRACTION = 0.70
+ADAPTIVE_ART_FRACTION = 0.60
 # 720 px canvas: the launch image lives in mipmap-xxxhdpi (4x), so
 # the logo renders at 180 dp — the Flutter splash logo size.
 LAUNCH_IMAGE_SIZE = 720

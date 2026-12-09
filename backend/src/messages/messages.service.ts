@@ -14,7 +14,7 @@ import type { RealtimeEmitter } from '../realtime/realtime-emitter';
 import { MentionService, MentionRefusalError } from '../ai/mention.service';
 import { MENTION_CONTEXT_MESSAGES, parseAiMention } from '../ai/mention';
 import { memorySearchTokens } from '../memory/memory.store';
-export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; /** Fresh presigned GET URL for the message's media (list/send/search enrichment). Null when the asset is not ready (or S3 is unconfigured); absent when the message has no media. */ mediaUrl?: string | null; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; /** From messages.is_e2ee_encrypted (always false today — E2EE is design-only); when real E2EE lands, the push trigger uses it for the generic body. */ isE2eeEncrypted?: boolean; /** True when the sender is the BlablaX AI assistant (ai@blablax.local): the client shows the AI badge on these messages. Resolved in enrichment by comparing senderId to the AI user id; false/absent otherwise. */ isAiReply?: boolean; /** Citations grounding an AI reply: the source messages the question matched (token-based retrieval, same as the memory-ask API). Contract with the app: optional JSON field "citations": [{messageId, content}]. Attached only to the delivered AI-reply object (in-memory — a re-listed message does not carry it, so no migration was needed); never baked into the reply text. */ citations?: Array<{ messageId: string; content: string }>; /** Whether the viewer starred this message (false when no starred store is wired). Attached by send/list/search/edit/markRead. */ starredByMe?: boolean; }
+export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; /** Fresh presigned GET URL for the message's media (list/send/search enrichment). Null when the asset is not ready (or S3 is unconfigured); absent when the message has no media. */ mediaUrl?: string | null; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; /** From messages.is_e2ee_encrypted (always false today — E2EE is design-only); when real E2EE lands, the push trigger uses it for the generic body. */ isE2eeEncrypted?: boolean; /** True when the sender is the BlablaX AI assistant (ai@blablax.local): the client shows the AI badge on these messages. Resolved in enrichment by comparing senderId to the AI user id; false/absent otherwise. */ isAiReply?: boolean; /** Citations grounding an AI reply: the source messages the question matched (token-based retrieval, same as the memory-ask API). Contract with the app: optional JSON field "citations": [{messageId, content}]. Persisted on the message row (migration 012 `citations` JSONB), so a re-listed AI reply carries them — never baked into the reply text. */ citations?: Array<{ messageId: string; content: string }>; /** Model id that actually served an AI reply (failover-aware: the model that really answered, not the one requested). Set on the delivered @AI reply object (and returned by ask-ai); absent on non-AI messages. */ model?: string; /** Whether the viewer starred this message (false when no starred store is wired). Attached by send/list/search/edit/markRead. */ starredByMe?: boolean; }
 /** One row of GET /starred: the message plus who sent it, where it lives, and when it was starred. */
 export interface StarredMessageItem { id: string; conversationId: string; conversationTitle?: string; senderId: string; senderDisplayName?: string; type: MessageType; content?: string; createdAt: Date; starredAt: Date; }
 /** One emoji group on a message: the emoji, how many users reacted, and who. */
@@ -245,9 +245,10 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     if (!aiUserId || senderId === aiUserId) return;
     this.aiUserIdCache = aiUserId;
     let reply: string;
+    let replyModel: string | undefined;
     try {
       const history = await this.repo.list(conversationId, MENTION_CONTEXT_MESSAGES);
-      reply = await this.mention.generateReply({
+      const result = await this.mention.generateReply({
         userId: senderId,
         conversationId,
         history,
@@ -256,6 +257,8 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
         isE2ee: triggerMessage.isE2eeEncrypted ?? false,
         aiUserId,
       });
+      reply = result.content;
+      replyModel = result.model;
     } catch (err) {
       const note =
         err instanceof MentionRefusalError
@@ -283,6 +286,7 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
       participantIds,
       triggerMessage.id,
       citations,
+      replyModel,
     ).catch((err) => this.logger.warn(`@AI reply delivery failed: ${(err as Error).message}`));
   }
   /**
@@ -343,7 +347,7 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     conversationId: string,
     prompt: string,
     requestedModel?: string,
-  ): Promise<{ reply: string; citations: Array<{ messageId: string; content: string }> }> {
+  ): Promise<{ reply: string; citations: Array<{ messageId: string; content: string }>; model: string }> {
     const question = (prompt ?? '').trim();
     if (!question) throw new BadRequestException('prompt is required');
     if (!this.mention) {
@@ -362,7 +366,7 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     // encrypted conversation. E2EE is design-only today (always
     // false), so this is a placeholder that already refuses correctly.
     const isE2ee = history.some((m) => m.isE2eeEncrypted);
-    const reply = await this.mention.generateReply({
+    const result = await this.mention.generateReply({
       userId,
       conversationId,
       history,
@@ -372,7 +376,7 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
       aiUserId,
     });
     const citations = await this.retrieveCitations(conversationId, question);
-    return { reply, citations };
+    return { reply: result.content, citations, model: result.model };
   }
   /**
    * Deliver a message from the AI assistant (reply or system note)
@@ -389,9 +393,12 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     participantIds: string[],
     replyToId?: string,
     citations?: Array<{ messageId: string; content: string }>,
+    model?: string,
   ): Promise<Message> {
     this.aiUserIdCache = senderId;
-    const created = await this.repo.create({ conversationId, senderId, type, content, replyToId });
+    // Citations are persisted on the message row (migration 012), so a
+    // re-listed AI reply still carries them (fix round 2, item 4).
+    const created = await this.repo.create({ conversationId, senderId, type, content, replyToId, citations: citations?.length ? citations : undefined });
     const recipients = (participantIds ?? []).filter((id) => id !== senderId);
     if (recipients.length > 0) await this.deliveries.recordSent(created.id, recipients);
     if (recipients.length > 0) {
@@ -400,10 +407,10 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
       );
     }
     const message = await this.enrich(created, senderId);
-    // Citations ride on the delivered object only (in-memory — the
-    // row has no citations column): the realtime emit below serialises
-    // this object to the app, so the field survives JSON as-is.
-    if (citations && citations.length > 0) message.citations = citations;
+    // The serving model rides on the delivered object (the row has no
+    // model column — the realtime emit below serialises this object to
+    // the app, so the field survives JSON as-is).
+    if (model) message.model = model;
     this.realtime?.emitMessage(conversationId, message);
     void this.notifyPush(conversationId, message, senderId, recipients).catch((err) =>
       this.logger.warn(`push trigger failed: ${(err as Error).message}`),
@@ -475,6 +482,19 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     }
     const messages = await this.repo.list(conversationId, safeLimit, cursor);
     const visible = await this.filterExpired(messages, conversationId);
+    // Mark-read on fetch (fix round 2, item 7): opening / scrolling
+    // the history advances the caller's last-read watermark to the
+    // newest message just received, so the conversation's unreadCount
+    // drops to 0. Best-effort and forward-only — a stale (paged-back)
+    // fetch can never regress the watermark, and a marker failure
+    // never fails history.
+    if (viewerId && visible.length > 0) {
+      try {
+        await this.convs?.markReadUpTo?.(conversationId, viewerId, visible[visible.length - 1].createdAt);
+      } catch {
+        // Best-effort only.
+      }
+    }
     return this.enrichMany(visible, viewerId);
   }
   /**

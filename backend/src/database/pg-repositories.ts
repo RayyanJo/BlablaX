@@ -45,7 +45,7 @@ function toConversation(row: any, participants: Participant[]): Conversation {
   return { id: row.id, type: row.type, title: row.title ?? undefined, participants, createdBy: row.created_by, createdAt: row.created_at, disappearingSeconds: row.disappearing_seconds ?? null, avatarUrl: row.avatar_url ?? undefined };
 }
 function toMessage(row: any): Message {
-  return { id: row.id, conversationId: row.conversation_id, senderId: row.sender_id, type: row.type, content: row.content ?? undefined, mediaId: row.media_id ?? undefined, replyToId: row.reply_to_id ?? undefined, createdAt: row.created_at, editedAt: row.edited_at ?? undefined, deletedAt: row.deleted_at ?? undefined, readBy: row.read_by ?? [], isE2eeEncrypted: row.is_e2ee_encrypted ?? false };
+  return { id: row.id, conversationId: row.conversation_id, senderId: row.sender_id, type: row.type, content: row.content ?? undefined, mediaId: row.media_id ?? undefined, replyToId: row.reply_to_id ?? undefined, createdAt: row.created_at, editedAt: row.edited_at ?? undefined, deletedAt: row.deleted_at ?? undefined, readBy: row.read_by ?? [], isE2eeEncrypted: row.is_e2ee_encrypted ?? false, citations: Array.isArray(row.citations) ? row.citations : undefined };
 }
 function toSession(row: any): SessionRecord {
   return { id: row.id, userId: row.user_id, device: row.device ?? undefined, userAgent: row.user_agent ?? undefined, ip: row.ip_address ?? undefined, createdAt: row.created_at, lastSeenAt: row.last_seen_at, refreshTokenHash: row.refresh_token_hash };
@@ -149,6 +149,14 @@ export class PgUserRepository implements UserRepository {
     const { rows } = await this.pool.query('SELECT 1 FROM blocks WHERE (blocker_id = $1 AND target_user_id = $2) OR (blocker_id = $2 AND target_user_id = $1) LIMIT 1', [a, b]);
     return rows.length > 0;
   }
+  async listBlocked(blockerId: string): Promise<BlockRecord[]> {
+    const { rows } = await this.pool.query('SELECT * FROM blocks WHERE blocker_id = $1 ORDER BY created_at DESC', [blockerId]);
+    return rows.map(toBlock);
+  }
+  async unblock(blockerId: string, targetUserId: string): Promise<boolean> {
+    const { rowCount } = await this.pool.query('DELETE FROM blocks WHERE blocker_id = $1 AND target_user_id = $2', [blockerId, targetUserId]);
+    return (rowCount ?? 0) > 0;
+  }
   async report(reporterId: string, targetUserId: string, reason: string): Promise<ReportRecord> {
     const { rows } = await this.pool.query('INSERT INTO reports (reporter_id, target_user_id, reason) VALUES ($1, $2, $3) RETURNING *', [reporterId, targetUserId, reason]);
     return toReport(rows[0]);
@@ -176,8 +184,8 @@ export class PgConversationRepository implements ConversationRepository {
     return { id, type: input.type, title: input.title, participants: [...input.participants], createdBy: input.createdBy, createdAt: new Date(), disappearingSeconds: null };
   }
   private async loadParticipants(conversationId: string): Promise<Participant[]> {
-    const { rows } = await this.pool.query('SELECT user_id, role, joined_at FROM conversation_participants WHERE conversation_id = $1 ORDER BY joined_at ASC', [conversationId]);
-    return rows.map((r: any) => ({ userId: r.user_id, role: r.role, joinedAt: r.joined_at }));
+    const { rows } = await this.pool.query('SELECT user_id, role, joined_at, muted FROM conversation_participants WHERE conversation_id = $1 ORDER BY joined_at ASC', [conversationId]);
+    return rows.map((r: any) => ({ userId: r.user_id, role: r.role, joinedAt: r.joined_at, muted: r.muted ?? false }));
   }
   async get(id: string): Promise<Conversation | undefined> {
     const { rows } = await this.pool.query('SELECT * FROM conversations WHERE id = $1', [id]);
@@ -264,14 +272,36 @@ export class PgConversationRepository implements ConversationRepository {
   async clearArchivedForConversationExcept(conversationId: string, exceptUserId: string): Promise<void> {
     await this.pool.query('DELETE FROM conversation_archives WHERE conversation_id = $1 AND user_id <> $2', [conversationId, exceptUserId]);
   }
+  async setMuted(conversationId: string, userId: string, muted: boolean): Promise<Conversation | undefined> {
+    await this.pool.query('UPDATE conversation_participants SET muted = $1 WHERE conversation_id = $2 AND user_id = $3', [muted, conversationId, userId]);
+    return this.get(conversationId);
+  }
+  async deleteConversation(id: string): Promise<boolean> {
+    // Participants, messages and archive rows cascade (FK ON DELETE
+    // CASCADE in 001_init.sql / 006_starred_archive.sql).
+    const { rowCount } = await this.pool.query('DELETE FROM conversations WHERE id = $1', [id]);
+    return (rowCount ?? 0) > 0;
+  }
+  async setLastRead(conversationId: string, userId: string, at: Date): Promise<void> {
+    // Only forward, never back: a stale page fetch must not regress a
+    // watermark a newer fetch already advanced.
+    await this.pool.query(
+      "UPDATE conversation_participants SET last_read_at = GREATEST(COALESCE(last_read_at, '-infinity'::timestamptz), $3) WHERE conversation_id = $1 AND user_id = $2",
+      [conversationId, userId, at],
+    );
+  }
+  async lastReadForUser(userId: string): Promise<Map<string, Date | null>> {
+    const { rows } = await this.pool.query('SELECT conversation_id, last_read_at FROM conversation_participants WHERE user_id = $1', [userId]);
+    return new Map(rows.map((r: any) => [r.conversation_id as string, (r.last_read_at as Date | null) ?? null]));
+  }
 }
 
 export class PgMessageRepository implements MessageRepository {
   constructor(private readonly pool: Pool) {}
-  async create(input: { conversationId: string; senderId: string; type: Message['type']; content?: string; mediaId?: string; replyToId?: string }): Promise<Message> {
+  async create(input: { conversationId: string; senderId: string; type: Message['type']; content?: string; mediaId?: string; replyToId?: string; citations?: Array<{ messageId: string; content: string }> }): Promise<Message> {
     const { rows } = await this.pool.query(
-      'INSERT INTO messages (conversation_id, sender_id, type, content, media_id, reply_to_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-      [input.conversationId, input.senderId, input.type, input.content ?? null, input.mediaId ?? null, input.replyToId ?? null],
+      'INSERT INTO messages (conversation_id, sender_id, type, content, media_id, reply_to_id, citations) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *',
+      [input.conversationId, input.senderId, input.type, input.content ?? null, input.mediaId ?? null, input.replyToId ?? null, input.citations ? JSON.stringify(input.citations) : null],
     );
     return toMessage(rows[0]);
   }
@@ -312,6 +342,23 @@ export class PgMessageRepository implements MessageRepository {
       [conversationIds],
     );
     for (const row of rows as any[]) out.set(row.conversation_id, toMessage(row));
+    return out;
+  }
+  async countUnreadForUser(userId: string, conversationIds: string[], _lastReadAt: Map<string, Date | null>): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    if (conversationIds.length === 0) return out;
+    // The watermark is read from conversation_participants directly
+    // (always fresh); the passed map is only for the in-memory
+    // fallback, which cannot join across repositories.
+    const { rows } = await this.pool.query(
+      `SELECT m.conversation_id AS cid, COUNT(*)::int AS n FROM messages m
+         JOIN conversation_participants p ON p.conversation_id = m.conversation_id AND p.user_id = $1
+        WHERE m.conversation_id = ANY($2) AND m.deleted_at IS NULL AND m.sender_id <> $1
+          AND (p.last_read_at IS NULL OR m.created_at > p.last_read_at)
+        GROUP BY m.conversation_id`,
+      [userId, conversationIds],
+    );
+    for (const r of rows as any[]) out.set(r.cid as string, Number(r.n));
     return out;
   }
   async updateContent(id: string, content: string): Promise<Message | undefined> {

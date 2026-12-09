@@ -67,6 +67,21 @@ export class InMemoryUserRepository implements UserRepository {
   async isBlocked(a: string, b: string): Promise<boolean> {
     return [...this.blocks.values()].some((x) => (x.blockerId === a && x.targetUserId === b) || (x.blockerId === b && x.targetUserId === a));
   }
+  async listBlocked(blockerId: string): Promise<BlockRecord[]> {
+    return [...this.blocks.values()]
+      .filter((x) => x.blockerId === blockerId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+  async unblock(blockerId: string, targetUserId: string): Promise<boolean> {
+    let deleted = false;
+    for (const [id, x] of [...this.blocks.entries()]) {
+      if (x.blockerId === blockerId && x.targetUserId === targetUserId) {
+        this.blocks.delete(id);
+        deleted = true;
+      }
+    }
+    return deleted;
+  }
   async report(reporterId: string, targetUserId: string, reason: string): Promise<ReportRecord> {
     const r: ReportRecord = { id: uuid(), reporterId, targetUserId, reason, createdAt: new Date(), status: 'open' };
     this.reports.push(r); return r;
@@ -81,6 +96,8 @@ export class InMemoryConversationRepository implements ConversationRepository {
   private readonly convs = new Map<string, Conversation>();
   /** `${userId}\n${conversationId}` -> archivedAt */
   private readonly archives = new Map<string, Date>();
+  /** `${userId}\n${conversationId}` -> last-read watermark (migration 012). */
+  private readonly lastRead = new Map<string, Date>();
 
   async create(input: { createdBy: string; type: Conversation['type']; title?: string; participants: Participant[] }): Promise<Conversation> {
     const c: Conversation = { id: uuid(), type: input.type, title: input.title, participants: [...input.participants], createdBy: input.createdBy, createdAt: new Date(), disappearingSeconds: null };
@@ -146,6 +163,36 @@ export class InMemoryConversationRepository implements ConversationRepository {
       if (convId === conversationId && userId !== exceptUserId) this.archives.delete(key);
     }
   }
+  async setMuted(conversationId: string, userId: string, muted: boolean): Promise<Conversation | undefined> {
+    const c = this.convs.get(conversationId); if (!c) return undefined;
+    const p = c.participants.find((x) => x.userId === userId);
+    if (p) p.muted = muted;
+    return c;
+  }
+  async deleteConversation(id: string): Promise<boolean> {
+    const existed = this.convs.delete(id);
+    for (const key of [...this.archives.keys()]) {
+      if (key.endsWith(`\n${id}`)) this.archives.delete(key);
+    }
+    for (const key of [...this.lastRead.keys()]) {
+      if (key.endsWith(`\n${id}`)) this.lastRead.delete(key);
+    }
+    return existed;
+  }
+  async setLastRead(conversationId: string, userId: string, at: Date): Promise<void> {
+    // Only forward, never back (same GREATEST rule as Pg).
+    const key = `${userId}\n${conversationId}`;
+    const prev = this.lastRead.get(key);
+    if (!prev || at.getTime() > prev.getTime()) this.lastRead.set(key, new Date(at));
+  }
+  async lastReadForUser(userId: string): Promise<Map<string, Date | null>> {
+    const out = new Map<string, Date | null>();
+    for (const c of this.convs.values()) {
+      if (!c.participants.some((p) => p.userId === userId)) continue;
+      out.set(c.id, this.lastRead.get(`${userId}\n${c.id}`) ?? null);
+    }
+    return out;
+  }
 }
 
 export class InMemoryMessageRepository implements MessageRepository {
@@ -163,8 +210,8 @@ export class InMemoryMessageRepository implements MessageRepository {
   /** messageId -> ("userId\nemoji" -> {emoji, userId, createdAt}) */
   private readonly reactions = new Map<string, Map<string, { emoji: string; userId: string; createdAt: Date }>>();
 
-  async create(input: { conversationId: string; senderId: string; type: Message['type']; content?: string; mediaId?: string; replyToId?: string }): Promise<Message> {
-    const m: Message = { id: uuid(), conversationId: input.conversationId, senderId: input.senderId, type: input.type, content: input.content, mediaId: input.mediaId, replyToId: input.replyToId, createdAt: new Date(), readBy: [input.senderId], isE2eeEncrypted: false };
+  async create(input: { conversationId: string; senderId: string; type: Message['type']; content?: string; mediaId?: string; replyToId?: string; citations?: Array<{ messageId: string; content: string }> }): Promise<Message> {
+    const m: Message = { id: uuid(), conversationId: input.conversationId, senderId: input.senderId, type: input.type, content: input.content, mediaId: input.mediaId, replyToId: input.replyToId, createdAt: new Date(), readBy: [input.senderId], isE2eeEncrypted: false, citations: input.citations?.length ? [...input.citations] : undefined };
     this.messages.set(m.id, m); this.insertionSeq.set(m.id, this.nextSeq++); return m;
   }
   async findById(id: string): Promise<Message | undefined> { return this.messages.get(id); }
@@ -200,6 +247,18 @@ export class InMemoryMessageRepository implements MessageRepository {
       // Newest wins; on an exact createdAt tie the later-inserted
       // message wins (>=), matching the Pg `created_at DESC` order.
       if (!cur || m.createdAt.getTime() >= cur.createdAt.getTime()) out.set(m.conversationId, m);
+    }
+    return out;
+  }
+  async countUnreadForUser(userId: string, conversationIds: string[], lastReadAt: Map<string, Date | null>): Promise<Map<string, number>> {
+    const wanted = new Set(conversationIds);
+    const out = new Map<string, number>();
+    for (const m of this.messages.values()) {
+      if (!wanted.has(m.conversationId) || m.deletedAt) continue;
+      if (m.senderId === userId) continue; // own messages are never unread
+      const watermark = lastReadAt.get(m.conversationId) ?? null;
+      if (watermark && m.createdAt.getTime() <= watermark.getTime()) continue;
+      out.set(m.conversationId, (out.get(m.conversationId) ?? 0) + 1);
     }
     return out;
   }

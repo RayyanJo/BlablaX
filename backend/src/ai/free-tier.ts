@@ -47,6 +47,18 @@ export const GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash';
 /** Emergency last link (OpenRouter free auto-router). */
 export const OPENROUTER_EMERGENCY_MODEL = 'openrouter/free';
 
+/**
+ * Default free-tier model when the caller passes none (fix round 2,
+ * item 5a): qwen (the Arabic chain start) for Arabic-heavy chats,
+ * gpt-oss-120b otherwise. The non-Arabic default is unchanged; the
+ * Arabic default is the chain's first link, so the request and the
+ * chain agree instead of the request naming gpt-oss while the chain
+ * starts on qwen.
+ */
+export function defaultFreeTierModel(arabicHeavy: boolean): string {
+  return arabicHeavy ? GROQ_ARABIC_MODEL : GROQ_PRIMARY_MODEL;
+}
+
 export const FREE_TIER_CHAIN_DEFAULT: FreeTierCandidate[] = [
   { provider: 'groq', model: GROQ_PRIMARY_MODEL },
   { provider: 'gemini', model: GEMINI_FALLBACK_MODEL },

@@ -103,6 +103,8 @@ export interface StreamChunk {
   toolCalls?: AiToolCall[];
   /** Present on the final chunk when the provider reports it. */
   usage?: TokenUsage;
+  /** Model id that actually served the reply (failover-aware). Present on the final chunk (done:true) — the app reads the serving model from there instead of assuming the requested one. */
+  model?: string;
   done: boolean;
 }
 

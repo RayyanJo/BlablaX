@@ -1,8 +1,13 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:zxing2/qrcode.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/contacts/data/added_contacts_store.dart';
@@ -11,6 +16,62 @@ import 'package:blablax/features/contacts/presentation/providers/contacts_provid
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import '../qr_scan_handler.dart';
 import '../widgets/scanned_user_sheet.dart';
+
+/// Decodes a QR code from raw image bytes with a pure-Dart decoder
+/// (zxing2 — a ZXing port, no native code, no camera, no network).
+///
+/// This is the gallery fallback (fix round 2, item 4): ML Kit's
+/// `MobileScannerController.analyzeImage` is tried first, but on some
+/// phones / photos it returns nothing for a perfectly readable code
+/// (Ibrahim's phone test: the gallery option existed yet could not
+/// read the QR from a picked image). A pure-Dart decode of the same
+/// file bytes runs anywhere — including widget tests — so a readable
+/// QR is never lost to a native quirk. Returns the decoded text, or
+/// null when no QR code is in the image. Never throws: every failure
+/// (not an image, no code, undecodable) is "no code", and the caller
+/// shows the honest "no QR code in this image" notice.
+Future<String?> decodeQrCodeFromBytes(Uint8List bytes) async {
+  try {
+    final ui.Codec codec = await ui.instantiateImageCodec(bytes);
+    final ui.FrameInfo frame = await codec.getNextFrame();
+    final ui.Image image = frame.image;
+    final ByteData? data =
+        await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (data == null) return null;
+    final Uint8List rgba = data.buffer.asUint8List();
+    final int count = image.width * image.height;
+    final Int32List pixels = Int32List(count);
+    for (int i = 0; i < count; i++) {
+      // RGBLuminanceSource wants ARGB ints; the bytes are RGBA.
+      pixels[i] = 0xff000000 |
+          (rgba[i * 4] << 16) |
+          (rgba[i * 4 + 1] << 8) |
+          rgba[i * 4 + 2];
+    }
+    final LuminanceSource source =
+        RGBLuminanceSource(image.width, image.height, pixels);
+    // Black-on-white first (every BlablaX code), then the inverted
+    // image — a photo of a dark-mode screen can carry a white-on-black
+    // code, and the inversion costs one extra decode attempt.
+    for (final LuminanceSource attempt in <LuminanceSource>[
+      source,
+      InvertedLuminanceSource(source),
+    ]) {
+      try {
+        final Result result = QRCodeReader().decode(
+          BinaryBitmap(HybridBinarizer(attempt)),
+        );
+        if (result.text.isNotEmpty) return result.text;
+      } on ReaderException {
+        // Not found in this orientation — try the next one.
+        continue;
+      }
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
 
 /// Full-screen QR scanner (mobile_scanner 6.x).
 ///
@@ -158,17 +219,38 @@ class _QrScannerScreenState extends ConsumerState<QrScannerScreen> {
     if (file == null) return; // The user cancelled the picker.
     _handling = true;
     try {
+      // First try: the native ML Kit decode (fast, hardware-backed).
       final BarcodeCapture? capture =
           await _controller.analyzeImage(file.path);
       if (!mounted) return;
-      if (capture == null || capture.barcodes.isEmpty) {
-        setState(() {
-          _notice = l10n.qrNoCodeInImage;
-          _isNotBlablaX = false;
-        });
+      if (capture != null && capture.barcodes.isNotEmpty) {
+        await _resolveCapture(capture);
         return;
       }
-      await _resolveCapture(capture);
+      // Fallback (fix round 2, item 4): ML Kit found nothing in the
+      // photo, but the code may still be perfectly readable — decode
+      // the same file with the pure-Dart decoder instead of giving up.
+      // Only when BOTH engines find nothing is the photo honestly
+      // reported as having no QR code. Sync read on purpose: the
+      // picked photo is small, and an async dart:io read is also the
+      // call that widget tests can never complete.
+      final String? fallbackText = await decodeQrCodeFromBytes(
+        File(file.path).readAsBytesSync(),
+      );
+      if (!mounted) return;
+      if (fallbackText != null && fallbackText.isNotEmpty) {
+        await _resolveCapture(
+          BarcodeCapture(
+            barcodes: <Barcode>[Barcode(rawValue: fallbackText)],
+          ),
+        );
+        return;
+      }
+      setState(() {
+        _notice = l10n.qrNoCodeInImage;
+        _isNotBlablaX = false;
+      });
+      return;
     } catch (_) {
       if (!mounted) return;
       setState(() {

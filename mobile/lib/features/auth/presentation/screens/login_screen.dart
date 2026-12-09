@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +7,7 @@ import 'package:blablax/core/theme/app_theme.dart';
 import 'package:blablax/core/theme/brand_background.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/chat/presentation/widgets/dolphin_widgets.dart';
+import 'package:blablax/features/settings/presentation/screens/settings_screen.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/google_sign_in_button.dart';
 
@@ -89,6 +92,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     // belongs to the Google button alone (item 61).
     final bool isEmailLoading = isLoading && !_isGoogleLoading;
     final String? error = authState.error;
+    // Language picker (fix round 2, item 6): the language-choice
+    // screen only appears when NO locale is saved, so after logout it
+    // never shows for a user who already picked Arabic. The picker
+    // lives on the login screen itself instead — same
+    // [localeProvider] + [persistLocaleChoice] mechanism as Settings,
+    // so it switches the app language immediately and remembers it.
+    // Nothing else on this screen changes (layout, logo, background).
+    final Locale? savedLocale = ref.watch(localeProvider);
+    final String localeCode = savedLocale?.languageCode ??
+        Localizations.localeOf(context).languageCode;
+    final Set<String> selectedLocale =
+        <String>{localeCode == 'en' ? 'en' : 'ar'};
 
     return Scaffold(
       // Deep-blue identity surface: the solid top stop of the
@@ -248,6 +263,35 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   // it here spun both circles at once).
                   isLoading: _isGoogleLoading,
                   onPressed: _signInWithGoogle,
+                ),
+                // Compact language picker (fix round 2, item 6): the
+                // only addition to this screen. Switches the app locale
+                // immediately and persists it — logout deliberately
+                // does NOT clear the saved locale.
+                const SizedBox(height: 24),
+                Center(
+                  child: SegmentedButton<String>(
+                    key: const Key('loginLanguagePicker'),
+                    segments: const <ButtonSegment<String>>[
+                      ButtonSegment<String>(
+                        value: 'ar',
+                        label: Text('العربية'),
+                      ),
+                      ButtonSegment<String>(
+                        value: 'en',
+                        label: Text('English'),
+                      ),
+                    ],
+                    selected: selectedLocale,
+                    showSelectedIcon: false,
+                    onSelectionChanged: (Set<String> value) {
+                      final Locale next = value.first == 'en'
+                          ? const Locale('en')
+                          : const Locale('ar');
+                      ref.read(localeProvider.notifier).state = next;
+                      unawaited(persistLocaleChoice(next));
+                    },
+                  ),
                 ),
               ],
             ),

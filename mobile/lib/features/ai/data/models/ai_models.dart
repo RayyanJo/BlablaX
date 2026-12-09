@@ -14,6 +14,7 @@ class AiModel {
     required this.supportsStreaming,
     required this.supportsVision,
     required this.isPremium,
+    this.enabled = true,
   });
 
   factory AiModel.fromJson(Map<String, dynamic> json) => AiModel(
@@ -35,6 +36,13 @@ class AiModel {
         isPremium: json['isPremium'] as bool? ??
             json['is_premium'] as bool? ??
             false,
+        // Fix round 2, item 8b: the backend marks dead models
+        // `enabled: false` (the two Gemini models) — a model the
+        // backend lists without the flag is enabled (older payloads).
+        enabled: json['enabled'] as bool? ??
+            json['isEnabled'] as bool? ??
+            json['is_enabled'] as bool? ??
+            true,
       );
 
   final String id;
@@ -46,6 +54,13 @@ class AiModel {
   final bool supportsVision;
   final bool isPremium;
 
+  /// Whether the backend still serves this model. Disabled models are
+  /// hidden from the model picker and never become the default — they
+  /// stay listed by the backend so the app can tell the user why a
+  /// previously picked model vanished, instead of crashing on an
+  /// unknown id.
+  final bool enabled;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'provider': provider,
@@ -55,6 +70,7 @@ class AiModel {
         'supportsStreaming': supportsStreaming,
         'supportsVision': supportsVision,
         'isPremium': isPremium,
+        'enabled': enabled,
       };
 
   AiModel copyWith({
@@ -66,6 +82,7 @@ class AiModel {
     bool? supportsStreaming,
     bool? supportsVision,
     bool? isPremium,
+    bool? enabled,
   }) =>
       AiModel(
         id: id ?? this.id,
@@ -76,6 +93,7 @@ class AiModel {
         supportsStreaming: supportsStreaming ?? this.supportsStreaming,
         supportsVision: supportsVision ?? this.supportsVision,
         isPremium: isPremium ?? this.isPremium,
+        enabled: enabled ?? this.enabled,
       );
 }
 
@@ -170,6 +188,25 @@ class AiAgent {
 
 enum AiMessageRole { user, assistant, system }
 
+/// One chunk of a streamed AI reply.
+///
+/// The stream used to yield bare strings, so the app could never learn
+/// WHICH model actually answered — after a backend failover the reply
+/// may come from a different model than the one requested (fix round 2,
+/// item 8c: `gpt-oss-20b` silently answered via Qwen). The backend
+/// reports the serving model id in a `model` field on its SSE frames;
+/// the repository attaches it here, and the provider records it on the
+/// assistant message so the screen can show "Answered by …" honestly.
+/// [model] is null on frames that carry no serving-model info.
+class AiChatChunk {
+  const AiChatChunk({required this.text, this.model});
+
+  final String text;
+
+  /// The model id that served this reply, when the backend reported it.
+  final String? model;
+}
+
 /// A single message in an AI chat conversation.
 class AiChatMessage {
   const AiChatMessage({
@@ -177,6 +214,7 @@ class AiChatMessage {
     required this.role,
     required this.content,
     this.modelId,
+    this.servingModelId,
     this.tokenUsage,
     required this.createdAt,
     this.isStreaming = false,
@@ -197,6 +235,8 @@ class AiChatMessage {
       role: role,
       content: json['content'] as String? ?? '',
       modelId: json['modelId'] as String? ?? json['model_id'] as String?,
+      servingModelId: json['servingModelId'] as String? ??
+          json['serving_model_id'] as String?,
       tokenUsage: json['tokenUsage'] as int? ?? json['token_usage'] as int?,
       createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0),
@@ -213,6 +253,14 @@ class AiChatMessage {
   final AiMessageRole role;
   final String content;
   final String? modelId;
+
+  /// The model that ACTUALLY served this reply, as reported by the
+  /// backend (fix round 2, item 8c). Null when the backend never said
+  /// — the screen then shows no "answered by" label rather than
+  /// guessing from the requested model, which may have failed over.
+  /// Persisted with the message, so the label survives a restart.
+  final String? servingModelId;
+
   final int? tokenUsage;
   final DateTime createdAt;
   final bool isStreaming;
@@ -230,6 +278,7 @@ class AiChatMessage {
         'role': role.name,
         'content': content,
         'modelId': modelId,
+        'servingModelId': servingModelId,
         'tokenUsage': tokenUsage,
         'createdAt': createdAt.toIso8601String(),
         'isStreaming': isStreaming,
@@ -242,6 +291,7 @@ class AiChatMessage {
     AiMessageRole? role,
     String? content,
     String? modelId,
+    String? servingModelId,
     int? tokenUsage,
     DateTime? createdAt,
     bool? isStreaming,
@@ -254,6 +304,7 @@ class AiChatMessage {
         role: role ?? this.role,
         content: content ?? this.content,
         modelId: modelId ?? this.modelId,
+        servingModelId: servingModelId ?? this.servingModelId,
         tokenUsage: tokenUsage ?? this.tokenUsage,
         createdAt: createdAt ?? this.createdAt,
         isStreaming: isStreaming ?? this.isStreaming,

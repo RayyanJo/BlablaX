@@ -103,6 +103,18 @@ class _FakeSocketService extends SocketService {
   @override
   void on(String event, void Function(dynamic data) handler) {}
 
+  /// Drives a connection-state change as the real socket would, so
+  /// tests can put the socket through a drop / reconnect while the
+  /// chat stays open.
+  void simulateState(SocketConnectionState state) {
+    if (state == SocketConnectionState.disconnected ||
+        state == SocketConnectionState.error) {
+      _connected = false;
+    }
+    if (state == SocketConnectionState.connected) _connected = true;
+    _states.add(state);
+  }
+
   List<String> get eventNames =>
       emitted.map((e) => e.$1).toList(growable: false);
 
@@ -268,7 +280,7 @@ class _FakeAiRepository implements AiRepository {
   Future<void> deleteAgent(String agentId) => throw UnimplementedError();
 
   @override
-  Stream<String> sendChatMessage({
+  Stream<AiChatChunk> sendChatMessage({
     required String modelId,
     required List<AiChatMessage> history,
     String? agentId,
@@ -676,6 +688,45 @@ void main() {
       );
       await tester.pump();
       expect(find.byType(ForegroundPushBanner), findsNothing);
+    });
+
+    testWidgets(
+        'suppression holds while the socket is reconnecting (fix round 2, item 2)',
+        (WidgetTester tester) async {
+      await pumpChat(tester);
+      // Earlier tests in this file leave the binding paused; make sure
+      // this one starts from a resumed foreground state.
+      WidgetsBinding.instance
+          .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(PushNotificationService.openConversationId, 'c1');
+
+      // The socket drops and starts reconnecting while the chat stays
+      // open on screen. The open-chat flag does not depend on the
+      // socket state, so the foreground push for this conversation
+      // must still be suppressed — the message will render live once
+      // the socket recovers (or via the polling fallback).
+      socket.simulateState(SocketConnectionState.disconnected);
+      await tester.pump();
+      socket.simulateState(SocketConnectionState.reconnecting);
+      await tester.pump();
+
+      expect(PushNotificationService.openConversationId, 'c1');
+      PushNotificationService.showForegroundMessage(
+        _tapMessage(conversationId: 'c1'),
+      );
+      await tester.pump();
+      expect(find.byType(ForegroundPushBanner), findsNothing);
+
+      // ...while a push for another conversation still shows.
+      PushNotificationService.showForegroundMessage(
+        _tapMessage(conversationId: 'c-other'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(ForegroundPushBanner), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
     });
   });
 

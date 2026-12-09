@@ -12,3 +12,5 @@ export class SetParticipantRoleDto { @IsString() role!: string; }
 export class SetDisappearingDto { @IsOptional() @IsNumber() seconds?: number | null; }
 /** PATCH /conversations/:id/archive — archive (true) or unarchive (false) for the caller only. */
 export class SetArchivedDto { @IsBoolean() archived!: boolean; }
+/** PATCH /conversations/:id/mute — mute (true) or unmute (false) for the caller only. */
+export class SetMutedDto { @IsBoolean() muted!: boolean; }

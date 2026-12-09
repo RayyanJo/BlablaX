@@ -161,11 +161,34 @@ export class CompatibleAdapter implements IAiProvider {
       );
     }
     const data = (await res.json()) as {
-      choices: Array<{ message: { content?: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> }; finish_reason?: string }>;
+      choices?: Array<{ message: { content?: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> }; finish_reason?: string }>;
+      error?: { message?: string; code?: number | string };
       usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
       model: string;
     };
-    const choice = data.choices[0];
+    // OpenRouter (and other OpenAI-compatible gateways) can answer
+    // 200 OK with a top-level `error` object instead of `choices`:
+    // once the gateway has accepted the request, an upstream failure
+    // arrives in the body, not as a status code. The old code read
+    // `data.choices[0]` unguarded, so that shape threw a status-less
+    // TypeError — which the controller could only surface as the
+    // generic 502 "AI gateway error" (openrouter/free incident,
+    // 2026-12-09: every call failed that way). Surface the
+    // provider's own error as a ProviderRequestError instead, so it
+    // is failover-eligible (502) and the chain error names the real
+    // cause. A 200 with no choices at all is the same class of
+    // provider anomaly, not an empty success.
+    const upstreamError = data.error;
+    if (upstreamError) {
+      throw new ProviderRequestError(
+        `Compatible provider chat failed (upstream error): ${upstreamError.message ?? 'unknown error'}`,
+        typeof upstreamError.code === 'number' ? upstreamError.code : 502,
+      );
+    }
+    const choice = data.choices?.[0];
+    if (!choice) {
+      throw new ProviderRequestError('Compatible provider chat returned no choices', 502);
+    }
     const content = choice?.message?.content ?? '';
     const usage: TokenUsage = data.usage
       ? { promptTokens: data.usage.prompt_tokens, completionTokens: data.usage.completion_tokens, totalTokens: data.usage.total_tokens }
@@ -200,11 +223,22 @@ export class CompatibleAdapter implements IAiProvider {
     }
     for await (const payload of parseSseStream(res.body)) {
       if (payload === '[DONE]') break;
-      let data: { choices?: Array<{ delta?: { content?: string | null; reasoning_content?: string | null; tool_calls?: Array<{ index: number; id?: string; function?: { name?: string; arguments?: string } }> }; finish_reason?: string | null }>; usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number } };
+      let data: { choices?: Array<{ delta?: { content?: string | null; reasoning_content?: string | null; tool_calls?: Array<{ index: number; id?: string; function?: { name?: string; arguments?: string } }> }; finish_reason?: string | null }>; usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }; error?: { message?: string; code?: number | string } };
       try {
         data = JSON.parse(payload);
       } catch {
         continue;
+      }
+      // Same 200-with-error shape as chat(): an upstream failure can
+      // arrive as an SSE `error` frame instead of a status code. It
+      // used to be skipped as an empty frame, ending the stream with
+      // an empty success; now it fails honestly (and failover-eligible).
+      const upstreamError = data.error;
+      if (upstreamError) {
+        throw new ProviderRequestError(
+          `Compatible provider stream failed (upstream error): ${upstreamError.message ?? 'unknown error'}`,
+          typeof upstreamError.code === 'number' ? upstreamError.code : 502,
+        );
       }
       const delta = data.choices?.[0]?.delta;
       const usage = data.usage

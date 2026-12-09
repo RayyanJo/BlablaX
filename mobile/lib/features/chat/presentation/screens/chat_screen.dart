@@ -26,6 +26,7 @@ import '../../../ai/data/transcription_service.dart';
 import '../../../settings/presentation/transcription_settings.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../data/models/message.dart';
+import '../../data/private_ai_qa_store.dart';
 import '../providers/chat_provider.dart';
 import '../providers/realtime_chat.dart';
 import '../widgets/conversation_picker.dart';
@@ -242,6 +243,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// into the rendered list below the real messages.
   List<Message> _privateAiQa = <Message>[];
 
+  /// Local persistence for [_privateAiQa] (fix round 2, item 4): the
+  /// server stores nothing for a private @AI ask, so without this the
+  /// Q&A vanished when the screen was left. Saved on every change and
+  /// reloaded on open, per conversation, on this device only.
+  final PrivateAiQaStore _privateAiQaStore = const PrivateAiQaStore();
+
+  /// Loads this conversation's saved private @AI Q&A into [_privateAiQa].
+  Future<void> _loadPrivateAiQa() async {
+    final List<Message> saved =
+        await _privateAiQaStore.load(_conversationId);
+    if (!mounted) return;
+    setState(() => _privateAiQa = saved);
+  }
+
+  /// Persists the current [_privateAiQa] for this conversation.
+  /// Called after every mutation so a Q&A survives leaving the screen
+  /// (and an app restart).
+  void _persistPrivateAiQa() {
+    unawaited(_privateAiQaStore.save(_conversationId, _privateAiQa));
+  }
+
   /// True while a private group @AI answer is being fetched: the
   /// composer shows a thin progress line instead of another send.
   bool _privateAiLoading = false;
@@ -306,6 +328,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     );
     // Restore any unsent draft typed before leaving this chat.
     unawaited(_restoreDraft());
+    // Restore this conversation's saved private @AI Q&A (fix round 2,
+    // item 4): device-local only, never from the server.
+    unawaited(_loadPrivateAiQa());
     // Forwarded-message ids for the "Forwarded" label (item 58).
     unawaited(_loadForwardedIds());
     // Room-join safety net (fix round, item 8): if the socket
@@ -403,6 +428,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       ),
     );
     unawaited(_restoreDraft());
+    // Private @AI Q&A is per conversation too (fix round 2, item 4):
+    // the old chat's Q&A is already saved (persisted on every change),
+    // so drop it from state and load the new chat's saved Q&A.
+    _privateAiQa = <Message>[];
+    _privateAiLoading = false;
+    unawaited(_loadPrivateAiQa());
   }
 
   /// Tapping the composer field closes the emoji picker (the keyboard
@@ -699,6 +730,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     final AppLocalizations l10n = AppLocalizations.of(context);
     final String currentUserId = ref.read(authProvider).user?.id ?? '';
     final String stamp = DateTime.now().microsecondsSinceEpoch.toString();
+    // The conversation this ask belongs to: a late answer must never
+    // land (and be persisted) under a different chat the user switched
+    // to while it was in flight.
+    final String askedInConversationId = _conversationId;
     final Message question = Message(
       id: 'local-qa-q-$stamp',
       conversationId: _conversationId,
@@ -713,12 +748,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
       _privateAiQa = <Message>[..._privateAiQa, question];
       _privateAiLoading = true;
     });
+    // Persist the question at once (fix round 2, item 4): if the
+    // answer never comes back, the question is still there on re-open.
+    _persistPrivateAiQa();
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
     try {
       final PrivateAiAnswer answer = await ref
           .read(messagesProvider(_conversationId).notifier)
           .askAiPrivate(prompt);
-      if (!mounted) return;
+      if (!mounted || _conversationId != askedInConversationId) return;
       final Message reply = Message(
         id: 'local-qa-a-$stamp',
         conversationId: _conversationId,
@@ -735,14 +773,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         _privateAiQa = <Message>[..._privateAiQa, reply];
         _privateAiLoading = false;
       });
+      _persistPrivateAiQa();
       WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
     } on AppException catch (e) {
-      if (!mounted) return;
+      if (!mounted || _conversationId != askedInConversationId) return;
       setState(() {
         _privateAiQa =
             _privateAiQa.where((Message m) => m.id != question.id).toList();
         _privateAiLoading = false;
       });
+      // The removed question must not stay saved either.
+      _persistPrivateAiQa();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -1624,7 +1665,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       ),
                     ),
                     data: (List<Message> messages) {
-                      if (messages.isEmpty) {
+                      // A conversation with no real messages but saved
+                      // private @AI Q&A still shows the Q&A (fix round
+                      // 2, item 4) — the empty state is only for a chat
+                      // with nothing at all.
+                      if (messages.isEmpty && _privateAiQa.isEmpty) {
                         return DolphinEmptyState(
                           title: l10n.emptyMessages,
                           subtitle: l10n.emptyMessagesHint,

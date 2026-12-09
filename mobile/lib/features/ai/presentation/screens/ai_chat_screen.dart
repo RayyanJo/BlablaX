@@ -76,14 +76,41 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
   /// from where they scrolled to.
   bool _jumpedToBottomOnOpen = false;
 
+  /// Post-frame retries still pending for the open-at-last-message
+  /// jump (fix round 2, item 2): the jump used to run exactly once,
+  /// right after the history restore — but while the models were still
+  /// loading the screen showed a spinner instead of the list, so the
+  /// scroll controller had no clients, the jump silently no-opped, and
+  /// the flag was already spent: the chat opened at the oldest reply
+  /// (Ibrahim's phone test 4). The jump now retries on the next frame
+  /// until the list is actually laid out (bounded, so it can never
+  /// spin forever), and only then marks itself done.
+  int _jumpToBottomAttempts = 0;
+
   /// Opens at the LAST message (fix round, item 11): this list is a
   /// forward list, so without this it opens at the oldest reply. Runs
   /// once per screen instance and never again, so reading older replies
   /// is never yanked away.
   void _jumpToBottomOnOpen() {
     if (_jumpedToBottomOnOpen) return;
+    _tryJumpToBottom();
+  }
+
+  void _tryJumpToBottom() {
+    if (_jumpedToBottomOnOpen || !mounted) return;
+    // No list yet (models still loading, spinner showing): wait for
+    // the next frame and try again instead of consuming the jump.
+    if (!_scrollController.hasClients) {
+      if (_jumpToBottomAttempts < 30) {
+        _jumpToBottomAttempts++;
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _tryJumpToBottom(),
+        );
+      }
+      return;
+    }
     _jumpedToBottomOnOpen = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToBottom());
+    _scrollToBottom();
   }
 
   @override
@@ -532,6 +559,14 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
                     title: 'Ask BlablaX AI anything to get started.',
                   );
                 }
+                // The models just loaded, so the list exists now: make
+                // sure the open-at-last-message jump runs against the
+                // laid-out list (fix round 2, item 2 — the restore may
+                // have fired it while the spinner was showing, and the
+                // retry loop in [_tryJumpToBottom] covers that too;
+                // this is the trigger for the case where the listener
+                // never fired at all). Only schedules post-frame work.
+                _jumpToBottomOnOpen();
                 return ListView.builder(
                   controller: _scrollController,
                   padding: const EdgeInsets.all(16),
@@ -550,9 +585,34 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
                             .read(aiChatProvider.notifier)
                             .errorKindFor(message.id)
                         : null;
+                    // Which model ACTUALLY answered (fix round 2,
+                    // item 8c): the backend reports the serving model
+                    // id, which after a failover differs from the
+                    // requested one. Shown as a small label under the
+                    // reply — display name when known, raw id
+                    // otherwise. No label at all when the backend never
+                    // reported a serving model: guessing from the
+                    // requested model would be a lie after failover.
+                    String? servingLabel;
+                    if (message.role == AiMessageRole.assistant &&
+                        !failed &&
+                        message.servingModelId != null) {
+                      final AiModel? serving = models
+                          .where(
+                            (AiModel m) =>
+                                m.id == message.servingModelId,
+                          )
+                          .firstOrNull;
+                      final String name =
+                          serving?.displayName ?? message.servingModelId!;
+                      servingLabel = _isArabic
+                          ? 'أجاب: $name'
+                          : 'Answered by $name';
+                    }
                     return _MessageBubble(
                       message: message,
                       isStarred: _starredIds.contains(message.id),
+                      servingModelLabel: servingLabel,
                       onOpenActions: () => _showMessageActions(message),
                       errorText: failed
                           ? aiChatErrorText(
@@ -691,6 +751,7 @@ class _MessageBubble extends StatefulWidget {
     required this.message,
     required this.onOpenActions,
     this.isStarred = false,
+    this.servingModelLabel,
     this.errorText,
     this.onRetry,
   });
@@ -700,6 +761,12 @@ class _MessageBubble extends StatefulWidget {
   /// Whether this message is starred (local store): a small gold star
   /// under the bubble marks it.
   final bool isStarred;
+
+  /// "Answered by <model>" label under an assistant reply (fix round
+  /// 2, item 8c): the model that actually served the turn, as reported
+  /// by the backend. Null when the backend never reported one — the
+  /// label is hidden rather than guessed.
+  final String? servingModelLabel;
 
   /// Opens the long-press action menu (Reply / Forward / Edit /
   /// Copy / Delete) — from a long-press or a horizontal swipe.
@@ -880,6 +947,19 @@ class _MessageBubbleState extends State<_MessageBubble> {
               ),
             ),
           ),
+          // Serving-model label (fix round 2, item 8c): which model
+          // actually answered, under the reply in small muted text.
+          if (widget.servingModelLabel != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                widget.servingModelLabel!,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color:
+                          Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            ),
           // Retry for a failed AI reply (live report 2026-12-09
           // 09:36): resends the user message this bubble answers,
           // via the existing editAndResend path.
