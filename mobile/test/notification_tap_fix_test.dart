@@ -19,6 +19,7 @@ import 'package:blablax/features/auth/data/models/auth_models.dart';
 import 'package:blablax/features/auth/data/models/active_session.dart';
 import 'package:blablax/features/auth/data/repositories/auth_repository.dart';
 import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
+import 'package:blablax/features/auth/presentation/screens/splash_screen.dart';
 import 'package:blablax/features/chat/data/models/message.dart';
 import 'package:blablax/features/chat/data/models/starred_message.dart';
 import 'package:blablax/features/chat/data/repositories/chat_repository.dart';
@@ -796,9 +797,12 @@ void main() {
       // The session restore settles: signed in, still on the splash.
       _signIn(authNotifier);
       await tester.pump();
-      // Past the splash brand moment (1.4 s): splash goes to '/', the
-      // drain fires, and the tap lands on the chat.
-      await tester.pump(const Duration(milliseconds: 1500));
+      // Past the splash brand moment (SplashScreen.minDisplay, 2.5 s
+      // since the fix round): splash goes to '/', the drain fires, and
+      // the tap lands on the chat.
+      await tester.pump(
+        SplashScreen.minDisplay + const Duration(milliseconds: 100),
+      );
       await _settle(tester);
 
       expect(find.text('Chat One'), findsOneWidget);

@@ -239,9 +239,30 @@ void main() {
 
     await _pumpAiChatScreen(tester, container);
 
-    // The list starts at the top (oldest). A new reply arriving while
-    // reading history must NOT yank the list: the newest message stays
-    // off-screen.
+    // Fix round, item 11: the list opens at the LAST message now, so
+    // the newest message is visible right away.
+    expect(
+      find.text('message number 19 with enough text to fill the list'),
+      findsOneWidget,
+    );
+
+    // Scroll back up to read history: fling toward the oldest replies
+    // until the newest message leaves the viewport. A new reply
+    // arriving while reading history must NOT yank the list: the
+    // newest message stays off-screen.
+    for (int i = 0; i < 4; i++) {
+      await tester.fling(
+        find.byType(ListView),
+        const Offset(0, 800),
+        1000,
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(
+      find.text('message number 19 with enough text to fill the list'),
+      findsNothing,
+    );
+
     final AiChatMessage appended = _message(
       'm20',
       AiMessageRole.assistant,
