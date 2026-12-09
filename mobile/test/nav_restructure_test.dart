@@ -467,6 +467,13 @@ void main() {
       expect(find.text('Coming soon'), findsWidgets);
 
       // Tapping a coming-soon row is honest, not a dead button.
+      // The memory section added above pushes 'Group catch-up'
+      // below the fold in the test viewport, and the hub ListView
+      // only builds visible rows — scroll it into view first.
+      await tester.scrollUntilVisible(
+        find.text('Group catch-up'),
+        100,
+      );
       await tester.tap(find.text('Group catch-up'));
       await tester.pump();
       expect(

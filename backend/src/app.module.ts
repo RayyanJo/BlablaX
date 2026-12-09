@@ -18,7 +18,8 @@ import { CallsModule } from './calls/calls.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { ObservabilityModule } from './common/observability/observability.module';
 import { SecurityModule } from './common/security/security.module';
+import { MemoryModule } from './memory/memory.module';
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true, load: [configuration] }), DatabaseModule, HealthModule, AuthModule, UsersModule, ConversationsModule, MessagesModule, MediaModule, StoriesModule, RealtimeModule, AiModule, AdminModule, CommunitiesModule, E2eeModule, CallsModule, NotificationsModule, ObservabilityModule, SecurityModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true, load: [configuration] }), DatabaseModule, HealthModule, AuthModule, UsersModule, ConversationsModule, MessagesModule, MediaModule, StoriesModule, RealtimeModule, AiModule, AdminModule, CommunitiesModule, E2eeModule, CallsModule, NotificationsModule, ObservabilityModule, SecurityModule, MemoryModule],
 })
 export class AppModule {}

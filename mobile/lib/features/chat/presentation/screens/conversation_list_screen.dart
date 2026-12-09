@@ -8,6 +8,8 @@ import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/core/utils/arabic_normalize.dart';
 import 'package:blablax/core/utils/text_direction.dart';
 import 'package:blablax/core/utils/time_format.dart';
+import 'package:blablax/features/memory/presentation/providers/memory_providers.dart';
+import 'package:blablax/features/memory/presentation/widgets/guest_link_sheet.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -182,6 +184,30 @@ class _ConversationListScreenState
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
+              ListTile(
+                leading: const Icon(Icons.question_answer_outlined),
+                title: Text(l10n.askConversation),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  context.push(
+                    '/memory/ask/${conversation.id}?source=conversation',
+                  );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.link_outlined),
+                title: Text(l10n.shareGuestLink),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(
+                    GuestLinkSheet.show(
+                      context,
+                      conversationId: conversation.id,
+                      repository: ref.read(memoryRepositoryProvider),
+                    ),
+                  );
+                },
+              ),
               ListTile(
                 leading: const Icon(Icons.archive_outlined),
                 title: Text(l10n.archive),

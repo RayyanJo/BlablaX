@@ -8,6 +8,8 @@ import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/media/presentation/providers/media_providers.dart';
 import 'package:blablax/features/media/presentation/widgets/media_pick_sheet.dart';
+import 'package:blablax/features/memory/presentation/providers/memory_providers.dart';
+import 'package:blablax/features/memory/presentation/widgets/guest_link_sheet.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import '../../../chat/data/models/message.dart';
@@ -259,6 +261,37 @@ class _GroupDetailScreenState extends ConsumerState<GroupDetailScreen> {
                 leading: const Icon(Icons.chat_outlined),
                 title: const Text('Open chat'),
                 onTap: () => context.push('/chat/${group.id}'),
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.question_answer_outlined,
+                  color: BlablaXColors.blue,
+                ),
+                title: Text(AppLocalizations.of(context).askConversation),
+                onTap: () => context.push(
+                  '/memory/ask/${group.id}?source=conversation',
+                ),
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.checklist_outlined,
+                  color: BlablaXColors.blue,
+                ),
+                title: Text(AppLocalizations.of(context).openDecisions),
+                onTap: () =>
+                    context.push('/memory/decisions/${group.id}'),
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.link_outlined,
+                  color: BlablaXColors.blue,
+                ),
+                title: Text(AppLocalizations.of(context).shareGuestLink),
+                onTap: () => GuestLinkSheet.show(
+                  context,
+                  conversationId: group.id,
+                  repository: ref.read(memoryRepositoryProvider),
+                ),
               ),
               ListTile(
                 leading: const Icon(Icons.person_add_outlined),

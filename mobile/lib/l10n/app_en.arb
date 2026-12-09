@@ -303,5 +303,108 @@
       }
     }
   },
-  "unknownDevice": "Unknown device"
+  "unknownDevice": "Unknown device",
+  "memoryTitle": "Conversation memory",
+  "memorySubtitle": "Ask your chats, import WhatsApp exports and keep decisions.",
+  "importWhatsApp": "Import WhatsApp chat",
+  "importWhatsAppHint": "Upload a WhatsApp .txt export to ask it questions later.",
+  "pickTxtFile": "Choose a .txt file",
+  "noFileChosen": "No file chosen yet",
+  "confirmRights": "I have the right to import this conversation",
+  "confirmRightsHint": "Only import a conversation you are part of, or have permission to import.",
+  "uploadImport": "Upload and import",
+  "importUploading": "Uploading…",
+  "importResult": "Imported {count} messages",
+  "@importResult": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importParticipants": "Participants: {names}",
+  "@importParticipants": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "importFailed": "Import failed: {error}",
+  "@importFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "importInvalidFile": "This file does not look like a WhatsApp export. Please choose the .txt file WhatsApp exports.",
+  "importsEmpty": "No imports yet — import a WhatsApp export to ask it questions.",
+  "importsTitle": "My imports",
+  "deleteImport": "Delete import",
+  "deleteImportConfirm": "Delete this import? Its questions will stop working.",
+  "importDeleted": "Import deleted",
+  "askConversation": "Ask the conversation",
+  "askYourChats": "Ask your chats",
+  "askHint": "Ask a question about this conversation — the answer cites the messages it came from.",
+  "askQuestionLabel": "Your question",
+  "askButton": "Ask",
+  "asking": "Asking…",
+  "askEmpty": "No answer yet — ask a question above.",
+  "citations": "Sources",
+  "citationFrom": "{name} · {date}",
+  "@citationFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "optInTitle": "Let AI read this conversation",
+  "optInBody": "Asking works only after you turn this on. The AI reads this conversation's messages to answer — nothing else changes.",
+  "optInEnable": "Turn on memory for this chat",
+  "optInOn": "AI can read this conversation",
+  "optInFailed": "Could not change the setting: {error}",
+  "@optInFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "decisionsTitle": "Decisions & appointments",
+  "decisionsEmpty": "No decisions yet — add one, or extract them automatically.",
+  "addDecision": "Add",
+  "decisionTextLabel": "Decision or appointment",
+  "decisionKindDecision": "Decision",
+  "decisionKindAppointment": "Appointment",
+  "dueDate": "Due date",
+  "pickDate": "Pick a date",
+  "extractDecisions": "Extract automatically",
+  "extractingDecisions": "Extracting…",
+  "decisionSaved": "Saved",
+  "decisionDeleted": "Deleted",
+  "decisionDeleteConfirm": "Delete this item?",
+  "editDecision": "Edit",
+  "guestLinkTitle": "Guest link",
+  "guestLinkBody": "Anyone with this link can read this conversation in their browser — read-only, no account needed.",
+  "shareGuestLink": "Share guest link",
+  "createGuestLink": "Create guest link",
+  "copyLink": "Copy link",
+  "linkCopied": "Link copied",
+  "revokeLink": "Revoke link",
+  "linkRevoked": "Link revoked",
+  "guestLinkFailed": "Could not create the link: {error}",
+  "@guestLinkFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "guestLinkExpires": "Link expires in 7 days",
+  "openDecisions": "Decisions board"
 }

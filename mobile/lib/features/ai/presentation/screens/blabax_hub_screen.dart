@@ -102,6 +102,56 @@ class BlabaxHubScreen extends StatelessWidget {
               ],
             ),
           ),
+          SectionHeader(title: l10n.memoryTitle),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              BlablaXSpace.screenPadding,
+              0,
+              BlablaXSpace.screenPadding,
+              BlablaXSpace.sm,
+            ),
+            child: Text(
+              l10n.memorySubtitle,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ),
+          GlassCard(
+            margin: const EdgeInsets.symmetric(
+              horizontal: BlablaXSpace.screenPadding,
+            ),
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: <Widget>[
+                ListTile(
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  leading: const Icon(
+                    Icons.file_upload_outlined,
+                    color: BlablaXColors.blue,
+                  ),
+                  title: Text(l10n.importWhatsApp),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => context.push('/memory/import'),
+                ),
+                ListTile(
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
+                  leading: const Icon(
+                    Icons.question_answer_outlined,
+                    color: BlablaXColors.blue,
+                  ),
+                  title: Text(l10n.askYourChats),
+                  trailing: const Icon(Icons.chevron_right),
+                  // Ask needs an import (or a conversation) to ask
+                  // about: the import list is the picker — every row
+                  // there opens Ask for that import.
+                  onTap: () => context.push('/memory/import'),
+                ),
+              ],
+            ),
+          ),
           SectionHeader(title: l10n.comingSoon),
           GlassCard(
             margin: const EdgeInsets.symmetric(
@@ -112,7 +162,6 @@ class BlabaxHubScreen extends StatelessWidget {
               children: <Widget>[
                 for (final (String title, String message) in <(String, String)>[
                   (l10n.groupSummaries, l10n.comingSoonMessage),
-                  (l10n.semanticSearch, l10n.comingSoonMessage),
                   (l10n.taskAssistant, l10n.comingSoonMessage),
                   (l10n.askAiAboutStarred, l10n.comingSoonMessage),
                   (l10n.smartReplies, l10n.comingSoonMessage),

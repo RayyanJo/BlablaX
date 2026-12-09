@@ -303,5 +303,108 @@
       }
     }
   },
-  "unknownDevice": "جهاز غير معروف"
+  "unknownDevice": "جهاز غير معروف",
+  "memoryTitle": "ذاكرة المحادثة",
+  "memorySubtitle": "اسأل محادثاتك، واستورد تصديرات واتساب، واحتفظ بالقرارات.",
+  "importWhatsApp": "استيراد محادثة واتساب",
+  "importWhatsAppHint": "ارفع ملف .txt من تصدير واتساب لتسأل عنه لاحقاً.",
+  "pickTxtFile": "اختر ملف .txt",
+  "noFileChosen": "لم تختر ملفاً بعد",
+  "confirmRights": "أنا من حقي أستورد هاي المحادثة",
+  "confirmRightsHint": "استورد بس محادثة أنت جزء منها أو عندك إذن باستيرادها.",
+  "uploadImport": "ارفع واستورد",
+  "importUploading": "جارٍ الرفع…",
+  "importResult": "تم استيراد {count} رسالة",
+  "@importResult": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "importParticipants": "المشاركون: {names}",
+  "@importParticipants": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "importFailed": "فشل الاستيراد: {error}",
+  "@importFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "importInvalidFile": "هذا الملف لا يبدو تصدير واتساب. اختر ملف .txt الذي يصدّره واتساب.",
+  "importsEmpty": "لا توجد استيرادات بعد — استورد تصدير واتساب لتسأل عنه.",
+  "importsTitle": "استيراداتي",
+  "deleteImport": "حذف الاستيراد",
+  "deleteImportConfirm": "تحذف هذا الاستيراد؟ أسئلته رح تتوقف.",
+  "importDeleted": "تم حذف الاستيراد",
+  "askConversation": "اسأل المحادثة",
+  "askYourChats": "اسأل محادثاتك",
+  "askHint": "اسأل سؤالاً عن هاي المحادثة — الجواب بيستشهد بالرسائل اللي جاء منها.",
+  "askQuestionLabel": "سؤالك",
+  "askButton": "اسأل",
+  "asking": "جارٍ السؤال…",
+  "askEmpty": "لا يوجد جواب بعد — اسأل سؤالاً أعلاه.",
+  "citations": "المصادر",
+  "citationFrom": "{name} · {date}",
+  "@citationFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "optInTitle": "اسمح للذكاء بقراءة هاي المحادثة",
+  "optInBody": "السؤال بيشتغل بس بعد ما تفعّل هاد. الذكاء بيقرأ رسائل هاي المحادثة ليجاوب — وما بيتغير شي ثاني.",
+  "optInEnable": "فعّل الذاكرة لهاي المحادثة",
+  "optInOn": "الذكاء بيقرأ هاي المحادثة",
+  "optInFailed": "تعذّر تغيير الإعداد: {error}",
+  "@optInFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "decisionsTitle": "القرارات والمواعيد",
+  "decisionsEmpty": "لا توجد قرارات بعد — أضف واحداً أو استخرجها تلقائياً.",
+  "addDecision": "إضافة",
+  "decisionTextLabel": "القرار أو الموعد",
+  "decisionKindDecision": "قرار",
+  "decisionKindAppointment": "موعد",
+  "dueDate": "تاريخ الاستحقاق",
+  "pickDate": "اختر تاريخاً",
+  "extractDecisions": "استخراج تلقائي",
+  "extractingDecisions": "جارٍ الاستخراج…",
+  "decisionSaved": "تم الحفظ",
+  "decisionDeleted": "تم الحذف",
+  "decisionDeleteConfirm": "تحذف هذا العنصر؟",
+  "editDecision": "تعديل",
+  "guestLinkTitle": "رابط الضيف",
+  "guestLinkBody": "أي شخص معه هذا الرابط بيقدر يقرأ هاي المحادثة من المتصفح — قراءة فقط وبدون حساب.",
+  "shareGuestLink": "مشاركة رابط ضيف",
+  "createGuestLink": "إنشاء رابط ضيف",
+  "copyLink": "نسخ الرابط",
+  "linkCopied": "تم نسخ الرابط",
+  "revokeLink": "إلغاء الرابط",
+  "linkRevoked": "تم إلغاء الرابط",
+  "guestLinkFailed": "تعذّر إنشاء الرابط: {error}",
+  "@guestLinkFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "guestLinkExpires": "الرابط بينتهي بعد 7 أيام",
+  "openDecisions": "لوحة القرارات"
 }

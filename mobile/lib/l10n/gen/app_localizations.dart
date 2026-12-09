@@ -1546,6 +1546,354 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unknown device'**
   String get unknownDevice;
+
+  /// No description provided for @memoryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Conversation memory'**
+  String get memoryTitle;
+
+  /// No description provided for @memorySubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask your chats, import WhatsApp exports and keep decisions.'**
+  String get memorySubtitle;
+
+  /// No description provided for @importWhatsApp.
+  ///
+  /// In en, this message translates to:
+  /// **'Import WhatsApp chat'**
+  String get importWhatsApp;
+
+  /// No description provided for @importWhatsAppHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload a WhatsApp .txt export to ask it questions later.'**
+  String get importWhatsAppHint;
+
+  /// No description provided for @pickTxtFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a .txt file'**
+  String get pickTxtFile;
+
+  /// No description provided for @noFileChosen.
+  ///
+  /// In en, this message translates to:
+  /// **'No file chosen yet'**
+  String get noFileChosen;
+
+  /// No description provided for @confirmRights.
+  ///
+  /// In en, this message translates to:
+  /// **'I have the right to import this conversation'**
+  String get confirmRights;
+
+  /// No description provided for @confirmRightsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Only import a conversation you are part of, or have permission to import.'**
+  String get confirmRightsHint;
+
+  /// No description provided for @uploadImport.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload and import'**
+  String get uploadImport;
+
+  /// No description provided for @importUploading.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploading…'**
+  String get importUploading;
+
+  /// No description provided for @importResult.
+  ///
+  /// In en, this message translates to:
+  /// **'Imported {count} messages'**
+  String importResult(int count);
+
+  /// No description provided for @importParticipants.
+  ///
+  /// In en, this message translates to:
+  /// **'Participants: {names}'**
+  String importParticipants(String names);
+
+  /// No description provided for @importFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Import failed: {error}'**
+  String importFailed(String error);
+
+  /// No description provided for @importInvalidFile.
+  ///
+  /// In en, this message translates to:
+  /// **'This file does not look like a WhatsApp export. Please choose the .txt file WhatsApp exports.'**
+  String get importInvalidFile;
+
+  /// No description provided for @importsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No imports yet — import a WhatsApp export to ask it questions.'**
+  String get importsEmpty;
+
+  /// No description provided for @importsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'My imports'**
+  String get importsTitle;
+
+  /// No description provided for @deleteImport.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete import'**
+  String get deleteImport;
+
+  /// No description provided for @deleteImportConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this import? Its questions will stop working.'**
+  String get deleteImportConfirm;
+
+  /// No description provided for @importDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Import deleted'**
+  String get importDeleted;
+
+  /// No description provided for @askConversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask the conversation'**
+  String get askConversation;
+
+  /// No description provided for @askYourChats.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask your chats'**
+  String get askYourChats;
+
+  /// No description provided for @askHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask a question about this conversation — the answer cites the messages it came from.'**
+  String get askHint;
+
+  /// No description provided for @askQuestionLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Your question'**
+  String get askQuestionLabel;
+
+  /// No description provided for @askButton.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask'**
+  String get askButton;
+
+  /// No description provided for @asking.
+  ///
+  /// In en, this message translates to:
+  /// **'Asking…'**
+  String get asking;
+
+  /// No description provided for @askEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No answer yet — ask a question above.'**
+  String get askEmpty;
+
+  /// No description provided for @citations.
+  ///
+  /// In en, this message translates to:
+  /// **'Sources'**
+  String get citations;
+
+  /// No description provided for @citationFrom.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} · {date}'**
+  String citationFrom(String name, String date);
+
+  /// No description provided for @optInTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Let AI read this conversation'**
+  String get optInTitle;
+
+  /// No description provided for @optInBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Asking works only after you turn this on. The AI reads this conversation\'s messages to answer — nothing else changes.'**
+  String get optInBody;
+
+  /// No description provided for @optInEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on memory for this chat'**
+  String get optInEnable;
+
+  /// No description provided for @optInOn.
+  ///
+  /// In en, this message translates to:
+  /// **'AI can read this conversation'**
+  String get optInOn;
+
+  /// No description provided for @optInFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change the setting: {error}'**
+  String optInFailed(String error);
+
+  /// No description provided for @decisionsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Decisions & appointments'**
+  String get decisionsTitle;
+
+  /// No description provided for @decisionsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No decisions yet — add one, or extract them automatically.'**
+  String get decisionsEmpty;
+
+  /// No description provided for @addDecision.
+  ///
+  /// In en, this message translates to:
+  /// **'Add'**
+  String get addDecision;
+
+  /// No description provided for @decisionTextLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Decision or appointment'**
+  String get decisionTextLabel;
+
+  /// No description provided for @decisionKindDecision.
+  ///
+  /// In en, this message translates to:
+  /// **'Decision'**
+  String get decisionKindDecision;
+
+  /// No description provided for @decisionKindAppointment.
+  ///
+  /// In en, this message translates to:
+  /// **'Appointment'**
+  String get decisionKindAppointment;
+
+  /// No description provided for @dueDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Due date'**
+  String get dueDate;
+
+  /// No description provided for @pickDate.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick a date'**
+  String get pickDate;
+
+  /// No description provided for @extractDecisions.
+  ///
+  /// In en, this message translates to:
+  /// **'Extract automatically'**
+  String get extractDecisions;
+
+  /// No description provided for @extractingDecisions.
+  ///
+  /// In en, this message translates to:
+  /// **'Extracting…'**
+  String get extractingDecisions;
+
+  /// No description provided for @decisionSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved'**
+  String get decisionSaved;
+
+  /// No description provided for @decisionDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted'**
+  String get decisionDeleted;
+
+  /// No description provided for @decisionDeleteConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this item?'**
+  String get decisionDeleteConfirm;
+
+  /// No description provided for @editDecision.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit'**
+  String get editDecision;
+
+  /// No description provided for @guestLinkTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Guest link'**
+  String get guestLinkTitle;
+
+  /// No description provided for @guestLinkBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone with this link can read this conversation in their browser — read-only, no account needed.'**
+  String get guestLinkBody;
+
+  /// No description provided for @shareGuestLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Share guest link'**
+  String get shareGuestLink;
+
+  /// No description provided for @createGuestLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Create guest link'**
+  String get createGuestLink;
+
+  /// No description provided for @copyLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy link'**
+  String get copyLink;
+
+  /// No description provided for @linkCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Link copied'**
+  String get linkCopied;
+
+  /// No description provided for @revokeLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke link'**
+  String get revokeLink;
+
+  /// No description provided for @linkRevoked.
+  ///
+  /// In en, this message translates to:
+  /// **'Link revoked'**
+  String get linkRevoked;
+
+  /// No description provided for @guestLinkFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not create the link: {error}'**
+  String guestLinkFailed(String error);
+
+  /// No description provided for @guestLinkExpires.
+  ///
+  /// In en, this message translates to:
+  /// **'Link expires in 7 days'**
+  String get guestLinkExpires;
+
+  /// No description provided for @openDecisions.
+  ///
+  /// In en, this message translates to:
+  /// **'Decisions board'**
+  String get openDecisions;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

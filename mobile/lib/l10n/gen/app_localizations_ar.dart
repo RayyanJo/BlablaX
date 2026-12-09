@@ -747,4 +747,190 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get unknownDevice => 'جهاز غير معروف';
+
+  @override
+  String get memoryTitle => 'ذاكرة المحادثة';
+
+  @override
+  String get memorySubtitle => 'اسأل محادثاتك، واستورد تصديرات واتساب، واحتفظ بالقرارات.';
+
+  @override
+  String get importWhatsApp => 'استيراد محادثة واتساب';
+
+  @override
+  String get importWhatsAppHint => 'ارفع ملف .txt من تصدير واتساب لتسأل عنه لاحقاً.';
+
+  @override
+  String get pickTxtFile => 'اختر ملف .txt';
+
+  @override
+  String get noFileChosen => 'لم تختر ملفاً بعد';
+
+  @override
+  String get confirmRights => 'أنا من حقي أستورد هاي المحادثة';
+
+  @override
+  String get confirmRightsHint => 'استورد بس محادثة أنت جزء منها أو عندك إذن باستيرادها.';
+
+  @override
+  String get uploadImport => 'ارفع واستورد';
+
+  @override
+  String get importUploading => 'جارٍ الرفع…';
+
+  @override
+  String importResult(int count) {
+    return 'تم استيراد $count رسالة';
+  }
+
+  @override
+  String importParticipants(String names) {
+    return 'المشاركون: $names';
+  }
+
+  @override
+  String importFailed(String error) {
+    return 'فشل الاستيراد: $error';
+  }
+
+  @override
+  String get importInvalidFile => 'هذا الملف لا يبدو تصدير واتساب. اختر ملف .txt الذي يصدّره واتساب.';
+
+  @override
+  String get importsEmpty => 'لا توجد استيرادات بعد — استورد تصدير واتساب لتسأل عنه.';
+
+  @override
+  String get importsTitle => 'استيراداتي';
+
+  @override
+  String get deleteImport => 'حذف الاستيراد';
+
+  @override
+  String get deleteImportConfirm => 'تحذف هذا الاستيراد؟ أسئلته رح تتوقف.';
+
+  @override
+  String get importDeleted => 'تم حذف الاستيراد';
+
+  @override
+  String get askConversation => 'اسأل المحادثة';
+
+  @override
+  String get askYourChats => 'اسأل محادثاتك';
+
+  @override
+  String get askHint => 'اسأل سؤالاً عن هاي المحادثة — الجواب بيستشهد بالرسائل اللي جاء منها.';
+
+  @override
+  String get askQuestionLabel => 'سؤالك';
+
+  @override
+  String get askButton => 'اسأل';
+
+  @override
+  String get asking => 'جارٍ السؤال…';
+
+  @override
+  String get askEmpty => 'لا يوجد جواب بعد — اسأل سؤالاً أعلاه.';
+
+  @override
+  String get citations => 'المصادر';
+
+  @override
+  String citationFrom(String name, String date) {
+    return '$name · $date';
+  }
+
+  @override
+  String get optInTitle => 'اسمح للذكاء بقراءة هاي المحادثة';
+
+  @override
+  String get optInBody => 'السؤال بيشتغل بس بعد ما تفعّل هاد. الذكاء بيقرأ رسائل هاي المحادثة ليجاوب — وما بيتغير شي ثاني.';
+
+  @override
+  String get optInEnable => 'فعّل الذاكرة لهاي المحادثة';
+
+  @override
+  String get optInOn => 'الذكاء بيقرأ هاي المحادثة';
+
+  @override
+  String optInFailed(String error) {
+    return 'تعذّر تغيير الإعداد: $error';
+  }
+
+  @override
+  String get decisionsTitle => 'القرارات والمواعيد';
+
+  @override
+  String get decisionsEmpty => 'لا توجد قرارات بعد — أضف واحداً أو استخرجها تلقائياً.';
+
+  @override
+  String get addDecision => 'إضافة';
+
+  @override
+  String get decisionTextLabel => 'القرار أو الموعد';
+
+  @override
+  String get decisionKindDecision => 'قرار';
+
+  @override
+  String get decisionKindAppointment => 'موعد';
+
+  @override
+  String get dueDate => 'تاريخ الاستحقاق';
+
+  @override
+  String get pickDate => 'اختر تاريخاً';
+
+  @override
+  String get extractDecisions => 'استخراج تلقائي';
+
+  @override
+  String get extractingDecisions => 'جارٍ الاستخراج…';
+
+  @override
+  String get decisionSaved => 'تم الحفظ';
+
+  @override
+  String get decisionDeleted => 'تم الحذف';
+
+  @override
+  String get decisionDeleteConfirm => 'تحذف هذا العنصر؟';
+
+  @override
+  String get editDecision => 'تعديل';
+
+  @override
+  String get guestLinkTitle => 'رابط الضيف';
+
+  @override
+  String get guestLinkBody => 'أي شخص معه هذا الرابط بيقدر يقرأ هاي المحادثة من المتصفح — قراءة فقط وبدون حساب.';
+
+  @override
+  String get shareGuestLink => 'مشاركة رابط ضيف';
+
+  @override
+  String get createGuestLink => 'إنشاء رابط ضيف';
+
+  @override
+  String get copyLink => 'نسخ الرابط';
+
+  @override
+  String get linkCopied => 'تم نسخ الرابط';
+
+  @override
+  String get revokeLink => 'إلغاء الرابط';
+
+  @override
+  String get linkRevoked => 'تم إلغاء الرابط';
+
+  @override
+  String guestLinkFailed(String error) {
+    return 'تعذّر إنشاء الرابط: $error';
+  }
+
+  @override
+  String get guestLinkExpires => 'الرابط بينتهي بعد 7 أيام';
+
+  @override
+  String get openDecisions => 'لوحة القرارات';
 }

@@ -747,4 +747,190 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unknownDevice => 'Unknown device';
+
+  @override
+  String get memoryTitle => 'Conversation memory';
+
+  @override
+  String get memorySubtitle => 'Ask your chats, import WhatsApp exports and keep decisions.';
+
+  @override
+  String get importWhatsApp => 'Import WhatsApp chat';
+
+  @override
+  String get importWhatsAppHint => 'Upload a WhatsApp .txt export to ask it questions later.';
+
+  @override
+  String get pickTxtFile => 'Choose a .txt file';
+
+  @override
+  String get noFileChosen => 'No file chosen yet';
+
+  @override
+  String get confirmRights => 'I have the right to import this conversation';
+
+  @override
+  String get confirmRightsHint => 'Only import a conversation you are part of, or have permission to import.';
+
+  @override
+  String get uploadImport => 'Upload and import';
+
+  @override
+  String get importUploading => 'Uploading…';
+
+  @override
+  String importResult(int count) {
+    return 'Imported $count messages';
+  }
+
+  @override
+  String importParticipants(String names) {
+    return 'Participants: $names';
+  }
+
+  @override
+  String importFailed(String error) {
+    return 'Import failed: $error';
+  }
+
+  @override
+  String get importInvalidFile => 'This file does not look like a WhatsApp export. Please choose the .txt file WhatsApp exports.';
+
+  @override
+  String get importsEmpty => 'No imports yet — import a WhatsApp export to ask it questions.';
+
+  @override
+  String get importsTitle => 'My imports';
+
+  @override
+  String get deleteImport => 'Delete import';
+
+  @override
+  String get deleteImportConfirm => 'Delete this import? Its questions will stop working.';
+
+  @override
+  String get importDeleted => 'Import deleted';
+
+  @override
+  String get askConversation => 'Ask the conversation';
+
+  @override
+  String get askYourChats => 'Ask your chats';
+
+  @override
+  String get askHint => 'Ask a question about this conversation — the answer cites the messages it came from.';
+
+  @override
+  String get askQuestionLabel => 'Your question';
+
+  @override
+  String get askButton => 'Ask';
+
+  @override
+  String get asking => 'Asking…';
+
+  @override
+  String get askEmpty => 'No answer yet — ask a question above.';
+
+  @override
+  String get citations => 'Sources';
+
+  @override
+  String citationFrom(String name, String date) {
+    return '$name · $date';
+  }
+
+  @override
+  String get optInTitle => 'Let AI read this conversation';
+
+  @override
+  String get optInBody => 'Asking works only after you turn this on. The AI reads this conversation\'s messages to answer — nothing else changes.';
+
+  @override
+  String get optInEnable => 'Turn on memory for this chat';
+
+  @override
+  String get optInOn => 'AI can read this conversation';
+
+  @override
+  String optInFailed(String error) {
+    return 'Could not change the setting: $error';
+  }
+
+  @override
+  String get decisionsTitle => 'Decisions & appointments';
+
+  @override
+  String get decisionsEmpty => 'No decisions yet — add one, or extract them automatically.';
+
+  @override
+  String get addDecision => 'Add';
+
+  @override
+  String get decisionTextLabel => 'Decision or appointment';
+
+  @override
+  String get decisionKindDecision => 'Decision';
+
+  @override
+  String get decisionKindAppointment => 'Appointment';
+
+  @override
+  String get dueDate => 'Due date';
+
+  @override
+  String get pickDate => 'Pick a date';
+
+  @override
+  String get extractDecisions => 'Extract automatically';
+
+  @override
+  String get extractingDecisions => 'Extracting…';
+
+  @override
+  String get decisionSaved => 'Saved';
+
+  @override
+  String get decisionDeleted => 'Deleted';
+
+  @override
+  String get decisionDeleteConfirm => 'Delete this item?';
+
+  @override
+  String get editDecision => 'Edit';
+
+  @override
+  String get guestLinkTitle => 'Guest link';
+
+  @override
+  String get guestLinkBody => 'Anyone with this link can read this conversation in their browser — read-only, no account needed.';
+
+  @override
+  String get shareGuestLink => 'Share guest link';
+
+  @override
+  String get createGuestLink => 'Create guest link';
+
+  @override
+  String get copyLink => 'Copy link';
+
+  @override
+  String get linkCopied => 'Link copied';
+
+  @override
+  String get revokeLink => 'Revoke link';
+
+  @override
+  String get linkRevoked => 'Link revoked';
+
+  @override
+  String guestLinkFailed(String error) {
+    return 'Could not create the link: $error';
+  }
+
+  @override
+  String get guestLinkExpires => 'Link expires in 7 days';
+
+  @override
+  String get openDecisions => 'Decisions board';
 }

@@ -21,6 +21,9 @@ import '../../features/chat/presentation/screens/archived_conversations_screen.d
 import '../../features/chat/presentation/screens/chat_screen.dart';
 import '../../features/chat/presentation/screens/conversation_list_screen.dart';
 import '../../features/chat/presentation/screens/starred_messages_screen.dart';
+import '../../features/memory/presentation/screens/memory_ask_screen.dart';
+import '../../features/memory/presentation/screens/memory_decisions_screen.dart';
+import '../../features/memory/presentation/screens/memory_import_screen.dart';
 import '../../features/groups/presentation/screens/group_detail_screen.dart';
 import '../../features/groups/presentation/screens/groups_screen.dart';
 import '../../features/contacts/presentation/screens/contacts_screen.dart';
@@ -151,6 +154,32 @@ final GoRouter appRouter = GoRouter(
         final isVideo =
             state.uri.queryParameters['video']?.toLowerCase() == 'true';
         return CallScreen(conversationId: id, isVideo: isVideo);
+      },
+    ),
+    GoRoute(
+      path: '/memory/import',
+      builder: (context, state) => const MemoryImportScreen(),
+    ),
+    GoRoute(
+      path: '/memory/ask/:id',
+      builder: (context, state) {
+        final id = state.pathParameters['id']!;
+        final source =
+            state.uri.queryParameters['source'] == 'conversation'
+                ? MemoryAskSource.conversation
+                : MemoryAskSource.import;
+        return MemoryAskScreen(
+          sourceId: id,
+          source: source,
+          title: state.uri.queryParameters['title'],
+        );
+      },
+    ),
+    GoRoute(
+      path: '/memory/decisions/:id',
+      builder: (context, state) {
+        final id = state.pathParameters['id']!;
+        return MemoryDecisionsScreen(conversationId: id);
       },
     ),
     GoRoute(
