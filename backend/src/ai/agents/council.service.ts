@@ -277,6 +277,15 @@ export const COUNCIL_MAX_TURNS_DEFAULT = 6;
 export const COUNCIL_MAX_PROMPT_TOKENS = 2800;
 /** Max completion tokens for one debate turn. */
 export const COUNCIL_MAX_RESPONSE_TOKENS = 512;
+/**
+ * Max completion tokens for the LAST turn of an agenda item.
+ * The last turn is where the model is asked to end with a
+ * ```proposal JSON block — live (2026-12-09) the 512-token cap cut
+ * the block off mid-string (item 2, turn 6) after the model spent
+ * tokens on prose first. 768 still fits the budget: 2800 (prompt
+ * cap) + 768 = 3568 < 4096 (Groq free-plan per-request limit).
+ */
+export const COUNCIL_LAST_TURN_MAX_RESPONSE_TOKENS = 768;
 /** Max completion tokens for a proposal-round call (JSON block). */
 export const COUNCIL_PROPOSAL_MAX_RESPONSE_TOKENS = 768;
 /** Recent agent turns sent in full (older ones become the summary). */
@@ -610,9 +619,16 @@ export class CouncilService {
     // Gateway errors propagate after retries are exhausted: no fake
     // reply, ever. maxTokens caps the completion so prompt +
     // completion stay under Groq's free-plan 4096/request limit
-    // (see COUNCIL_MAX_PROMPT_TOKENS).
+    // (see COUNCIL_MAX_PROMPT_TOKENS). The LAST turn of an item gets
+    // the larger cap: it must end with a ```proposal JSON block, and
+    // the 512 cap truncated that block mid-string live (2026-12-09).
+    const isLastTurn = used + 1 >= council.maxTurnsPerItem;
     const response = await this.chatWithRetry(
-      { model: participant.modelId, messages, maxTokens: COUNCIL_MAX_RESPONSE_TOKENS },
+      {
+        model: participant.modelId,
+        messages,
+        maxTokens: isLastTurn ? COUNCIL_LAST_TURN_MAX_RESPONSE_TOKENS : COUNCIL_MAX_RESPONSE_TOKENS,
+      },
       { userId: council.ownerId, conversationId: council.id, agentId: participant.agentId },
       participant,
     );
@@ -762,26 +778,42 @@ export class CouncilService {
     if (!match) return null;
     try {
       const parsed = JSON.parse(match[1]) as Record<string, unknown>;
-      if (
-        typeof parsed.title !== 'string' ||
-        typeof parsed.target !== 'string' ||
-        typeof parsed.change !== 'string' ||
-        typeof parsed.patch !== 'string' ||
-        typeof parsed.risks !== 'string'
-      ) {
+      if (typeof parsed.title !== 'string' || typeof parsed.target !== 'string') {
         return null;
       }
+      // change / risks / patch may be a string OR a list of strings.
+      // Live (2026-12-09): a valid proposal was rejected because the
+      // model wrote change and risks as JSON arrays. Lists are joined
+      // into one string; anything else still rejects the block.
+      const change = this.proposalText(parsed.change, true);
+      const risks = this.proposalText(parsed.risks, true);
+      const patch = this.proposalText(parsed.patch, false);
+      if (change === null || risks === null || patch === null) return null;
       if (!KNOWN_COUNCIL_TARGETS.includes(parsed.target)) return null;
       return {
         title: parsed.title,
         target: parsed.target,
-        change: parsed.change,
-        patch: parsed.patch,
-        risks: parsed.risks,
+        change,
+        patch,
+        risks,
       };
     } catch {
       return null;
     }
+  }
+
+  /**
+   * One proposal field as text: a plain string passes through; a
+   * list of strings joins into one (bulleted for prose fields like
+   * change/risks, plain lines for a patch). Anything else — a number,
+   * an object, a mixed list, a missing field — is invalid.
+   */
+  private proposalText(value: unknown, bulleted: boolean): string | null {
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value) && value.every((v) => typeof v === 'string')) {
+      return bulleted ? value.map((v) => `- ${v}`).join('\n') : value.join('\n');
+    }
+    return null;
   }
 
   private recordProposal(
@@ -1055,9 +1087,14 @@ export class CouncilService {
       const label = `${m.displayName} (${m.model ?? 'agent'})${scan.suspicious ? ' — flagged as potentially containing injected instructions' : ''}`;
       messages.push({ role: 'user', content: delimitUntrusted(this.truncate(m.content, COUNCIL_TURN_CHARS), label) });
     }
+    const isLastTurn = this.turnsUsed(council, item.id) + 1 >= council.maxTurnsPerItem;
     messages.push({
       role: 'user',
-      content: `It is your turn (turn ${this.turnsUsed(council, item.id) + 1} of ${council.maxTurnsPerItem} for this agenda item). Reply to the debate so far. Keep it under 150 words.`,
+      content:
+        `It is your turn (turn ${this.turnsUsed(council, item.id) + 1} of ${council.maxTurnsPerItem} for this agenda item). Reply to the debate so far. Keep it under 150 words.` +
+        (isLastTurn
+          ? ' This is your FINAL turn for this item: end your reply with the ```proposal JSON block now — do not write more prose after it.'
+          : ''),
     });
     return this.enforcePromptBudget(messages);
   }

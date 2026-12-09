@@ -6,7 +6,7 @@
  * on proposal-round calls, a ```proposal JSON block. No live provider
  * is ever called here.
  */
-import { CouncilService, COUNCIL_ALLOWED_MODELS, COUNCIL_CHAT_MAX_ATTEMPTS, COUNCIL_CHAT_RETRY_DELAYS_MS, COUNCIL_MAX_PROMPT_TOKENS, COUNCIL_MAX_RESPONSE_TOKENS, COUNCIL_TURN_PACING_MS, DEFAULT_COUNCIL_AGENDA, DEFAULT_COUNCIL_ROSTER } from './council.service';
+import { CouncilService, COUNCIL_ALLOWED_MODELS, COUNCIL_CHAT_MAX_ATTEMPTS, COUNCIL_CHAT_RETRY_DELAYS_MS, COUNCIL_LAST_TURN_MAX_RESPONSE_TOKENS, COUNCIL_MAX_PROMPT_TOKENS, COUNCIL_MAX_RESPONSE_TOKENS, COUNCIL_TURN_PACING_MS, DEFAULT_COUNCIL_AGENDA, DEFAULT_COUNCIL_ROSTER } from './council.service';
 import { GROQ_MODELS } from '../providers/groq.adapter';
 import { estimateMessagesTokens, ProviderRequestError } from '../providers/provider.interface';
 
@@ -333,12 +333,15 @@ describe('CouncilService', () => {
       expect(estimateMessagesTokens(req.messages as never)).toBeLessThanOrEqual(COUNCIL_MAX_PROMPT_TOKENS);
     }
     // Every debate turn caps its completion (proposal round may use
-    // its own slightly larger cap for the JSON block).
+    // its own slightly larger cap for the JSON block). Ordinary turns
+    // keep 512; only the LAST turn — which must end with the proposal
+    // block — gets the larger cap (truncation fix, 2026-12-09).
     const turnRequests = requests.filter((r) => !r.messages.some((m) => m.content.includes('Write your proposal')));
     expect(turnRequests.length).toBe(6);
-    for (const req of turnRequests) {
+    for (const req of turnRequests.slice(0, -1)) {
       expect(req.maxTokens).toBe(COUNCIL_MAX_RESPONSE_TOKENS);
     }
+    expect(turnRequests[turnRequests.length - 1].maxTokens).toBe(COUNCIL_LAST_TURN_MAX_RESPONSE_TOKENS);
     // Later turns carry the rolling summary instead of the full old
     // transcript: turn 4+ must mention the earlier debate compactly
     // and must NOT contain the full text of turn 1's long reply.
@@ -461,5 +464,155 @@ describe('CouncilService', () => {
     expect(calls).toBe(4);
     expect(delays).toContain(COUNCIL_CHAT_RETRY_DELAYS_MS[0]);
     expect(delays).toContain(COUNCIL_CHAT_RETRY_DELAYS_MS[1]);
+  });
+
+  /* ------------- proposal capture: array fields + last-turn cap ------------- */
+  // Live failure (2026-12-09): the full debate ran (3 items x 6 turns,
+  // status completed) but proposals were [] even though two turns
+  // volunteered ```proposal blocks. Turn 3 wrote change/risks as JSON
+  // arrays (valid JSON, known target) and parseProposalBlock rejected
+  // them for not being strings; turn 6's block was cut off mid-string
+  // by the 512-token completion cap. These tests pin both fixes.
+
+  it('accepts a proposal block whose change/risks are string arrays and records it', async () => {
+    // The live turn-3 block, verbatim in shape: valid JSON, known
+    // target, change/risks as arrays.
+    const arrayBlock =
+      'Some debate prose.\n```proposal\n' +
+      JSON.stringify({
+        title: 'Arabic-aware search + full-text index',
+        target: 'backend/src/messages/message-search.controller.ts',
+        change: [
+          'Add normalizeArabic helper',
+          'Replace LIKE with PostgreSQL full-text query',
+          'Add GIN index migration for tsvector',
+        ],
+        patch: '--- a/message-search.controller.ts\n+++ b/message-search.controller.ts\n',
+        risks: ['Migration downtime for large tables', 'Legacy queries may need fallback'],
+      }) +
+      '\n```';
+    const svc = new CouncilService();
+    const parsed = svc.parseProposalBlock(arrayBlock);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.title).toBe('Arabic-aware search + full-text index');
+    expect(parsed!.change).toContain('Add normalizeArabic helper');
+    expect(parsed!.change).toContain('Replace LIKE with PostgreSQL full-text query');
+    expect(parsed!.risks).toContain('Migration downtime for large tables');
+
+    // End to end: the array-form block volunteered in a debate turn
+    // is recorded as the item's proposal (no proposal round needed).
+    const gateway = { chat: async () => ({ content: arrayBlock }) };
+    const svc2 = new CouncilService(gateway as never);
+    recordDelays(svc2);
+    const council = svc2.createCouncil(createInput({ agenda: SINGLE_ITEM, maxTurnsPerItem: 1 }));
+    const done = await svc2.start('owner1', council.id);
+    expect(done.status).toBe('completed');
+    expect(done.proposals).toHaveLength(1);
+    expect(done.proposals[0].target).toBe('backend/src/messages/message-search.controller.ts');
+    expect(done.proposals[0].change).toContain('Add normalizeArabic helper');
+    expect(done.proposals[0].risks).toContain('Migration downtime');
+  });
+
+  it('accepts a proposal block whose patch is a string array', () => {
+    const svc = new CouncilService();
+    const parsed = svc.parseProposalBlock(
+      '```proposal\n' +
+        JSON.stringify({
+          title: 'Rank search results',
+          target: 'backend/src/messages/messages.service.ts',
+          change: 'Rank by recency + match quality.',
+          patch: ['--- a/messages.service.ts', '+++ b/messages.service.ts', '@@ -1 +1 @@', '-old', '+new'],
+          risks: 'Low.',
+        }) +
+        '\n```',
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed!.patch).toContain('--- a/messages.service.ts');
+    expect(parsed!.patch).toContain('+new');
+  });
+
+  it('still rejects broken JSON, unknown targets, and non-string array items', () => {
+    const svc = new CouncilService();
+    const block = (obj: Record<string, unknown>) =>
+      '```proposal\n' + JSON.stringify(obj) + '\n```';
+    // Truncated mid-string, as live (item 2, turn 6): no closing fence.
+    expect(
+      svc.parseProposalBlock('```proposal\n{"title": "T", "change": "Implement Directionalit'),
+    ).toBeNull();
+    // Invalid JSON inside a closed fence.
+    expect(svc.parseProposalBlock('```proposal\n{"title": "T",\n```')).toBeNull();
+    // Unknown target — even with otherwise valid fields.
+    expect(
+      svc.parseProposalBlock(
+        block({ title: 'T', target: 'does/not/exist.ts', change: 'x', patch: '', risks: '' }),
+      ),
+    ).toBeNull();
+    // Array with a non-string element.
+    expect(
+      svc.parseProposalBlock(
+        block({
+          title: 'T',
+          target: 'backend/src/messages/messages.service.ts',
+          change: ['ok', 42],
+          patch: '',
+          risks: '',
+        }),
+      ),
+    ).toBeNull();
+    // Non-string scalar field.
+    expect(
+      svc.parseProposalBlock(
+        block({
+          title: 'T',
+          target: 'backend/src/messages/messages.service.ts',
+          change: 42,
+          patch: '',
+          risks: '',
+        }),
+      ),
+    ).toBeNull();
+    // Missing field.
+    expect(
+      svc.parseProposalBlock(
+        block({
+          title: 'T',
+          target: 'backend/src/messages/messages.service.ts',
+          change: 'x',
+          patch: '',
+        }),
+      ),
+    ).toBeNull();
+    // No block at all.
+    expect(svc.parseProposalBlock('Just prose, no proposal.')).toBeNull();
+  });
+
+  it('gives the last turn of each item a larger completion cap so its proposal block is not truncated', async () => {
+    const requests: Array<{ model: string; messages: Array<{ content: string }>; maxTokens?: number }> = [];
+    const gateway = {
+      chat: async (req: { model: string; messages: Array<{ content: string }>; maxTokens?: number }) => {
+        requests.push(req);
+        const last = req.messages[req.messages.length - 1]?.content ?? '';
+        if (last.includes('Write your proposal')) return { content: PROPOSAL_REPLY };
+        return { content: 'Plain debate reply, no proposal block.' };
+      },
+    };
+    const svc = new CouncilService(gateway as never);
+    recordDelays(svc);
+    const council = svc.createCouncil(createInput({ agenda: SINGLE_ITEM, maxTurnsPerItem: 3 }));
+    const done = await svc.start('owner1', council.id);
+    expect(done.status).toBe('completed');
+    const turnRequests = requests.filter((r) => !r.messages.some((m) => m.content.includes('Write your proposal')));
+    expect(turnRequests).toHaveLength(3);
+    expect(turnRequests[0].maxTokens).toBe(COUNCIL_MAX_RESPONSE_TOKENS);
+    expect(turnRequests[1].maxTokens).toBe(COUNCIL_MAX_RESPONSE_TOKENS);
+    // Only the last turn gets the larger cap.
+    expect(turnRequests[2].maxTokens).toBe(COUNCIL_LAST_TURN_MAX_RESPONSE_TOKENS);
+    expect(turnRequests[2].maxTokens).toBeGreaterThan(COUNCIL_MAX_RESPONSE_TOKENS);
+    // The last turn is told it is final and must end with the block.
+    const lastTurnText = turnRequests[2].messages.map((m) => m.content).join('\n');
+    expect(lastTurnText).toMatch(/FINAL turn/);
+    expect(lastTurnText).toMatch(/proposal JSON block/);
+    // Budget still holds: prompt cap + last-turn cap < Groq 4096/request.
+    expect(COUNCIL_MAX_PROMPT_TOKENS + COUNCIL_LAST_TURN_MAX_RESPONSE_TOKENS).toBeLessThan(4096);
   });
 });
