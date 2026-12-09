@@ -531,6 +531,119 @@ describe('CouncilService', () => {
     expect(parsed!.patch).toContain('+new');
   });
 
+  /* ------- fence info string + patch as objects (live, 2026-12-09) ------- */
+  // Live council council_mxfuf1wm_41_zef1 ran 3 items x 6 turns,
+  // status completed, but proposals were [] even though 4 turns
+  // volunteered ```proposal blocks:
+  //  - 3 blocks opened with "```proposal JSON block" (or with
+  //    "(title, target, change, patch, risks)" after it): the models
+  //    echo the system prompt's wording as the fence info string,
+  //    and the old regex required a newline right after
+  //    "```proposal", so the whole block was missed;
+  //  - 1 block was an empty fence, closed immediately: nothing to
+  //    save, it must still be rejected;
+  //  - 1 block had patch as an array of {file, changes} objects,
+  //    which the string-array-only parser rejected.
+  // These tests pin the tolerant fence + object-array normalisation.
+
+  it('accepts a proposal fence with "JSON block" after ```proposal and records it', async () => {
+    const infoBlock =
+      'Some debate prose.\n```proposal JSON block\n' +
+      JSON.stringify({
+        title: 'Faster conversation search',
+        target: 'backend/src/messages/message-search.controller.ts',
+        change: 'Add ranking by recency and match quality.',
+        patch: '--- a/message-search.controller.ts\n+++ b/message-search.controller.ts\n',
+        risks: 'Ranking changes may surprise users used to chronological order.',
+      }) +
+      '\n```';
+    const svc = new CouncilService();
+    const parsed = svc.parseProposalBlock(infoBlock);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.title).toBe('Faster conversation search');
+    expect(parsed!.target).toBe('backend/src/messages/message-search.controller.ts');
+
+    // End to end: volunteered in a debate turn, it is recorded as
+    // the item's proposal (no proposal round needed).
+    const gateway = { chat: async () => ({ content: infoBlock }) };
+    const svc2 = new CouncilService(gateway as never);
+    recordDelays(svc2);
+    const council = svc2.createCouncil(createInput({ agenda: SINGLE_ITEM, maxTurnsPerItem: 1 }));
+    const done = await svc2.start('owner1', council.id);
+    expect(done.status).toBe('completed');
+    expect(done.proposals).toHaveLength(1);
+    expect(done.proposals[0].title).toBe('Faster conversation search');
+  });
+
+  it('accepts a proposal fence with "(title, target, change, patch, risks)" after ```proposal', () => {
+    const svc = new CouncilService();
+    const parsed = svc.parseProposalBlock(
+      '```proposal (title, target, change, patch, risks)\n' +
+        JSON.stringify({
+          title: 'Rank search results',
+          target: 'backend/src/messages/messages.service.ts',
+          change: 'Rank by recency + match quality.',
+          patch: '--- a/messages.service.ts\n+++ b/messages.service.ts\n',
+          risks: 'Low.',
+        }) +
+        '\n```',
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed!.title).toBe('Rank search results');
+    expect(parsed!.change).toContain('Rank by recency');
+  });
+
+  it('still rejects an empty proposal fence with no JSON', () => {
+    const svc = new CouncilService();
+    // Live: a turn closed the fence immediately after the info string.
+    expect(svc.parseProposalBlock('```proposal JSON block (title, target, change, patch, risks)```')).toBeNull();
+    // Empty block with a newline but nothing inside.
+    expect(svc.parseProposalBlock('```proposal JSON block\n```')).toBeNull();
+    expect(svc.parseProposalBlock('```proposal\n```')).toBeNull();
+    // Whitespace only inside the fence.
+    expect(svc.parseProposalBlock('```proposal JSON block\n   \n```')).toBeNull();
+  });
+
+  it('accepts a proposal block whose patch is an array of {file, changes} objects', () => {
+    const svc = new CouncilService();
+    const parsed = svc.parseProposalBlock(
+      '```proposal\n' +
+        JSON.stringify({
+          title: 'Voice note transcripts',
+          target: 'backend/src/messages/message-search.controller.ts',
+          change: 'Show transcripts under voice notes.',
+          patch: [
+            { file: 'lib/models/voice_note.dart', changes: ['Add transcript field', 'Expose duration'] },
+            { file: 'lib/screens/chat_screen.dart', changes: 'Show transcript button' },
+            { note: 'no file here, stringified as-is' },
+          ],
+          risks: 'Low.',
+        }) +
+        '\n```',
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed!.patch).toContain('lib/models/voice_note.dart');
+    expect(parsed!.patch).toContain('Add transcript field');
+    expect(parsed!.patch).toContain('Expose duration');
+    expect(parsed!.patch).toContain('lib/screens/chat_screen.dart');
+    expect(parsed!.patch).toContain('Show transcript button');
+    // An object without file+changes falls back to its JSON form.
+    expect(parsed!.patch).toContain('"note":"no file here, stringified as-is"');
+    // ...but a non-string, non-object element still rejects the block.
+    const bad = svc.parseProposalBlock(
+      '```proposal\n' +
+        JSON.stringify({
+          title: 'T',
+          target: 'backend/src/messages/messages.service.ts',
+          change: 'x',
+          patch: [{ file: 'a.ts', changes: ['ok'] }, 42],
+          risks: '',
+        }) +
+        '\n```',
+    );
+    expect(bad).toBeNull();
+  });
+
   it('still rejects broken JSON, unknown targets, and non-string array items', () => {
     const svc = new CouncilService();
     const block = (obj: Record<string, unknown>) =>

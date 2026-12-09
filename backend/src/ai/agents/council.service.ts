@@ -740,7 +740,8 @@ export class CouncilService {
                 role: 'user',
                 content:
                   'Write your proposal for this agenda item as one ```proposal JSON block with keys ' +
-                  'title, target, change, patch, risks. Target must be an existing BlablaX file/feature.',
+                  'title, target, change, patch, risks. Start the block with a line containing exactly ```proposal ' +
+                  'and nothing else. Target must be an existing BlablaX file/feature.',
               },
             ],
           },
@@ -774,17 +775,28 @@ export class CouncilService {
     patch: string;
     risks: string;
   } | null {
-    const match = /```proposal\s*\n([\s\S]*?)```/.exec(content);
+    // The fence line may carry an info string after "proposal":
+    // live (2026-12-09) models echo the system prompt's wording and
+    // write "```proposal JSON block" or "```proposal (title, target,
+    // change, patch, risks)" — the old regex required a newline
+    // right after "```proposal", so those blocks were missed
+    // entirely and the item ended proposal-less. [^\n]* tolerates
+    // any text up to the end of the fence line.
+    const match = /```proposal[^\n]*\n([\s\S]*?)```/.exec(content);
     if (!match) return null;
     try {
       const parsed = JSON.parse(match[1]) as Record<string, unknown>;
       if (typeof parsed.title !== 'string' || typeof parsed.target !== 'string') {
         return null;
       }
-      // change / risks / patch may be a string OR a list of strings.
-      // Live (2026-12-09): a valid proposal was rejected because the
-      // model wrote change and risks as JSON arrays. Lists are joined
-      // into one string; anything else still rejects the block.
+      // change / risks / patch may be a string OR a list of strings
+      // OR a list of objects. Live (2026-12-09): a valid proposal
+      // was rejected because the model wrote change and risks as
+      // JSON arrays, and later because patch was an array of
+      // {file, changes} objects. Lists are normalised into one
+      // string (objects become "file — changes..." lines, or their
+      // JSON form when they carry no file+changes); anything else
+      // still rejects the block.
       const change = this.proposalText(parsed.change, true);
       const risks = this.proposalText(parsed.risks, true);
       const patch = this.proposalText(parsed.patch, false);
@@ -805,15 +817,44 @@ export class CouncilService {
   /**
    * One proposal field as text: a plain string passes through; a
    * list of strings joins into one (bulleted for prose fields like
-   * change/risks, plain lines for a patch). Anything else — a number,
-   * an object, a mixed list, a missing field — is invalid.
+   * change/risks, plain lines for a patch). A list element may also
+   * be an object: {file, changes} becomes a "file — changes..."
+   * line, any other object becomes its JSON form. Anything else —
+   * a number, a nested array, a mixed list with such an element, a
+   * missing field, or a non-string/non-array field — is invalid.
    */
   private proposalText(value: unknown, bulleted: boolean): string | null {
     if (typeof value === 'string') return value;
-    if (Array.isArray(value) && value.every((v) => typeof v === 'string')) {
-      return bulleted ? value.map((v) => `- ${v}`).join('\n') : value.join('\n');
+    if (Array.isArray(value)) {
+      const lines: string[] = [];
+      for (const element of value) {
+        if (typeof element === 'string') {
+          lines.push(element);
+          continue;
+        }
+        if (typeof element === 'object' && element !== null && !Array.isArray(element)) {
+          lines.push(this.proposalObjectLine(element as Record<string, unknown>));
+          continue;
+        }
+        return null;
+      }
+      return bulleted ? lines.map((line) => `- ${line}`).join('\n') : lines.join('\n');
     }
     return null;
+  }
+
+  /**
+   * One object element of a proposal list as a text line:
+   * "{file} — {changes}" when it names a file and its changes,
+   * otherwise the object's JSON form (nothing is dropped silently).
+   */
+  private proposalObjectLine(obj: Record<string, unknown>): string {
+    const file = typeof obj.file === 'string' ? obj.file : null;
+    if (file && obj.changes !== undefined) {
+      const changes = this.proposalText(obj.changes, false) ?? JSON.stringify(obj.changes);
+      return `${file} — ${changes}`;
+    }
+    return JSON.stringify(obj);
   }
 
   private recordProposal(
@@ -1048,7 +1089,8 @@ export class CouncilService {
           `Topic: ${council.topic}. Agenda item: "${item.title}" — ${item.description} ` +
           `Target (an existing BlablaX file/feature): ${item.target}. ` +
           `Debate this item concretely: what should change, why, and the risks. ` +
-          `On your final turn for this item, end with a \`\`\`proposal JSON block (title, target, change, patch, risks).`,
+          `On your final turn for this item, end with a \`\`\`proposal JSON block (title, target, change, patch, risks). ` +
+          `Its first line must be exactly \`\`\`proposal — nothing else on that line — then the JSON, then \`\`\`.`,
       },
       {
         role: 'system',
@@ -1093,7 +1135,7 @@ export class CouncilService {
       content:
         `It is your turn (turn ${this.turnsUsed(council, item.id) + 1} of ${council.maxTurnsPerItem} for this agenda item). Reply to the debate so far. Keep it under 150 words.` +
         (isLastTurn
-          ? ' This is your FINAL turn for this item: end your reply with the ```proposal JSON block now — do not write more prose after it.'
+          ? ' This is your FINAL turn for this item: end your reply with the ```proposal JSON block now — its first line must be exactly ```proposal and nothing else — do not write more prose after it.'
           : ''),
     });
     return this.enforcePromptBudget(messages);

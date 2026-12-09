@@ -263,6 +263,37 @@ class AiChatMessage {
       );
 }
 
+/// The history that may be sent to the backend for a chat turn: only
+/// sound, complete turns — the last user message and the successful
+/// turns before it.
+///
+/// A failed turn must never ride along into the next request. Every
+/// failed turn leaves an assistant placeholder behind in the
+/// conversation — empty content, or the partial text accumulated
+/// before a stream died mid-reply, marked [AiChatMessage.hasError] —
+/// and the next send used to re-send it verbatim as
+/// `{"role": "assistant", "content": ""}` (live report 2026-12-09:
+/// four failures in a row in one chat, fixed only by starting a new
+/// chat, which has no such turn). The same holds for a turn with no
+/// text at all (empty or whitespace-only — including a failed turn
+/// reloaded from disk, where `hasError` was never persisted) and for
+/// a still-streaming placeholder, which is by definition not a
+/// complete reply.
+///
+/// One central definition, applied at both gates: the provider builds
+/// its request history through it (so normal sends and
+/// `editAndResend` retries are covered together) and the repository
+/// applies it again before mapping to the wire (so no future caller
+/// can send a poisoned history). The on-screen conversation is
+/// untouched — failed bubbles stay visible with their retry button.
+/// A clean history passes through unchanged.
+List<AiChatMessage> sanitizeAiChatHistory(List<AiChatMessage> history) {
+  return history
+      .where((AiChatMessage m) =>
+          !m.hasError && !m.isStreaming && m.content.trim().isNotEmpty)
+      .toList();
+}
+
 /// Token/quota usage for the current user/period.
 class AiUsage {
   const AiUsage({

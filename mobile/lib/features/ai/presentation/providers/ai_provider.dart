@@ -222,7 +222,14 @@ class AiChatNotifier extends StateNotifier<List<AiChatMessage>> {
     // The history sent to the backend must NOT include the empty
     // assistant placeholder appended below: a trailing empty assistant
     // turn confuses providers and used to yield empty replies.
-    final requestHistory = [...state, userMessage];
+    // It must also NOT include any earlier failed or text-less turn:
+    // a failed turn leaves its placeholder (empty, or partial text
+    // when the stream died mid-reply) in the conversation, and the
+    // next send used to re-send it verbatim — four failures in a row
+    // in one chat, fixed only by a new chat (live report 2026-12-09).
+    // sanitizeAiChatHistory keeps only sound, complete turns.
+    final requestHistory =
+        sanitizeAiChatHistory(<AiChatMessage>[...state, userMessage]);
     state = [...state, userMessage, assistantMessage];
     _persistDebounced();
     final assistantId = assistantMessage.id;

@@ -220,12 +220,19 @@ class AiRepositoryImpl implements AiRepository {
     // Failures are classified (see classifyAiChatError) and thrown as a
     // coded AppException — never a raw DioException, never the generic
     // 'ai_error' when the server named the reason.
+    // Only sound, complete turns go on the wire (see
+    // sanitizeAiChatHistory): a failed or text-less assistant turn
+    // left behind by an earlier failure must never be re-sent as
+    // {"role": "assistant", "content": ""} — the provider already
+    // sanitizes, but the repository is the last gate before the
+    // server, so no caller can send a poisoned history.
+    final List<AiChatMessage> sanitized = sanitizeAiChatHistory(history);
     try {
       final response = await _dio.post<ResponseBody>(
         '/ai/stream/free',
         data: <String, dynamic>{
           'model': modelId,
-          'messages': history
+          'messages': sanitized
               .map((m) => <String, dynamic>{
                     'role': m.role.name,
                     'content': m.content,
