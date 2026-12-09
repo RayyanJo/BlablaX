@@ -34,6 +34,14 @@ export interface ImportedMessage {
   createdAt: Date;
 }
 
+/** One live-conversation message hit, for ask() grounding. */
+export interface ConversationMessageHit {
+  id: string;
+  senderId: string;
+  content: string;
+  createdAt: Date;
+}
+
 export type DecisionKind = 'decision' | 'appointment';
 
 export interface Decision {
@@ -70,6 +78,8 @@ export interface MemoryStore {
   deleteImport(id: string): Promise<boolean>;
   listImportMessages(importId: string, limit: number): Promise<ImportedMessage[]>;
   searchImportMessages(importId: string, query: string, limit: number): Promise<ImportedMessage[]>;
+  /** Tokenised search over a live conversation's messages (same per-token shape as searchImportMessages). */
+  searchConversationMessages(conversationId: string, question: string, limit: number): Promise<ConversationMessageHit[]>;
   getOptIn(conversationId: string): Promise<boolean>;
   setOptIn(conversationId: string, enabled: boolean): Promise<boolean>;
   listDecisions(conversationId: string): Promise<Decision[]>;
@@ -95,14 +105,27 @@ export function hashGuestToken(token: string): string {
  * Stop-words ignored by the in-memory substring search (and by the
  * spec's stand-in for the live search): without them "the" / "what"
  * would match nearly every message and defeat no-evidence detection.
+ *
+ * Entries are stored in NORMALISED form (see normalizeArabicText:
+ * أإآٱ→ا, ى→ي, ة→ه) because memorySearchTokens checks tokens AFTER
+ * normalisation — e.g. the list must hold 'متي' (not 'متى') and 'الي'
+ * (not 'الى'/'إلى'), or the entry never matches and the interrogative
+ * survives as a token.
  */
 export const MEMORY_SEARCH_STOP_WORDS: ReadonlySet<string> = new Set([
   'the', 'is', 'are', 'was', 'were', 'what', 'when', 'where', 'who', 'how', 'why', 'which',
   'a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'for', 'with', 'did', 'do', 'does',
   'can', 'could', 'would', 'should', 'it', 'its', 'this', 'that', 'there', 'here',
   'i', 'you', 'we', 'they', 'he', 'she',
-  'ما', 'ماذا', 'متى', 'اين', 'أين', 'من', 'كيف', 'هل', 'في', 'الى', 'إلى', 'على', 'عن',
-  'ان', 'أن', 'ان', 'كان', 'يكون', 'هذا', 'هذه', 'ذلك',
+  'ما', 'ماذا', 'متي', 'اين', 'من', 'كيف', 'هل', 'في', 'الي', 'على', 'عن',
+  'ان', 'كان', 'يكون', 'هذا', 'هذه', 'ذلك',
+  // Levantine / dialect interrogatives ("where / why / what"): with OR
+  // semantics a surviving interrogative cannot kill a match, but it
+  // would still count toward the matched-token ranking and could push
+  // a "وين"-only hit above a real content hit — so drop them here.
+  // ('شو' is 2 letters so the length filter drops it anyway; it is
+  // listed explicitly so the intent is visible, not accidental.)
+  'وين', 'ليش', 'ايش', 'شو', 'شنو', 'فين',
 ]);
 
 /** Distinctive query tokens: normalised, de-punctuated, stop-words dropped. */
@@ -111,6 +134,48 @@ export function memorySearchTokens(query: string): string[] {
     .split(' ')
     .map((t) => t.replace(/[^\p{L}\p{N}]+/gu, ''))
     .filter((t) => t.length > 2 && !MEMORY_SEARCH_STOP_WORDS.has(t));
+}
+
+/**
+ * Per-token search SQL over a `content_normalized` column.
+ *
+ * Why per-token: a natural question ("شو قررنا؟", "متى الاجتماع؟")
+ * never appears verbatim in a message, and trigram similarity of a
+ * short whole question against a long message dilutes below 0.3 — so
+ * matching the whole question as one unit returns nothing even when
+ * the answer is in the conversation. Tokenising (memorySearchTokens:
+ * interrogatives dropped, length > 2) and OR-ing one
+ * `(ILIKE '%tok%' OR similarity > 0.3)` clause per token fixes it:
+ * an extra interrogative token can no longer kill the match, and the
+ * ranking counts how many tokens each row matched.
+ *
+ * The caller supplies `firstParam` (the next free $n) and prepends
+ * its own leading params; the returned `values` are bound in $ order,
+ * with the joined-tokens string last (used by ts_rank / similarity in
+ * the ORDER BY). The query still touches `content_normalized`,
+ * `similarity()` and `ts_rank`, so it fails loudly when migrations
+ * 002/011 have not been applied — never a silent fallback.
+ */
+function buildTokenSearch(tokens: string[], firstParam: number): {
+  where: string;
+  matchedExpr: string;
+  tsParam: string;
+  values: unknown[];
+} {
+  const conds: string[] = [];
+  const counts: string[] = [];
+  const values: unknown[] = [];
+  let n = firstParam;
+  for (const tok of tokens) {
+    const ilikeParam = n++;
+    const simParam = n++;
+    values.push(`%${tok}%`, tok);
+    conds.push(`(content_normalized ILIKE $${ilikeParam} OR similarity(content_normalized, $${simParam}) > 0.3)`);
+    counts.push(`(CASE WHEN content_normalized ILIKE $${ilikeParam} THEN 1 ELSE 0 END)`);
+  }
+  const tsParam = n;
+  values.push(tokens.join(' '));
+  return { where: conds.join(' OR '), matchedExpr: counts.join(' + '), tsParam: `$${tsParam}`, values };
 }
 
 /* ------------------------------- Pg ------------------------------- */
@@ -182,27 +247,54 @@ export class PgMemoryStore implements MemoryStore {
   }
 
   async searchImportMessages(importId: string, query: string, limit: number): Promise<ImportedMessage[]> {
-    const normalized = normalizeArabicText(query);
-    if (!normalized) return [];
-    // Same ranked query shape as PgMessageRepository.search (migration
-    // 002): ILIKE on the normalised column + trigram similarity,
-    // ranked by ts_rank then similarity. Fails loudly when 002/011
+    const tokens = memorySearchTokens(query);
+    // No distinctive token (stop-words only): there is nothing to
+    // match, so the honest answer is "no evidence" — no query, no
+    // model call, no quota spent.
+    if (tokens.length === 0) return [];
+    // Per-token OR search (see buildTokenSearch): the whole-question
+    // shape matched nothing for natural questions, because no message
+    // contains the question verbatim and whole-question trigram
+    // similarity dilutes below 0.3. Ranked by matched-token count,
+    // then ts_rank, then similarity. Still fails loudly when 002/011
     // have not been applied — never a silent ILIKE fallback.
+    const s = buildTokenSearch(tokens, 2);
     const { rows } = await this.pool.query(
-      `SELECT * FROM memory_import_messages
+      `SELECT *, ${s.matchedExpr} AS matched_tokens FROM memory_import_messages
         WHERE import_id = $1
-          AND (
-            content_normalized ILIKE $2
-            OR similarity(content_normalized, $3) > 0.3
-          )
+          AND (${s.where})
         ORDER BY
-          ts_rank(to_tsvector('simple', COALESCE(content_normalized, '')), plainto_tsquery('simple', $3)) DESC,
-          similarity(content_normalized, $3) DESC,
+          matched_tokens DESC,
+          ts_rank(to_tsvector('simple', COALESCE(content_normalized, '')), plainto_tsquery('simple', ${s.tsParam})) DESC,
+          similarity(content_normalized, ${s.tsParam}) DESC,
           created_at DESC
-        LIMIT $4`,
-      [importId, `%${normalized}%`, normalized, limit],
+        LIMIT $${2 + s.values.length}`,
+      [importId, ...s.values, limit],
     );
     return rows.map(toImportedMessage);
+  }
+
+  async searchConversationMessages(conversationId: string, question: string, limit: number): Promise<ConversationMessageHit[]> {
+    const tokens = memorySearchTokens(question);
+    if (tokens.length === 0) return [];
+    // Same per-token OR shape as searchImportMessages, on the live
+    // messages table (content_normalized from migration 002), scoped
+    // to this conversation. Deleted messages never ground an answer.
+    const s = buildTokenSearch(tokens, 2);
+    const { rows } = await this.pool.query(
+      `SELECT id, sender_id, content, created_at, ${s.matchedExpr} AS matched_tokens FROM messages
+        WHERE conversation_id = $1
+          AND deleted_at IS NULL
+          AND (${s.where})
+        ORDER BY
+          matched_tokens DESC,
+          ts_rank(to_tsvector('simple', COALESCE(content_normalized, '')), plainto_tsquery('simple', ${s.tsParam})) DESC,
+          similarity(content_normalized, ${s.tsParam}) DESC,
+          created_at DESC
+        LIMIT $${2 + s.values.length}`,
+      [conversationId, ...s.values, limit],
+    );
+    return rows.map((r: any) => ({ id: r.id, senderId: r.sender_id, content: r.content, createdAt: r.created_at }));
   }
 
   async getOptIn(conversationId: string): Promise<boolean> {
@@ -365,6 +457,13 @@ export class InMemoryMemoryStore implements MemoryStore {
       .filter((s) => s.score > 0)
       .sort((a, b) => b.score - a.score || b.m.createdAt.getTime() - a.m.createdAt.getTime());
     return scored.slice(0, limit).map((s) => s.m);
+  }
+
+  async searchConversationMessages(_conversationId: string, _question: string, _limit: number): Promise<ConversationMessageHit[]> {
+    // The in-memory store holds only imported messages, never live
+    // conversation rows — there is nothing to search here. Tests cover
+    // the live path with a mock store; production uses PgMemoryStore.
+    return [];
   }
 
   async getOptIn(conversationId: string): Promise<boolean> {

@@ -26,7 +26,7 @@ import { randomBytes } from 'crypto';
 import { parseWhatsAppExport, titleFromFileName, WhatsAppParseError } from './whatsapp-parser';
 import { Decision, DecisionKind, GuestLink, MemoryImport, MemoryStore, MEMORY_STORE, hashGuestToken, ImportedMessage } from './memory.store';
 import { ConversationsService } from '../conversations/conversations.service';
-import { MessagesService, Message } from '../messages/messages.service';
+import { MessagesService } from '../messages/messages.service';
 import { AiGatewayService } from '../ai/ai-gateway.service';
 import { USER_REPOSITORY, UserRepository } from '../database/repositories';
 
@@ -172,7 +172,7 @@ export class MemoryService {
       }
       aiReadNotice =
         'This conversation is being read by AI to answer your question (memory opt-in is ON). Messages here are not end-to-end encrypted.';
-      evidence = await this.retrieveFromConversation(userId, input.conversationId as string, question, isSummaryQuestion(question));
+      evidence = await this.retrieveFromConversation(input.conversationId as string, question, isSummaryQuestion(question));
     }
 
     if (evidence.length === 0) {
@@ -207,13 +207,20 @@ export class MemoryService {
     return merged;
   }
 
-  private async retrieveFromConversation(userId: string, conversationId: string, question: string, topUp: boolean): Promise<Array<{ id: string; senderName: string; content: string; createdAt: Date }>> {
-    const found = await this.messages!.search(userId, question, MEMORY_RETRIEVAL_TOP_K);
-    const byId = new Map<string, Message>();
-    for (const m of found) byId.set(m.id, m);
+  private async retrieveFromConversation(conversationId: string, question: string, topUp: boolean): Promise<Array<{ id: string; senderName: string; content: string; createdAt: Date }>> {
+    // Tokenised search in the memory layer (same per-token shape as
+    // import search): MessagesService.search takes a keyword, not a
+    // natural question — it matched the whole question as one unit
+    // and returned nothing for "متى الاجتماع؟" even when the answer
+    // was in the conversation. Its behaviour is unchanged (general
+    // message search still takes a keyword); ask() now goes through
+    // the store instead.
+    const found = await this.store.searchConversationMessages(conversationId, question, MEMORY_RETRIEVAL_TOP_K);
+    const byId = new Map<string, { id: string; senderId: string; content: string; createdAt: Date }>();
+    for (const m of found) byId.set(m.id, { id: m.id, senderId: m.senderId, content: m.content ?? '', createdAt: m.createdAt });
     if (topUp && found.length < MEMORY_RETRIEVAL_TOP_K) {
       const latest = await this.messages!.list(conversationId, MEMORY_RETRIEVAL_TOP_K);
-      for (const m of latest) if (!byId.has(m.id)) byId.set(m.id, m);
+      for (const m of latest) if (!byId.has(m.id)) byId.set(m.id, { id: m.id, senderId: m.senderId, content: m.content ?? '', createdAt: m.createdAt });
     }
     const out: Array<{ id: string; senderName: string; content: string; createdAt: Date }> = [];
     for (const m of byId.values()) {
