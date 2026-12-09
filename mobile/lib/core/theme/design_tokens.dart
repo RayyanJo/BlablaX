@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// BlablaX premium design tokens (v0.3 — BLUE rebrand 2026-12-03).
+/// BlablaX premium design tokens (v0.4 — B+dolphin rebrand 2026-12-09).
 ///
 /// Identity: vivid royal blue (the blue of the MUSE logo) on a clean
 /// light/white base, dark blue-black in dark mode. Rebrand decided by
@@ -9,6 +9,12 @@ import 'package:flutter/material.dart';
 /// SUPERSEDES the violet/indigo + lavender system (v0.2) and the
 /// white-gradient logo: no violet remains in the UI.
 /// Every screen reads these tokens — no hard-coded hex in widgets.
+///
+/// 2026-12-09 12:18 — B+dolphin identity (Ibrahim approved mockup
+/// v4): the logo is now the blue letter B with a white dolphin
+/// forming it (blue B on light surfaces, white B on the deep-blue
+/// identity background). The old abstract swoosh is retired; the
+/// deep-blue gradient below is the login/splash/icon background.
 ///
 /// The blue system:
 /// * [blue] #2B7FFF — primary, the Muse-logo blue. Brand accent,
@@ -49,6 +55,33 @@ class BlablaXColors {
     colors: <Color>[blue, blueDeep, blueDark],
     stops: <double>[0.0, 0.55, 1.0],
   );
+
+  /// The B's own blue (median interior #1365D7, sampled from
+  /// Ibrahim's upload) — the flat colour of the new B logo on light
+  /// surfaces. The white variant is used on the deep background.
+  static const Color logoBlue = Color(0xFF1365D7);
+
+  /// Deep-blue identity gradient (rebrand 2026-12-09 12:18, approved
+  /// mockup v4, sampled bands): the login/splash background AND the
+  /// launcher-icon background share these EXACT stops — top #082061,
+  /// mid #0D2C74, bottom #0A2566, vertical. One definition, three
+  /// surfaces, zero shade drift (see mobile/tools/
+  /// generate_launcher_icon.py and
+  /// @drawable/splash_background_gradient).
+  static const Color brandDeepTop = Color(0xFF082061);
+  static const Color brandDeepMid = Color(0xFF0D2C74);
+  static const Color brandDeepBottom = Color(0xFF0A2566);
+
+  static const LinearGradient brandDeepGradient = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: <Color>[brandDeepTop, brandDeepMid, brandDeepBottom],
+    stops: <double>[0.0, 0.5, 1.0],
+  );
+
+  /// Wave strokes on the deep background: white at low opacity, so
+  /// the waves read on the gradient without competing with the logo.
+  static const Color brandWave = Color(0x26FFFFFF);
 
   /// Softer gradient for avatars / story rings.
   static const LinearGradient ringGradient = LinearGradient(

@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- BlablaX launch splash: WHITE background with the BLUE-gradient
-     dolphin logo centred (rebrand 2026-12-03 21:58, confirmed 22:00:
-     logo background white, app icon white too). Shown by the
-     OS while Flutter initializes; the Flutter splash screen continues
-     from the same background. -->
+<!-- BlablaX launch splash: DEEP-BLUE identity gradient with the
+     WHITE B logo centred (rebrand 2026-12-09 12:18, approved mockup
+     v4). Shown by the OS while Flutter initializes; the Flutter
+     splash screen continues from the same gradient. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/splash_background" />
+    <item android:drawable="@drawable/splash_background_gradient" />
 
     <item>
         <bitmap

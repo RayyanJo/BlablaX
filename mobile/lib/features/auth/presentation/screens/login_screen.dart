@@ -1,8 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:blablax/core/theme/app_theme.dart';
+import 'package:blablax/core/theme/brand_background.dart';
+import 'package:blablax/core/theme/design_tokens.dart';
+import 'package:blablax/features/chat/presentation/widgets/dolphin_widgets.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/google_sign_in_button.dart';
+
+/// Login screen — layout, fields, buttons and texts are UNCHANGED
+/// (rebrand 2026-12-09 12:18, approved mockup v4): only the logo
+/// and the background changed. The screen is now deep blue in both
+/// themes ([BrandBackground] + the white B logo), so the form renders
+/// with the app's own dark theme for legibility; the AppBar is
+/// transparent with a white title.
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -80,16 +91,40 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final String? error = authState.error;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('BlablaX')),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                const SizedBox(height: 16),
+      // Deep-blue identity surface: the solid top stop of the
+      // gradient sits behind the transparent AppBar; the gradient
+      // itself paints the body (see BrandBackground below).
+      backgroundColor: BlablaXColors.brandDeepTop,
+      appBar: AppBar(
+        title: const Text('BlablaX'),
+        backgroundColor: Colors.transparent,
+        foregroundColor: Colors.white,
+        elevation: 0,
+      ),
+      body: BrandBackground(
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Theme(
+              // The form keeps the app's own dark theme, so the
+              // fields, buttons and texts stay legible on the deep
+              // blue — same widgets, same texts, dark rendering.
+              data: AppTheme.darkTheme,
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    const SizedBox(height: 16),
+                    // Rebrand 2026-12-09: the white B on the deep blue.
+                    const Center(
+                      child: DolphinLogo(
+                        key: Key('login-logo'),
+                        size: 96,
+                        variant: BlablaXLogoVariant.dark,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
                 Text(
                   'Welcome back',
                   style: Theme.of(context).textTheme.headlineMedium,
@@ -217,6 +252,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               ],
             ),
           ),
+        ),
+      ),
         ),
       ),
     );

@@ -110,7 +110,9 @@ class _MyQrCardState extends State<MyQrCard> {
                     color: BlablaXColors.blueDeep,
                   ),
                   embeddedImage: const AssetImage(
-                    'assets/images/blablax-logo-dolphin-blue.png',
+                    // Rebrand 2026-12-09: the new B logo (blue B on
+                    // the white QR card).
+                    'assets/images/blablax-logo-b-dolphin.png',
                   ),
                   embeddedImageStyle: const QrEmbeddedImageStyle(
                     size: Size(48, 48),

@@ -5,29 +5,56 @@ import 'package:blablax/core/theme/design_tokens.dart';
 
 import '../../data/models/message.dart';
 
-/// The bundled BlablaX dolphin logo: the BLUE-gradient recolour of
-/// the exact approved swoosh (branding 2026-12-03 21:58, confirmed
-/// 22:00 — blue on white everywhere, logo background white, app icon
-/// white too). Source: `branding/blablax-logo-dolphin-blue.webp`,
-/// keyed from white to a transparent PNG by
-/// `mobile/tools/generate_launcher_icon.py` (soft key, so the swoosh
-/// composites cleanly on light AND dark surfaces). One logo for every
-/// surface, light and dark — there is no white-gradient variant any
-/// more (it was superseded by the blue rebrand; its file is deleted).
+/// The bundled BlablaX logo (rebrand 2026-12-09 12:18, approved
+/// mockup v4 — Ibrahim): the blue letter B with a white dolphin
+/// forming it. Two variants from the SAME mask
+/// (`branding/prepare_b_logo_assets.py` builds both from his upload,
+/// flat colours, no keying noise):
+/// * blue B, transparent dolphin hole + counters — light surfaces.
+/// * white B, transparent dolphin hole + counters — dark / deep-blue
+///   surfaces; the dolphin shows the background colour through the
+///   hole, so it can never be a different shade.
+/// The old abstract swoosh is retired.
 const String kDolphinLogoAsset =
-    'assets/images/blablax-logo-dolphin-blue.png';
+    'assets/images/blablax-logo-b-dolphin.png';
+const String kDolphinLogoWhiteAsset =
+    'assets/images/blablax-logo-b-dolphin-white.png';
 
-/// The dolphin logo, with a graceful fallback if the asset ever fails
+/// Which logo variant to draw. [auto] (the default) follows the
+/// theme brightness: blue B on light surfaces, white B on dark ones.
+/// [light] / [dark] pin one variant — splash + login are deep blue
+/// in both themes, so they pin [dark].
+enum BlablaXLogoVariant { auto, light, dark }
+
+/// The BlablaX logo, with a graceful fallback if the asset ever fails
 /// to load (a blue circle with a chat mark — never a blank hole).
 class DolphinLogo extends StatelessWidget {
-  const DolphinLogo({required this.size, super.key});
+  const DolphinLogo({
+    required this.size,
+    this.variant = BlablaXLogoVariant.auto,
+    super.key,
+  });
 
   final double size;
+  final BlablaXLogoVariant variant;
+
+  String _asset(BuildContext context) {
+    switch (variant) {
+      case BlablaXLogoVariant.light:
+        return kDolphinLogoAsset;
+      case BlablaXLogoVariant.dark:
+        return kDolphinLogoWhiteAsset;
+      case BlablaXLogoVariant.auto:
+        return Theme.of(context).brightness == Brightness.dark
+            ? kDolphinLogoWhiteAsset
+            : kDolphinLogoAsset;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Image.asset(
-      kDolphinLogoAsset,
+      _asset(context),
       width: size,
       height: size,
       fit: BoxFit.contain,
@@ -146,7 +173,7 @@ class DolphinSwimTrigger {
 
 /// A REAL swimming dolphin (item 53 — Ibrahim rejected the old
 /// in-place rise+settle: "either cancel the idea or give me something
-/// actually alive"). Our own swoosh logo, drawn LARGE, swims ACROSS
+/// actually alive"). Our own B logo, drawn LARGE, swims ACROSS
 /// the whole chat screen from right to left (Arabic reading direction)
 /// along a gentle sine-wave path, its nose following the slope of the
 /// path, with a small bubble trail behind it. About 1.8 s, once, then
@@ -275,9 +302,8 @@ class _SwimmingDolphinOverlayState extends State<SwimmingDolphinOverlay>
                                 // Item 62: the trail rings are the
                                 // approved BLUE, not teal — teal was the
                                 // off-brand colour in the swim (the
-                                // dolphin itself is the approved blue
-                                // logo asset, verified pixel-identical
-                                // to branding/blablax-logo-dolphin-blue.webp).
+                                // dolphin itself is the approved B logo
+                                // asset, branding/blablax-logo-b-dolphin.png).
                                 border: Border.all(
                                   color: BlablaXColors.blue.withOpacity(0.7),
                                   width: 1,
@@ -320,11 +346,12 @@ class _SwimmingDolphinOverlayState extends State<SwimmingDolphinOverlay>
                               angle: tilt,
                               child: Transform.flip(
                                 flipX: true,
-                                // Blue rebrand: the swim crosses the
-                                // clean light chat background in light
-                                // mode and dark blue-black in dark mode
-                                // — the same BLUE logo on both (vivid
-                                // royal blue stays visible on dark navy).
+                                // Rebrand 2026-12-09: the swim crosses
+                                // the clean light chat background in
+                                // light mode and dark blue-black in dark
+                                // mode — DolphinLogo picks its variant
+                                // by brightness (blue B / white B), so
+                                // it stays legible on both.
                                 child: DolphinLogo(size: size),
                               ),
                             ),
@@ -345,9 +372,9 @@ class _SwimmingDolphinOverlayState extends State<SwimmingDolphinOverlay>
 
 /// The composer's dolphin quick-reaction button (item 42, Messenger
 /// Like-button style): shown when the text field is empty, replacing
-/// Send. A pale blue disc with the blue dolphin inside — the logo's
-/// own blue strokes stay legible on it in both themes (blue rebrand
-/// 2026-12-03 21:58: the same blue logo on light and dark).
+/// Send. A pale blue disc with the B logo inside — the logo's
+/// variant follows the theme (blue B in light mode, white B in dark
+/// mode, rebrand 2026-12-09).
 class DolphinButton extends StatelessWidget {
   const DolphinButton({
     required this.onPressed,

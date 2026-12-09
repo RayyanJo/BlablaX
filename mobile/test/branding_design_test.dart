@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:blablax/core/network/socket_service.dart';
 import 'package:blablax/core/storage/secure_storage_service.dart';
 import 'package:blablax/core/theme/app_theme.dart';
+import 'package:blablax/core/theme/brand_background.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/auth/data/models/auth_models.dart';
 import 'package:blablax/features/auth/data/models/active_session.dart';
@@ -317,7 +318,7 @@ Finder _dolphinLogoImage() => find.byWidgetPredicate(
           widget is Image &&
           widget.image is AssetImage &&
           (widget.image as AssetImage).assetName ==
-              'assets/images/blablax-logo-dolphin-blue.png',
+              'assets/images/blablax-logo-b-dolphin.png',
     );
 
 /// Item 62 (no sticker): no large static dolphin image anywhere in the
@@ -382,14 +383,15 @@ void main() {
       );
       await tester.pump();
 
-      // The brand moment: dolphin logo + slogan on WHITE (item 60 —
-      // decided 2026-12-03; the dark background made the logo unclear).
+      // The brand moment: white B logo + slogan on the DEEP-BLUE
+      // identity background (rebrand 2026-12-09, approved mockup v4).
       expect(find.byKey(const Key('splash-logo')), findsOneWidget);
       expect(find.byKey(const Key('splash-slogan')), findsOneWidget);
       expect(find.text('Talk beyond words.'), findsOneWidget);
+      expect(find.byType(BrandBackground), findsOneWidget);
       expect(
         tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
-        Colors.white,
+        BlablaXColors.brandDeepTop,
       );
       expect(find.text('home'), findsNothing);
 
@@ -587,10 +589,14 @@ void main() {
       expect(BlablaXColors.incomingBubbleDark, const Color(0xFF1C2E4A));
     });
 
-    test('the in-app logo is the blue dolphin on white', () {
+    test('the in-app logo is the new B logo, blue and white', () {
       expect(
         kDolphinLogoAsset,
-        'assets/images/blablax-logo-dolphin-blue.png',
+        'assets/images/blablax-logo-b-dolphin.png',
+      );
+      expect(
+        kDolphinLogoWhiteAsset,
+        'assets/images/blablax-logo-b-dolphin-white.png',
       );
     });
   });

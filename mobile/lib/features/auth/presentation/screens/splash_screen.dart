@@ -3,18 +3,19 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:blablax/core/theme/brand_background.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
 import 'package:blablax/features/chat/presentation/widgets/dolphin_widgets.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import '../providers/auth_provider.dart';
 
 /// Animated entry (item 24) shown BEFORE login on every cold start:
-/// WHITE background (decided 2026-12-03, item 60 — the dark
-/// background made the logo unclear), the BLUE-gradient dolphin logo
-/// (rebrand 2026-12-03 21:58, confirmed 22:00: logo background white)
-/// fading in, the slogan appearing beneath it in dark text (readable on
-/// white in both themes), then a smooth transition into the app
-/// (chats when signed in, login when signed out).
+/// DEEP-BLUE identity background (rebrand 2026-12-09 12:18, approved
+/// mockup v4 — the same gradient as the launcher icon and the login
+/// screen) with the subtle wave pattern, the WHITE B logo fading in,
+/// the slogan appearing beneath it in white, then a smooth transition
+/// into the app (chats when signed in, login when signed out).
+/// The old white splash + blue swoosh is retired.
 ///
 /// Timing: the animation runs ~1.2 s; the screen never leaves before
 /// 1.4 s (so the brand moment is actually seen) and never waits past
@@ -123,53 +124,58 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     });
     final AppLocalizations l10n = AppLocalizations.of(context);
     return Scaffold(
-      // White in both themes, matching the native launch background
-      // (@color/splash_background) so there is no dark flash between
-      // the OS splash and this screen.
-      backgroundColor: Colors.white,
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            AnimatedBuilder(
-              animation: _controller,
-              builder: (BuildContext context, Widget? child) {
-                return Opacity(
-                  opacity: _logoOpacity.value,
-                  child: Transform.scale(
-                    scale: _logoScale.value,
-                    child: child,
-                  ),
-                );
-              },
-              child: const DolphinLogo(
-                key: Key('splash-logo'),
-                size: 180,
-              ),
-            ),
-            const SizedBox(height: BlablaXSpace.xl),
-            AnimatedBuilder(
-              animation: _controller,
-              builder: (BuildContext context, Widget? child) {
-                return Opacity(
-                  opacity: _sloganOpacity.value,
-                  child: child,
-                );
-              },
-              child: Text(
-                l10n.splashSlogan,
-                key: const Key('splash-slogan'),
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      // Dark text on the white splash: readable in both
-                      // themes (the slogan is NOT theme-dependent here).
-                      color: BlablaXColors.textPrimaryLight,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.5,
+      // Solid top stop of the identity gradient: any pixel the
+      // gradient body does not cover still matches (same as the
+      // login screen, and the native launch background's fallback).
+      backgroundColor: BlablaXColors.brandDeepTop,
+      body: BrandBackground(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              AnimatedBuilder(
+                animation: _controller,
+                builder: (BuildContext context, Widget? child) {
+                  return Opacity(
+                    opacity: _logoOpacity.value,
+                    child: Transform.scale(
+                      scale: _logoScale.value,
+                      child: child,
                     ),
+                  );
+                },
+                child: const DolphinLogo(
+                  key: Key('splash-logo'),
+                  size: 180,
+                  // Deep-blue surface in both themes: the white B.
+                  variant: BlablaXLogoVariant.dark,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: BlablaXSpace.xl),
+              AnimatedBuilder(
+                animation: _controller,
+                builder: (BuildContext context, Widget? child) {
+                  return Opacity(
+                    opacity: _sloganOpacity.value,
+                    child: child,
+                  );
+                },
+                child: Text(
+                  l10n.splashSlogan,
+                  key: const Key('splash-slogan'),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        // White text on the deep-blue splash: readable
+                        // in both themes (the slogan is NOT
+                        // theme-dependent here).
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.5,
+                      ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

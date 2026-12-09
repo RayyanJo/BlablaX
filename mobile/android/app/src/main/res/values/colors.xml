@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- BlablaX launch splash background: WHITE (decided 2026-12-03,
-         item 60 — the dark background made the logo unclear;
-         rebrand 2026-12-03 21:58, confirmed 22:00: logo background
-         white, app icon white too). The BLUE-gradient dolphin sits
-         on white. -->
-    <color name="splash_background">#FFFFFF</color>
+    <!-- BlablaX launch splash background: the TOP stop of the
+         deep-blue identity gradient (rebrand 2026-12-09 12:18,
+         approved mockup v4). The full gradient lives in
+         @drawable/splash_background_gradient; this colour is the
+         solid fallback behind it. -->
+    <color name="splash_background">#082061</color>
 </resources>

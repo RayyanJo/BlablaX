@@ -202,7 +202,7 @@ void main() {
     });
   });
 
-  group('DolphinLogo is the BLUE logo in both themes (rebrand 2026-12-03)',
+  group('DolphinLogo picks its variant by theme (rebrand 2026-12-09)',
       () {
     Future<List<String>> pumpStill(
       WidgetTester tester,
@@ -223,10 +223,15 @@ void main() {
           .toList();
     }
 
-    test('the in-app logo asset is the blue dolphin', () {
+    test('the in-app logo assets are the new B logo, blue + white',
+        () {
       expect(
         kDolphinLogoAsset,
-        'assets/images/blablax-logo-dolphin-blue.png',
+        'assets/images/blablax-logo-b-dolphin.png',
+      );
+      expect(
+        kDolphinLogoWhiteAsset,
+        'assets/images/blablax-logo-b-dolphin-white.png',
       );
     });
 
@@ -238,11 +243,11 @@ void main() {
     });
 
     testWidgets(
-        'dark theme: the SAME blue logo (vivid royal blue stays '
-        'visible on dark blue-black — no white-gradient variant)',
+        'dark theme: the WHITE logo (white B, dolphin shows the dark '
+        'background through the hole)',
         (WidgetTester tester) async {
       final List<String> assets = await pumpStill(tester, AppTheme.darkTheme);
-      expect(assets, contains(kDolphinLogoAsset));
+      expect(assets, contains(kDolphinLogoWhiteAsset));
     });
   });
 
@@ -359,7 +364,7 @@ void main() {
     test('the swim tokens are the approved Muse blue', () {
       expect(BlablaXColors.blue, const Color(0xFF2B7FFF));
       expect(kDolphinLogoAsset,
-          'assets/images/blablax-logo-dolphin-blue.png');
+          'assets/images/blablax-logo-b-dolphin.png');
     });
   });
 }
