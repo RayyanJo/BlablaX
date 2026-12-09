@@ -10,6 +10,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:blablax/core/errors/app_exceptions.dart';
 import '../../data/models/ai_models.dart';
 import '../../data/repositories/ai_repository.dart';
 import 'package:blablax/core/network/live_dio.dart';
@@ -32,8 +33,59 @@ final agentsProvider = FutureProvider<List<AiAgent>>((ref) async {
   return repository.listAgents();
 });
 
-/// The model id a new AI chat defaults to when the user has not picked
-/// one yet ([selectedModelIdProvider] is still null).
+/// The AppException.code the repository attaches to a failed AI chat
+/// turn (see [AiChatErrorKind]) back to the kind. Unknown codes —
+/// including the old generic 'ai_error' — are [AiChatErrorKind.unknown].
+AiChatErrorKind aiChatErrorKindForCode(String? code) => switch (code) {
+      'ai_daily_limit' => AiChatErrorKind.dailyLimit,
+      'ai_rate_limit' => AiChatErrorKind.rateLimit,
+      'ai_token_quota_daily' => AiChatErrorKind.tokenQuotaDaily,
+      'ai_token_quota_monthly' => AiChatErrorKind.tokenQuotaMonthly,
+      'ai_token_quota_request' => AiChatErrorKind.tokenQuotaRequest,
+      'ai_provider_down' => AiChatErrorKind.providerDown,
+      'ai_network' => AiChatErrorKind.network,
+      _ => AiChatErrorKind.unknown,
+    };
+
+/// The error text for a failed AI bubble (live report 2026-12-09
+/// 09:36: the generic bubble hid the real reason). The reason is the
+/// server's own SSE `event: error`, translated — never the raw English
+/// server message, which names quotas and endpoints the user cannot act
+/// on. [isArabic] follows the device locale, like the rest of the
+/// screen.
+String aiChatErrorText(AiChatErrorKind kind, {required bool isArabic}) {
+  return switch (kind) {
+    AiChatErrorKind.dailyLimit => isArabic
+        ? 'وصلت إلى الحد اليومي للرسائل المجانية (50 رسالة). يُعاد ضبط الحد عند منتصف الليل بتوقيت UTC — جرّب مجدداً غداً.'
+        : 'Daily free-message limit reached (50 messages). It resets at midnight UTC — try again tomorrow.',
+    AiChatErrorKind.rateLimit => isArabic
+        ? 'طلبات كثيرة في وقت قصير — انتظر قليلاً ثم جرّب مجدداً.'
+        : 'Too many requests — wait a moment, then try again.',
+    AiChatErrorKind.tokenQuotaDaily => isArabic
+        ? 'وصلت إلى حصة التوكنات اليومية (50 ألف توكن يومياً) — جرّب مجدداً بعد منتصف الليل بتوقيت UTC.'
+        : 'Daily token quota reached (50,000 tokens/day) — try again after midnight UTC.',
+    // Monthly is a DIFFERENT reason from daily (escalation 2026-12-09:
+    // all models fail for one account while probe accounts work —
+    // the 500K/month free-plan quota is a prime suspect). It must
+    // never read as the daily limit: the fix is waiting for next
+    // month, not for tomorrow.
+    AiChatErrorKind.tokenQuotaMonthly => isArabic
+        ? 'وصلت إلى الحد الشهري للتوكنات (500 ألف توكن شهرياً للخطة المجانية) — تُعاد الحصة بداية الشهر القادم.'
+        : 'Monthly token quota reached (500,000 tokens/month on the free plan) — it resets at the start of next month.',
+    AiChatErrorKind.tokenQuotaRequest => isArabic
+        ? 'الرسالة طويلة جداً — تجاوزت حد التوكنات للرسالة الواحدة (4096). جرّب رسالة أقصر أو ابدأ محادثة جديدة.'
+        : 'Message too long — it exceeds the per-message token limit (4096). Try a shorter message or a new chat.',
+    AiChatErrorKind.providerDown => isArabic
+        ? 'مزود الذكاء الاصطناعي غير متاح حالياً — جرّب مجدداً بعد قليل.'
+        : 'The AI provider is unavailable right now — try again in a little while.',
+    AiChatErrorKind.network => isArabic
+        ? 'مشكلة في الاتصال — تحقق من الشبكة وحاول مجدداً.'
+        : 'Connection problem — check your network and try again.',
+    AiChatErrorKind.unknown => isArabic
+        ? 'تعذّر تحميل رد الذكاء الاصطناعي — تحقق من الاتصال وحاول مجدداً.'
+        : 'Something went wrong. The AI reply could not be loaded — please try again.',
+  };
+}
 ///
 /// GET /ai/models lists `gemini-2.5-flash` first, but Gemini generation
 /// is dead (402, prepay, $0 credit) and the OpenRouter fallback key is
@@ -80,6 +132,18 @@ class AiChatNotifier extends StateNotifier<List<AiChatMessage>> {
   final AiChatHistoryStore _historyStore;
 
   int _messageCounter = 0;
+
+  /// Why each failed assistant message failed, by message id (live
+  /// report 2026-12-09 09:36: the reason used to die in the catch
+  /// below). The reason is NOT part of AiChatMessage — it is
+  /// per-attempt metadata, not conversation content — so it lives
+  /// here, in memory only: a failed bubble reloaded from disk after
+  /// a restart falls back to the generic text. Entries are pruned
+  /// whenever their message leaves the conversation.
+  final Map<String, AiChatErrorKind> _errorKinds = <String, AiChatErrorKind>{};
+
+  /// The failure reason for a failed assistant message, if known.
+  AiChatErrorKind? errorKindFor(String messageId) => _errorKinds[messageId];
 
   /// Whether the saved history has been restored once. Guards against
   /// a late restore overwriting a conversation that is already in
@@ -180,6 +244,7 @@ class AiChatNotifier extends StateNotifier<List<AiChatMessage>> {
       // A stream that ends without any content is a failure, not a
       // reply: never leave an empty AI bubble on screen.
       final hasContent = buffer.toString().trim().isNotEmpty;
+      if (!hasContent) _errorKinds[assistantId] = AiChatErrorKind.unknown;
       _updateMessage(
         assistantId,
         (m) => m.copyWith(isStreaming: false, hasError: !hasContent),
@@ -187,9 +252,14 @@ class AiChatNotifier extends StateNotifier<List<AiChatMessage>> {
       // The turn is complete: persist now, not on the debounce — a
       // kill right after the reply must not lose it.
       await saveHistoryNow();
-    } catch (_) {
+    } catch (e) {
       // Never insert a fake reply. Mark the placeholder failed so the UI
-      // can show an error state and offer retry.
+      // can show an error state and offer retry — and keep the reason
+      // the repository classified, so the bubble shows WHY it failed
+      // instead of the generic text.
+      _errorKinds[assistantId] = e is AppException
+          ? aiChatErrorKindForCode(e.code)
+          : AiChatErrorKind.unknown;
       _updateMessage(
         assistantId,
         (m) => m.copyWith(isStreaming: false, hasError: true),
@@ -213,7 +283,15 @@ class AiChatNotifier extends StateNotifier<List<AiChatMessage>> {
     if (index < 0 || state[index].role != AiMessageRole.user) return;
     if (content.trim().isEmpty) return;
     state = state.sublist(0, index);
+    _pruneErrorKinds();
     await sendMessage(content: content, modelId: modelId, agentId: agentId);
+  }
+
+  /// Drops failure reasons whose message left the conversation (edit /
+  /// delete / new chat). A stale reason must never surface on a
+  /// different message that reuses nothing but an id.
+  void _pruneErrorKinds() {
+    _errorKinds.removeWhere((id, _) => state.every((m) => m.id != id));
   }
 
   /// Deletes one message from the conversation — user message or AI
@@ -223,11 +301,13 @@ class AiChatNotifier extends StateNotifier<List<AiChatMessage>> {
   Future<void> deleteMessage(String messageId) async {
     if (state.every((m) => m.id != messageId)) return;
     state = state.where((m) => m.id != messageId).toList();
+    _pruneErrorKinds();
     await saveHistoryNow();
   }
 
   void newChat() {
     _persistTimer?.cancel();
+    _errorKinds.clear();
     state = const <AiChatMessage>[];
     // "New chat" also wipes the saved history: without this the old
     // dialogue would be restored on the next launch.

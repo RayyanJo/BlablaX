@@ -11,7 +11,9 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { MediaService } from '../media/media.service';
 import { REALTIME_EMITTER } from '../realtime/realtime-emitter';
 import type { RealtimeEmitter } from '../realtime/realtime-emitter';
-export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; /** Fresh presigned GET URL for the message's media (list/send/search enrichment). Null when the asset is not ready (or S3 is unconfigured); absent when the message has no media. */ mediaUrl?: string | null; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; /** From messages.is_e2ee_encrypted (always false today — E2EE is design-only); when real E2EE lands, the push trigger uses it for the generic body. */ isE2eeEncrypted?: boolean; /** Whether the viewer starred this message (false when no starred store is wired). Attached by send/list/search/edit/markRead. */ starredByMe?: boolean; }
+import { MentionService, MentionRefusalError } from '../ai/mention.service';
+import { MENTION_CONTEXT_MESSAGES, parseAiMention } from '../ai/mention';
+export interface Message { id: string; conversationId: string; senderId: string; type: MessageType; content?: string; mediaId?: string; /** Fresh presigned GET URL for the message's media (list/send/search enrichment). Null when the asset is not ready (or S3 is unconfigured); absent when the message has no media. */ mediaUrl?: string | null; replyToId?: string; createdAt: Date; editedAt?: Date; deletedAt?: Date; readBy: string[]; reactions?: MessageReactionView[]; replyTo?: QuotedMessage | null; /** From messages.is_e2ee_encrypted (always false today — E2EE is design-only); when real E2EE lands, the push trigger uses it for the generic body. */ isE2eeEncrypted?: boolean; /** True when the sender is the BlablaX AI assistant (ai@blablax.local): the client shows the AI badge on these messages. Resolved in enrichment by comparing senderId to the AI user id; false/absent otherwise. */ isAiReply?: boolean; /** Whether the viewer starred this message (false when no starred store is wired). Attached by send/list/search/edit/markRead. */ starredByMe?: boolean; }
 /** One row of GET /starred: the message plus who sent it, where it lives, and when it was starred. */
 export interface StarredMessageItem { id: string; conversationId: string; conversationTitle?: string; senderId: string; senderDisplayName?: string; type: MessageType; content?: string; createdAt: Date; starredAt: Date; }
 /** One emoji group on a message: the emoji, how many users reacted, and who. */
@@ -112,7 +114,18 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     // mediaId on send and resolves mediaUrl on enrichment. The real
     // module always wires it via MediaModule.
     @Optional() private readonly media?: MediaService,
+    // @AI mention handler (AI round, part 1 — optional so older unit
+    // tests and non-AI contexts keep working without it; forwardRef
+    // because AiModule does not depend on MessagesModule, but the
+    // MentionService token lives there). When unwired, @AI mentions
+    // are inert: messages send exactly as before.
+    @Optional() @Inject(forwardRef(() => MentionService)) private readonly mention?: MentionService,
   ) {}
+  /** Cached AI user id for isAiReply enrichment (undefined = not yet
+   * resolved, null = no mention service / no AI user row). Set by the
+   * mention path itself whenever it delivers an AI message, so the
+   * cache can never go stale after the AI user is first created. */
+  private aiUserIdCache: string | null | undefined;
   onModuleInit() {
     // Disappearing-message sweeper: no separate service/process — a
     // lightweight interval inside this backend. unref() so it never
@@ -186,7 +199,118 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     void this.notifyPush(conversationId, message, senderId, recipients).catch((err) =>
       this.logger.warn(`push trigger failed: ${(err as Error).message}`),
     );
+    // @AI mention (AI round, part 1): fire-and-forget AFTER the
+    // user's message is saved and emitted — the reply (or its honest
+    // system note) arrives later via the realtime emitter. It never
+    // delays or fails this send; its own catch is belt and braces.
+    if (type === MessageType.TEXT && content?.trim()) {
+      void this.handleAiMention(conversationId, senderId, content, message, recipients).catch((err) =>
+        this.logger.warn(`@AI mention handling failed: ${(err as Error).message}`),
+      );
+    }
     return message;
+  }
+  /**
+   * @AI mention handling (AI round, part 1).
+   *
+   * Loop prevention is two-fold: (1) AI replies are written through
+   * deliverAssistantMessage (repo.create directly), never through
+   * send(), so they can never re-enter this hook; (2) a message whose
+   * sender IS the AI user is ignored here even if it contains a
+   * mention (belt and braces, e.g. if a future path routes AI
+   * messages through send()).
+   *
+   * Quota / unknown-model / E2EE / provider failures surface as a
+   * short SYSTEM note (MentionRefusalError) instead of a reply, so
+   * the user always learns why there is no answer. Nothing here can
+   * throw out to the caller — handleAiMention's caller also catches.
+   */
+  private async handleAiMention(
+    conversationId: string,
+    senderId: string,
+    content: string,
+    triggerMessage: Message,
+    participantIds: string[],
+  ): Promise<void> {
+    if (!this.mention) return;
+    const parsed = parseAiMention(content);
+    if (!parsed) return;
+    const aiUserId = await this.mention.getAiUserId().catch(() => undefined);
+    if (!aiUserId || senderId === aiUserId) return;
+    this.aiUserIdCache = aiUserId;
+    let reply: string;
+    try {
+      const history = await this.repo.list(conversationId, MENTION_CONTEXT_MESSAGES);
+      reply = await this.mention.generateReply({
+        userId: senderId,
+        conversationId,
+        history,
+        prompt: parsed.prompt,
+        requestedModel: parsed.requestedModel,
+        isE2ee: triggerMessage.isE2eeEncrypted ?? false,
+        aiUserId,
+      });
+    } catch (err) {
+      const note =
+        err instanceof MentionRefusalError
+          ? err.note
+          : 'The AI assistant could not reply right now. Please try again later.';
+      if (!(err instanceof MentionRefusalError)) {
+        this.logger.warn(`@AI reply failed: ${(err as Error).message}`);
+      }
+      await this.deliverAssistantMessage(conversationId, aiUserId, MessageType.SYSTEM, note, participantIds).catch(
+        (deliveryErr) => this.logger.warn(`@AI system note failed: ${(deliveryErr as Error).message}`),
+      );
+      return;
+    }
+    // The reply quotes the triggering message (replyToId), like a
+    // human answering in-thread.
+    await this.deliverAssistantMessage(
+      conversationId,
+      aiUserId,
+      MessageType.TEXT,
+      reply,
+      participantIds,
+      triggerMessage.id,
+    ).catch((err) => this.logger.warn(`@AI reply delivery failed: ${(err as Error).message}`));
+  }
+  /**
+   * Deliver a message from the AI assistant (reply or system note)
+   * without going through send(): no input validation, no block
+   * check (the assistant is not a participant), no mention hook
+   * re-entry. Delivery rows, auto-unarchive, enrichment, realtime
+   * emit and push mirror send()'s tail.
+   */
+  private async deliverAssistantMessage(
+    conversationId: string,
+    senderId: string,
+    type: MessageType,
+    content: string,
+    participantIds: string[],
+    replyToId?: string,
+  ): Promise<Message> {
+    this.aiUserIdCache = senderId;
+    const created = await this.repo.create({ conversationId, senderId, type, content, replyToId });
+    const recipients = (participantIds ?? []).filter((id) => id !== senderId);
+    if (recipients.length > 0) await this.deliveries.recordSent(created.id, recipients);
+    if (recipients.length > 0) {
+      await this.convs?.clearArchivedForConversationExcept(conversationId, senderId).catch((err) =>
+        this.logger.warn(`auto-unarchive failed: ${(err as Error).message}`),
+      );
+    }
+    const message = await this.enrich(created, senderId);
+    this.realtime?.emitMessage(conversationId, message);
+    void this.notifyPush(conversationId, message, senderId, recipients).catch((err) =>
+      this.logger.warn(`push trigger failed: ${(err as Error).message}`),
+    );
+    return message;
+  }
+  /** Resolve (and cache) the AI user id for isAiReply enrichment. */
+  private async resolveAiUserId(): Promise<string | undefined> {
+    if (this.aiUserIdCache !== undefined) return this.aiUserIdCache ?? undefined;
+    const id = await this.mention?.findAiUserId().catch(() => undefined);
+    this.aiUserIdCache = id ?? null;
+    return id;
   }
   /**
    * Resolve the sender's display name + conversation type, then hand
@@ -426,10 +550,14 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     }
     const quoteCache = new Map<string, Message | undefined>();
     const mediaUrls = await this.resolveMediaUrls(messages);
+    // AI badge flag: one cached lookup per enrichment batch (the AI
+    // user id resolves once per process; the mention path sets the
+    // cache when it delivers, so it never goes stale).
+    const aiUserId = await this.resolveAiUserId();
     const out: Message[] = [];
     for (const m of messages) {
       const groups = reactionsById.get(m.id) ?? [];
-      out.push({ ...m, mediaUrl: mediaUrls.get(m.id), reactions: this.toViews(groups, viewerId), replyTo: await this.resolveReplyTo(m, quoteCache), starredByMe: starsById.get(m.id) ?? false });
+      out.push({ ...m, mediaUrl: mediaUrls.get(m.id), reactions: this.toViews(groups, viewerId), replyTo: await this.resolveReplyTo(m, quoteCache), starredByMe: starsById.get(m.id) ?? false, isAiReply: aiUserId !== undefined && m.senderId === aiUserId });
     }
     return out;
   }

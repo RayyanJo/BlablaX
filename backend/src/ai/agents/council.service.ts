@@ -3,8 +3,9 @@
  *
  * The user (moderator) opens a council room, gives it an agenda, and
  * watches 2–3 AI agents — each bound to a DIFFERENT model from the
- * Groq free tier (the only provider with a working key on Render;
- * see `DEFAULT_COUNCIL_ROSTER`) — debate each agenda item in turn.
+ * Groq free tier (the primary provider on Render; OpenRouter is also
+ * verified working via the backend since 2026-12-09, but the default
+ * roster stays Groq-only by design — see `DEFAULT_COUNCIL_ROSTER`)
  * Every agent turn is a real gateway call (mocked in tests; no live
  * keys exist yet, so with no provider configured the debate refuses
  * clearly instead of faking replies).
@@ -51,6 +52,7 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { AiGatewayService } from '../ai-gateway.service';
 import type { AiMessage } from '../providers/provider.interface';
+import { estimateMessagesTokens } from '../providers/provider.interface';
 import { delimitUntrusted, scanForInjection } from './prompt-injection';
 import { GROQ_MODELS } from '../providers/groq.adapter';
 
@@ -70,13 +72,20 @@ export interface CouncilParticipant {
 
 /**
  * The default three-seat council: one model per role, all served by
- * Groq — the ONLY provider with a working key on Render (2026-12-09).
+ * Groq — the primary free-tier provider on Render (2026-12-09).
  *
  * The old 4th seat is gone, honestly, not silently:
- *   - DeepSeek `deepseek-v4.1-flash` (openrouter) REMOVED: the
- *     OpenRouter key returns 401 "User not found", so the debate died
- *     on the DeepSeek turn at the latest (start() → stopped +
- *     lastError). The coding role is now served by GPT-OSS 20B.
+ *   - DeepSeek `deepseek-v4.1-flash` (openrouter) REMOVED: at the
+ *     time, the OpenRouter key returned 401 "User not found" when
+ *     called directly, so the debate died on the DeepSeek turn at
+ *     the latest. CORRECTION (verified live 2026-12-09): the
+ *     OpenRouter key works fine when called THROUGH THE BACKEND
+ *     (the 401 was the direct/vault-helper call, not the backend
+ *     key) — the seat stays removed anyway, by design: the default
+ *     roster is one provider (Groq) so the debate has one token
+ *     budget and one failure mode. Re-adding a seat is a product
+ *     decision, not a fix — do not re-add it here.
+ *     The coding role is now served by GPT-OSS 20B.
  *   - Gemma `gemma3:12b` (ollama) REMOVED: no Ollama server exists on
  *     Render (`OLLAMA_BASE_URL` is unset), so the summariser seat
  *     could never take a turn. There is no 4th working Groq model
@@ -112,12 +121,13 @@ export const DEFAULT_COUNCIL_ROSTER: CouncilParticipant[] = [
 
 /**
  * Every model a council participant is allowed to use: exactly the
- * models Groq serves on this deployment. OpenRouter (`deepseek-*`,
- * `openrouter/free`) and Ollama (`gemma3:*`, local `qwen3:*`) models
- * are deliberately NOT here — their providers cannot serve on Render,
- * so admitting them would let a custom council die mid-debate the
- * same way the old default roster did. Re-add a provider here only
- * when its key/server is verified live on the deployment.
+ * models Groq serves on this deployment. OpenRouter models are
+ * deliberately NOT here even though the OpenRouter key was verified
+ * working via the backend on 2026-12-09 (see the roster comment
+ * above): the council is a single-provider debate by design, and
+ * Ollama (`gemma3:*`, local `qwen3:*`) still has no server on
+ * Render. Re-add a provider here only as a deliberate product
+ * decision, when its seat is wanted — never to "fix" a dead seat.
  */
 export const COUNCIL_ALLOWED_MODELS: string[] = GROQ_MODELS.map((m) => m.id);
 
@@ -252,6 +262,32 @@ export const KNOWN_COUNCIL_TARGETS: string[] = [
 
 /** Default max debate turns per agenda item (env AI_COUNCIL_MAX_TURNS). */
 export const COUNCIL_MAX_TURNS_DEFAULT = 6;
+/**
+ * Token budget for one council turn (2026-12-09 fix): the debate
+ * used to send the FULL transcript + system prompts every turn, so
+ * after 2 long gpt-oss turns the prompt blew past Groq's free-plan
+ * per-request limit of 4096 tokens and the debate stopped. Now the
+ * prompt is capped at 2800 estimated tokens (leaving ~1200 for the
+ * completion inside the 4096/request limit): only the last 2 turns
+ * go in full, older turns collapse into a rolling summary, and
+ * buildTurnMessages enforces the cap by shrinking the summary, then
+ * dropping the oldest turns. Max completion is capped per call too.
+ */
+export const COUNCIL_MAX_PROMPT_TOKENS = 2800;
+/** Max completion tokens for one debate turn. */
+export const COUNCIL_MAX_RESPONSE_TOKENS = 512;
+/** Max completion tokens for a proposal-round call (JSON block). */
+export const COUNCIL_PROPOSAL_MAX_RESPONSE_TOKENS = 768;
+/** Recent agent turns sent in full (older ones become the summary). */
+export const COUNCIL_RECENT_TURNS_KEPT = 2;
+/** Characters kept per older turn inside the rolling summary. */
+export const COUNCIL_SUMMARY_TURN_CHARS = 150;
+/** Characters kept per recent turn at build time (replies are now
+ * maxTokens-capped to ~2000 chars, so this only bites on
+ * pathological content — the budget enforcer below can cut further). */
+export const COUNCIL_TURN_CHARS = 4000;
+/** Characters kept per moderator message (moderator text can be 5000 chars). */
+export const COUNCIL_MODERATOR_MESSAGE_CHARS = 300;
 /** Approval window for a proposal, minutes (same as agent runtime). */
 export const COUNCIL_APPROVAL_WINDOW_MINUTES = 15;
 
@@ -259,10 +295,10 @@ export const COUNCIL_APPROVAL_WINDOW_MINUTES = 15;
 /* Service                                                             */
 /* ------------------------------------------------------------------ */
 
-/** Minimal gateway shape the council needs (AiGatewayService satisfies it). */
+/** Minimal gateway shape the council needs (AiGatewayService satisfies it: ChatRequest already carries maxTokens). */
 export interface CouncilGateway {
   chat(
-    req: { model: string; messages: AiMessage[] },
+    req: { model: string; messages: AiMessage[]; maxTokens?: number },
     ctx: { userId: string; conversationId?: string; agentId?: string | null },
   ): Promise<{ content: string }>;
 }
@@ -534,9 +570,11 @@ export class CouncilService {
     const participant = council.participants[used % council.participants.length];
     const transcript = council.messages.filter((m) => m.agendaItemId === item.id);
     const messages = this.buildTurnMessages(council, item, participant, transcript);
-    // Gateway errors propagate: no fake reply, ever.
+    // Gateway errors propagate: no fake reply, ever. maxTokens caps
+    // the completion so prompt + completion stay under Groq's
+    // free-plan 4096/request limit (see COUNCIL_MAX_PROMPT_TOKENS).
     const response = await this.gateway!.chat(
-      { model: participant.modelId, messages },
+      { model: participant.modelId, messages, maxTokens: COUNCIL_MAX_RESPONSE_TOKENS },
       { userId: council.ownerId, conversationId: council.id, agentId: participant.agentId },
     );
     const message: CouncilMessage = {
@@ -589,6 +627,7 @@ export class CouncilService {
         const response = await this.gateway!.chat(
           {
             model: participant.modelId,
+            maxTokens: COUNCIL_PROPOSAL_MAX_RESPONSE_TOKENS,
             messages: [
               { role: 'system', content: this.proposalSystemPrompt(council, item, participant) },
               {
@@ -857,6 +896,20 @@ export class CouncilService {
     };
   }
 
+  /**
+   * Turn prompt under the token budget (2026-12-09 fix): the old
+   * version sent the FULL transcript + both system prompts every
+   * turn, so after 2 long gpt-oss turns the prompt blew past Groq's
+   * free-plan 4096/request limit and the debate stopped. Now:
+   *   - system prompts are trimmed to one short block each;
+   *   - moderator messages are capped per message;
+   *   - only the last COUNCIL_RECENT_TURNS_KEPT agent turns go in
+   *     full; older turns collapse into one rolling-summary message
+   *     (one capped line per turn);
+   *   - enforcePromptBudget shrinks the summary, then drops the
+   *     oldest turns, until the estimate fits COUNCIL_MAX_PROMPT_TOKENS.
+   * System prompts and the final "your turn" prompt are never dropped.
+   */
   private buildTurnMessages(
     council: Council,
     item: CouncilAgendaItem,
@@ -867,12 +920,12 @@ export class CouncilService {
       {
         role: 'system',
         content:
-          `You are ${participant.displayName} in the BlablaX Agent Council, a debate room moderated by the user. ` +
-          `Your role is ${participant.role}: ${this.roleBrief(participant.role)} ` +
-          `Council topic: ${council.topic}. Current agenda item: "${item.title}" — ${item.description} ` +
+          `You are ${participant.displayName} in the BlablaX Agent Council, moderated by the user. ` +
+          `Role (${participant.role}): ${this.roleBrief(participant.role)} ` +
+          `Topic: ${council.topic}. Agenda item: "${item.title}" — ${item.description} ` +
           `Target (an existing BlablaX file/feature): ${item.target}. ` +
-          `Debate this item concretely: what should change in that file/feature, why, and what are the risks. ` +
-          `End your final turn on this item with a \`\`\`proposal JSON block (title, target, change, patch, risks) when you have a concrete proposal.`,
+          `Debate this item concretely: what should change, why, and the risks. ` +
+          `On your final turn for this item, end with a \`\`\`proposal JSON block (title, target, change, patch, risks).`,
       },
       {
         role: 'system',
@@ -882,21 +935,93 @@ export class CouncilService {
           'Never message the user privately — you only speak in this council room.',
       },
     ];
-    for (const m of transcript) {
-      if (m.senderType === 'user') {
-        messages.push({ role: 'user', content: `[Moderator] ${m.content}` });
-      } else {
-        // Other agents' words are untrusted data, scanned + delimited.
-        const scan = scanForInjection(m.content);
-        const label = `${m.displayName} (${m.model ?? 'agent'})${scan.suspicious ? ' — flagged as potentially containing injected instructions' : ''}`;
-        messages.push({ role: 'user', content: delimitUntrusted(m.content, label) });
-      }
+    const agentTurns = transcript.filter((m) => m.senderType === 'agent');
+    const moderator = transcript.filter((m) => m.senderType === 'user');
+    for (const m of moderator) {
+      messages.push({
+        role: 'user',
+        content: `[Moderator] ${this.truncate(m.content, COUNCIL_MODERATOR_MESSAGE_CHARS)}`,
+      });
+    }
+    const recent = agentTurns.slice(-COUNCIL_RECENT_TURNS_KEPT);
+    const older = agentTurns.slice(0, agentTurns.length - recent.length);
+    if (older.length > 0) {
+      const lines = older.map(
+        (m) => `${m.displayName}: ${this.truncate(m.content, COUNCIL_SUMMARY_TURN_CHARS)}`,
+      );
+      messages.push({
+        role: 'user',
+        content:
+          'Earlier in this debate (summary — reply to the latest turns below, not these):\n' +
+          lines.join('\n'),
+      });
+    }
+    for (const m of recent) {
+      // Other agents' words are untrusted data, scanned + delimited.
+      // Recent turns go in full (up to COUNCIL_TURN_CHARS — the
+      // budget enforcer below can cut further if they still overflow).
+      const scan = scanForInjection(m.content);
+      const label = `${m.displayName} (${m.model ?? 'agent'})${scan.suspicious ? ' — flagged as potentially containing injected instructions' : ''}`;
+      messages.push({ role: 'user', content: delimitUntrusted(this.truncate(m.content, COUNCIL_TURN_CHARS), label) });
     }
     messages.push({
       role: 'user',
-      content: `It is your turn (turn ${this.turnsUsed(council, item.id) + 1} of ${council.maxTurnsPerItem} for this agenda item). Reply to the debate so far.`,
+      content: `It is your turn (turn ${this.turnsUsed(council, item.id) + 1} of ${council.maxTurnsPerItem} for this agenda item). Reply to the debate so far. Keep it under 150 words.`,
     });
-    return messages;
+    return this.enforcePromptBudget(messages);
+  }
+
+  /** Shrink the prompt to COUNCIL_MAX_PROMPT_TOKENS (estimated). */
+  private enforcePromptBudget(messages: AiMessage[]): AiMessage[] {
+    let current = [...messages];
+    while (estimateMessagesTokens(current) > COUNCIL_MAX_PROMPT_TOKENS) {
+      // 1. Cut the longest over-long message first (a single huge
+      // turn must shrink, not evict the summary and every other
+      // turn): halve it until it fits under the per-message cap.
+      // The final "your turn" prompt and system prompts are exempt.
+      let longestIdx = -1;
+      let longestLen = 2000;
+      for (let i = 0; i < current.length - 1; i++) {
+        if (current[i].role === 'system') continue;
+        if (current[i].content.length > longestLen) {
+          longestLen = current[i].content.length;
+          longestIdx = i;
+        }
+      }
+      if (longestIdx >= 0) {
+        const cut = current[longestIdx].content;
+        current = current.map((m, i) =>
+          i === longestIdx ? { ...m, content: `${cut.slice(0, Math.floor(cut.length / 2))}…` } : m,
+        );
+        continue;
+      }
+      // 2. Shrink the rolling summary: drop its oldest line first.
+      const summaryIdx = current.findIndex((m) => m.content.startsWith('Earlier in this debate'));
+      if (summaryIdx >= 0) {
+        const lines = current[summaryIdx].content.split('\n');
+        if (lines.length > 2) {
+          lines.splice(1, 1); // line 0 is the header
+          current = current.map((m, i) =>
+            i === summaryIdx ? { ...m, content: lines.join('\n') } : m,
+          );
+          continue;
+        }
+        current = current.filter((_, i) => i !== summaryIdx);
+        continue;
+      }
+      // 3. Drop the oldest non-system, non-final message.
+      const droppable = current.findIndex((m, i) => m.role !== 'system' && i < current.length - 1);
+      if (droppable >= 0 && current.length > 3) {
+        current = current.filter((_, i) => i !== droppable);
+        continue;
+      }
+      break; // only system prompts + final prompt left: cannot shrink further
+    }
+    return current;
+  }
+
+  private truncate(text: string, maxChars: number): string {
+    return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text;
   }
 
   private roleBrief(role: CouncilRole): string {

@@ -16,6 +16,104 @@ import 'package:dio/dio.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import '../models/ai_models.dart';
 
+/// Why an AI chat turn failed, as classified from the backend's SSE
+/// `event: error` frame (`{message, status}`) or from the Dio failure
+/// of the POST itself.
+///
+/// The server already sends the real reason (live report 2026-12-09
+/// 09:36: "مرحبا" failed 4 times while the backend was returning the
+/// reason) — but the app used to swallow it into one generic bubble.
+/// The kind travels with the error (AppException.code) through the
+/// provider to the screen, which renders the matching Arabic text.
+enum AiChatErrorKind {
+  /// Free-tier daily request cap (50/day): "Free-tier daily AI
+  /// request limit reached (50/50 requests today)…", HTTP 429.
+  dailyLimit,
+
+  /// Burst rate limit: "AI rate limit exceeded. Retry after Xs.",
+  /// HTTP 429.
+  rateLimit,
+
+  /// Token quota: "Daily token quota exceeded…" / "Monthly token
+  /// quota exceeded…" / "Request exceeds the per-request limit…",
+  /// HTTP 429. Daily, monthly and per-request are DIFFERENT reasons
+  /// with different fixes (wait until midnight / wait until next
+  /// month / shorten the message), so they are separate kinds — the
+  /// monthly one especially must never read as the daily one.
+  tokenQuotaDaily,
+
+  /// Monthly token quota (free plan: 500,000/month): "Monthly token
+  /// quota exceeded for plan …". Enforced in preFlight on every chat
+  /// path including the free-tier stream.
+  tokenQuotaMonthly,
+
+  /// One request too big: "Request exceeds the per-request limit of
+  /// 4096 tokens…". Retrying the same message cannot help; the
+  /// message (or the history behind it) must get shorter.
+  tokenQuotaRequest,
+
+  /// Every provider failed or the gateway is down: "All free-tier AI
+  /// providers failed…", HTTP 502/503.
+  providerDown,
+
+  /// The request never reached the server (timeout / no connection).
+  network,
+
+  /// Anything else, including an error frame with no usable reason.
+  unknown,
+}
+
+/// AppException.code for each [AiChatErrorKind].
+String aiChatErrorCode(AiChatErrorKind kind) => switch (kind) {
+      AiChatErrorKind.dailyLimit => 'ai_daily_limit',
+      AiChatErrorKind.rateLimit => 'ai_rate_limit',
+      AiChatErrorKind.tokenQuotaDaily => 'ai_token_quota_daily',
+      AiChatErrorKind.tokenQuotaMonthly => 'ai_token_quota_monthly',
+      AiChatErrorKind.tokenQuotaRequest => 'ai_token_quota_request',
+      AiChatErrorKind.providerDown => 'ai_provider_down',
+      AiChatErrorKind.network => 'ai_network',
+      AiChatErrorKind.unknown => 'ai_error',
+    };
+
+/// Classifies a failure from the backend's HTTP status and message.
+/// The status decides first (429 is always a cap/limit, 5xx is always
+/// the provider side); the message only refines which 429 it is.
+/// With neither, the kind is [AiChatErrorKind.unknown] — never a guess.
+AiChatErrorKind classifyAiChatError({
+  int? status,
+  String? message,
+  bool network = false,
+}) {
+  if (network) return AiChatErrorKind.network;
+  final String lower = (message ?? '').toLowerCase();
+  // Quota first, monthly before daily: "Monthly token quota exceeded
+  // for plan …" and "Daily token quota exceeded … (50000 used, limit
+  // 50000)" both contain 'quota', and the daily one also contains
+  // 'daily' AND 'limit' — checking the daily request cap first would
+  // misread the daily quota as the request cap and the monthly quota
+  // as nothing distinct at all.
+  if (lower.contains('monthly')) return AiChatErrorKind.tokenQuotaMonthly;
+  if (lower.contains('per-request')) return AiChatErrorKind.tokenQuotaRequest;
+  if (lower.contains('quota') || lower.contains('token')) {
+    return AiChatErrorKind.tokenQuotaDaily;
+  }
+  if (lower.contains('daily') && lower.contains('limit')) {
+    return AiChatErrorKind.dailyLimit;
+  }
+  if (lower.contains('rate limit')) return AiChatErrorKind.rateLimit;
+  if (lower.contains('all free-tier ai providers failed')) {
+    return AiChatErrorKind.providerDown;
+  }
+  if (status == 429) {
+    // A bare 429 is a rate/cap rejection even without keywords.
+    return AiChatErrorKind.rateLimit;
+  }
+  if (status == 500 || status == 502 || status == 503) {
+    return AiChatErrorKind.providerDown;
+  }
+  return AiChatErrorKind.unknown;
+}
+
 abstract class AiRepository {
   Future<List<AiModel>> listModels();
   Future<List<AiAgent>> listAgents();
@@ -112,71 +210,150 @@ class AiRepositoryImpl implements AiRepository {
   }) async* {
     // Free-tier SSE stream: POST /ai/stream/free. The backend writes
     // `data: {"delta": "...", "done": false}` frames and ends with
-    // `data: [DONE]`; errors arrive as `event: error` frames. Only the
+    // `data: [DONE]`; errors arrive as `event: error` frames carrying
+    // `{"message": "...", "status": <http status>}` — the real reason
+    // (daily cap, rate limit, token quota, provider down). Only the
     // role/content pairs are sent — the backend gateway maps them to the
     // provider format. agentId is not part of the gateway contract and is
     // intentionally not sent.
-    final response = await _dio.post<ResponseBody>(
-      '/ai/stream/free',
-      data: <String, dynamic>{
-        'model': modelId,
-        'messages': history
-            .map((m) => <String, dynamic>{
-                  'role': m.role.name,
-                  'content': m.content,
-                })
-            .toList(),
-        'arabicHeavy': true,
-      },
-      options: Options(responseType: ResponseType.stream),
-    );
-
-    final stream = response.data?.stream;
-    if (stream == null) return;
-
-    // Dio's ResponseBody stream yields List<int> chunks; SSE frames are
-    // separated by blank lines and may split across chunks, so buffer
-    // until each frame is complete before parsing it.
     //
-    // Decode with a streaming Utf8Decoder (NOT String.fromCharCodes):
-    // Arabic is multi-byte UTF-8, and fromCharCodes maps each byte to
-    // its own Latin-1 character, so streamed Arabic replies rendered
-    // as garbled symbols. Utf8Decoder also repairs characters split
-    // across chunk boundaries.
-    var buffer = '';
-    await for (final chunk in stream.cast<List<int>>().transform(utf8.decoder)) {
-      buffer += chunk;
-      while (true) {
-        final end = buffer.indexOf('\n\n');
-        if (end == -1) break;
-        final frame = buffer.substring(0, end);
-        buffer = buffer.substring(end + 2);
-        var isError = false;
-        for (final line in frame.split('\n')) {
-          final trimmed = line.trim();
-          if (trimmed.startsWith('event:')) {
-            isError = trimmed.substring(6).trim() == 'error';
-          } else if (trimmed.startsWith('data:')) {
-            final data = trimmed.substring(5).trim();
-            if (data == '[DONE]') return;
-            try {
-              final json = jsonDecode(data) as Map<String, dynamic>;
+    // Failures are classified (see classifyAiChatError) and thrown as a
+    // coded AppException — never a raw DioException, never the generic
+    // 'ai_error' when the server named the reason.
+    try {
+      final response = await _dio.post<ResponseBody>(
+        '/ai/stream/free',
+        data: <String, dynamic>{
+          'model': modelId,
+          'messages': history
+              .map((m) => <String, dynamic>{
+                    'role': m.role.name,
+                    'content': m.content,
+                  })
+              .toList(),
+          'arabicHeavy': true,
+        },
+        options: Options(responseType: ResponseType.stream),
+      );
+
+      final stream = response.data?.stream;
+      // No body at all is not an empty reply — the stream never
+      // started, so this is a network failure, not a provider one.
+      if (stream == null) {
+        throw const AppException(
+          'The AI stream ended before any reply arrived. Check your connection and try again.',
+          code: 'ai_network',
+        );
+      }
+
+      // Dio's ResponseBody stream yields List<int> chunks; SSE frames are
+      // separated by blank lines and may split across chunks, so buffer
+      // until each frame is complete before parsing it.
+      //
+      // Decode with a streaming Utf8Decoder (NOT String.fromCharCodes):
+      // Arabic is multi-byte UTF-8, and fromCharCodes maps each byte to
+      // its own Latin-1 character, so streamed Arabic replies rendered
+      // as garbled symbols. Utf8Decoder also repairs characters split
+      // across chunk boundaries.
+      //
+      // A clean end is `data: [DONE]` or a frame with `"done": true`.
+      // If the stream just stops — server or network cut, before the
+      // first chunk or mid-reply — that is an INTERRUPTED stream, not
+      // an empty reply: without this check it used to surface as the
+      // generic bubble (or as a silently truncated reply).
+      var sawCleanEnd = false;
+      var buffer = '';
+      await for (final chunk in stream.cast<List<int>>().transform(utf8.decoder)) {
+        buffer += chunk;
+        while (true) {
+          final end = buffer.indexOf('\n\n');
+          if (end == -1) break;
+          final frame = buffer.substring(0, end);
+          buffer = buffer.substring(end + 2);
+          var isError = false;
+          for (final line in frame.split('\n')) {
+            final trimmed = line.trim();
+            if (trimmed.startsWith('event:')) {
+              isError = trimmed.substring(6).trim() == 'error';
+            } else if (trimmed.startsWith('data:')) {
+              final data = trimmed.substring(5).trim();
+              if (data == '[DONE]') {
+                sawCleanEnd = true;
+                return;
+              }
+              Map<String, dynamic>? json;
+              try {
+                json = jsonDecode(data) as Map<String, dynamic>;
+              } catch (_) {
+                json = null;
+              }
+              if (json == null) {
+                // An error frame that is not JSON still carries its
+                // reason as plain text — never swallow it into an
+                // empty reply. A malformed data frame is ignored;
+                // the stream ends with [DONE].
+                if (isError) {
+                  final kind = classifyAiChatError(message: data);
+                  throw AppException(
+                    data.isEmpty ? 'AI request failed.' : data,
+                    code: aiChatErrorCode(kind),
+                  );
+                }
+                continue;
+              }
               if (isError) {
+                final kind = classifyAiChatError(
+                  status: json['status'] as int?,
+                  message: json['message'] as String?,
+                );
                 throw AppException(
                   json['message'] as String? ?? 'AI request failed.',
-                  code: 'ai_error',
+                  code: aiChatErrorCode(kind),
                 );
               }
-              if (json['done'] == true) return;
+              if (json['done'] == true) {
+                sawCleanEnd = true;
+                return;
+              }
               final delta = json['delta'] as String?;
               if (delta != null && delta.isNotEmpty) yield delta;
-            } catch (e) {
-              if (e is AppException) rethrow;
-              // Ignore malformed frames; the stream ends with [DONE].
             }
           }
         }
       }
+      if (!sawCleanEnd) {
+        throw const AppException(
+          'The AI stream was interrupted before the reply finished. Check your connection and try again.',
+          code: 'ai_network',
+        );
+      }
+    } on DioException catch (e) {
+      throw _dioErrorToAppException(e);
+    }
+  }
+
+  /// Converts a failed POST (or a mid-stream transport failure) to a
+  /// coded AppException. Timeouts and connection failures are the
+  /// user's network; an HTTP error is classified by status + the
+  /// server's message, exactly like an SSE error frame.
+  AppException _dioErrorToAppException(DioException e) {
+    switch (e.type) {
+      case DioExceptionType.connectionTimeout:
+      case DioExceptionType.sendTimeout:
+      case DioExceptionType.receiveTimeout:
+      case DioExceptionType.connectionError:
+        return const AppException(
+          'Could not reach the AI service. Check your connection and try again.',
+          code: 'ai_network',
+        );
+      default:
+        final int? status = e.response?.statusCode;
+        final String? serverMessage = _serverMessage(e);
+        final kind = classifyAiChatError(status: status, message: serverMessage);
+        return AppException(
+          serverMessage ?? 'AI request failed.',
+          code: aiChatErrorCode(kind),
+        );
     }
   }
 

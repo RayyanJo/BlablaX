@@ -21,6 +21,7 @@ import {
   ImageQuotaExceededError,
   InMemoryImageGenerationStore,
   IMAGE_GENERATION_DAILY_LIMIT,
+  retryDelayFromErrorBody,
 } from './image-generation.service';
 import type { MediaService, MediaAsset } from '../media/media.service';
 
@@ -100,17 +101,99 @@ describe('ImageGenerationService', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('returns an honest provider error on Pollinations 503 and consumes no quota', async () => {
+  it('retries once on Pollinations 503, then returns the honest error and consumes no quota', async () => {
+    jest.useFakeTimers();
+    try {
+      fetchSpy.mockResolvedValue(
+        new Response(JSON.stringify({ status: 503, error: { message: 'The Classic API is at its limit right now. Retry after 10s' } }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+      const promise = service.generate('user-1', 'a cat', undefined);
+      // Attach the handler BEFORE advancing timers: the rejection
+      // happens while the retry delay elapses, and a rejection with
+      // no handler attached yet fails the test as "unhandled" even
+      // when it is caught afterwards.
+      let caught: unknown;
+      const handled = promise.then(
+        () => undefined,
+        (err: unknown) => {
+          caught = err;
+        },
+      );
+      // The retry waits out the provider's "Retry after 10s" delay.
+      await jest.advanceTimersByTimeAsync(10_000);
+      await handled;
+      expect(caught).toBeInstanceOf(ImageProviderError);
+      expect((caught as Error).message).toMatch(/temporarily unavailable \(provider returned 503\)/);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(media.storeBytes).not.toHaveBeenCalled();
+      expect(await service.countToday('user-1')).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('retries once on 503 and succeeds when the provider recovers', async () => {
+    jest.useFakeTimers();
+    try {
+      fetchSpy
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ status: 503, error: { message: 'The Classic API is at its limit right now. Retry after 10s' } }), {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
+        .mockResolvedValueOnce(jpegResponse());
+      const promise = service.generate('user-1', 'a cat', undefined);
+      await jest.advanceTimersByTimeAsync(10_000);
+      const out = await promise;
+      expect(out).toEqual({ mediaId: 'media-123', mediaUrl: 'https://b2.example/presigned.jpg?x=1' });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(await service.countToday('user-1')).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('caps a long "Retry after" at 10s (402 with "Retry after 41s")', async () => {
+    jest.useFakeTimers();
+    try {
+      fetchSpy
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ status: 402, error: { message: 'Free limit reached: 1 image every 45 seconds per IP. Retry after 41s' } }), {
+            status: 402,
+            headers: { 'content-type': 'application/json' },
+          }),
+        )
+        .mockResolvedValueOnce(jpegResponse());
+      const promise = service.generate('user-1', 'a cat', undefined);
+      // Only 10 s pass before the retry — a 41 s wait would push the
+      // user past the client's 70 s receive timeout.
+      await jest.advanceTimersByTimeAsync(10_000);
+      const out = await promise;
+      expect(out.mediaId).toBe('media-123');
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not retry a non-image 200 body', async () => {
     fetchSpy.mockResolvedValue(
-      new Response(JSON.stringify({ status: 503, error: { message: 'The Classic API is at its limit right now. Retry after 10s' } }), {
-        status: 503,
-        headers: { 'content-type': 'application/json' },
-      }),
+      new Response('not an image', { status: 200, headers: { 'content-type': 'text/html' } }),
     );
     await expect(service.generate('user-1', 'a cat', undefined)).rejects.toBeInstanceOf(ImageProviderError);
-    await expect(service.generate('user-1', 'a cat', undefined)).rejects.toThrow(/temporarily unavailable \(provider returned 503\)/);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(media.storeBytes).not.toHaveBeenCalled();
-    expect(await service.countToday('user-1')).toBe(0);
+  });
+
+  it('parses the provider retry delay from the error body', () => {
+    expect(retryDelayFromErrorBody('Retry after 3s')).toBe(3000);
+    expect(retryDelayFromErrorBody('The Classic API is at its limit right now. Retry after 10s')).toBe(10_000);
+    expect(retryDelayFromErrorBody('Retry after 41s')).toBe(10_000);
+    expect(retryDelayFromErrorBody('something else entirely')).toBe(10_000);
   });
 
   it('returns an honest provider error on timeout', async () => {

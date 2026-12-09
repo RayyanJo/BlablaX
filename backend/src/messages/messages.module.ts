@@ -15,5 +15,9 @@ import { RealtimeModule } from '../realtime/realtime.module';
 // forwardRef: RealtimeModule imports MessagesModule (the gateway drains
 // the offline queue through MessagesService), so the two modules depend
 // on each other — forwardRef on both sides resolves it.
-@Module({ imports: [DatabaseModule, ConversationsModule, MediaModule, NotificationsModule, ObservabilityModule, forwardRef(() => RealtimeModule), JwtModule.registerAsync({ inject: [ConfigService], useFactory: (c: ConfigService) => ({ secret: c.get('jwt.accessSecret') }) })], controllers: [MessagesController, StarredController, MessageSearchController], providers: [MessagesService, JwtAuthGuard], exports: [MessagesService] })
+// AiModule is imported for the @AI MentionService only: MessagesService
+// injects it (forwardRef, @Optional) to answer mentions. AiModule does
+// NOT import MessagesModule, so there is no module cycle.
+import { AiModule } from '../ai/ai.module';
+@Module({ imports: [DatabaseModule, ConversationsModule, MediaModule, NotificationsModule, ObservabilityModule, forwardRef(() => RealtimeModule), forwardRef(() => AiModule), JwtModule.registerAsync({ inject: [ConfigService], useFactory: (c: ConfigService) => ({ secret: c.get('jwt.accessSecret') }) })], controllers: [MessagesController, StarredController, MessageSearchController], providers: [MessagesService, JwtAuthGuard], exports: [MessagesService] })
 export class MessagesModule {}

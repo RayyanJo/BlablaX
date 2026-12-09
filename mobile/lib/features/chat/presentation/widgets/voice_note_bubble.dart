@@ -280,6 +280,40 @@ class _VoiceNoteBubbleState extends State<VoiceNoteBubble> {
                       Directionality.of(context),
                   child: Text(transcript.text),
                 ),
+                // Low-confidence transcript (diagnosed 2026-12-09):
+                // Whisper hallucinated on recordings that are mostly
+                // handling rumble instead of speech. The text is still
+                // shown — it is never hidden — but it must not be
+                // presented as what was said: warn, and say what to do
+                // (re-record close to the microphone).
+                if (transcript.lowConfidence)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          size: 16,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            'Unclear recording — this text may be wrong. Try speaking closer to the microphone.',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  color:
+                                      Theme.of(context).colorScheme.error,
+                                ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (transcript.convertedToMsa &&
                     transcript.convertedLabel != null)
                   Padding(

@@ -24,6 +24,7 @@ import '../../../chat/presentation/widgets/conversation_picker.dart';
 import '../../../chat/presentation/widgets/dolphin_widgets.dart';
 
 import '../../data/models/ai_models.dart';
+import '../../data/repositories/ai_repository.dart';
 import '../providers/ai_provider.dart';
 import '../widgets/model_selector.dart';
 
@@ -390,6 +391,29 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
     ref.read(starredVersionProvider.notifier).state++;
   }
 
+  /// Retries a failed AI reply: resends the user message the failed
+  /// bubble answers, via the existing editAndResend path (which
+  /// truncates the failed exchange first, so the retry replaces it
+  /// instead of piling up behind it). The nearest preceding user
+  /// message is the prompt; if none exists there is nothing to resend.
+  Future<void> _retryMessage(
+    List<AiChatMessage> messages,
+    int index,
+    String modelId,
+  ) async {
+    for (int i = index - 1; i >= 0; i--) {
+      if (messages[i].role == AiMessageRole.user) {
+        await ref.read(aiChatProvider.notifier).editAndResend(
+              messageId: messages[i].id,
+              content: messages[i].content,
+              modelId: modelId,
+              agentId: widget.agentId,
+            );
+        return;
+      }
+    }
+  }
+
   /// Deletes one message (user or AI reply alike) and confirms. The
   /// provider removes it from the persisted history too, so it never
   /// comes back after a restart (round 4, item 38b).
@@ -483,11 +507,39 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
                   controller: _scrollController,
                   padding: const EdgeInsets.all(16),
                   itemCount: messages.length,
-                  itemBuilder: (context, index) => _MessageBubble(
-                    message: messages[index],
-                    isStarred: _starredIds.contains(messages[index].id),
-                    onOpenActions: () => _showMessageActions(messages[index]),
-                  ),
+                  itemBuilder: (context, index) {
+                    final AiChatMessage message = messages[index];
+                    // A failed assistant bubble shows WHY it failed
+                    // (live report 2026-12-09 09:36: the generic text
+                    // hid the reason) plus a retry button that resends
+                    // the user message it answers, via editAndResend.
+                    final bool failed =
+                        message.role == AiMessageRole.assistant &&
+                            message.hasError;
+                    final AiChatErrorKind? errorKind = failed
+                        ? ref
+                            .read(aiChatProvider.notifier)
+                            .errorKindFor(message.id)
+                        : null;
+                    return _MessageBubble(
+                      message: message,
+                      isStarred: _starredIds.contains(message.id),
+                      onOpenActions: () => _showMessageActions(message),
+                      errorText: failed
+                          ? aiChatErrorText(
+                              errorKind ?? AiChatErrorKind.unknown,
+                              isArabic: _isArabic,
+                            )
+                          : null,
+                      onRetry: failed && effectiveModelId != null
+                          ? () => _retryMessage(
+                                messages,
+                                index,
+                                effectiveModelId,
+                              )
+                          : null,
+                    );
+                  },
                 );
               },
             ),
@@ -610,6 +662,8 @@ class _MessageBubble extends StatefulWidget {
     required this.message,
     required this.onOpenActions,
     this.isStarred = false,
+    this.errorText,
+    this.onRetry,
   });
 
   final AiChatMessage message;
@@ -621,6 +675,15 @@ class _MessageBubble extends StatefulWidget {
   /// Opens the long-press action menu (Reply / Forward / Edit /
   /// Copy / Delete) — from a long-press or a horizontal swipe.
   final VoidCallback onOpenActions;
+
+  /// The specific failure reason for a failed assistant bubble, in the
+  /// user's language (live report 2026-12-09 09:36: the generic text
+  /// hid it). Null for bubbles that did not fail.
+  final String? errorText;
+
+  /// Resends the user message this failed bubble answers (via
+  /// editAndResend). Null when there is nothing to retry.
+  final VoidCallback? onRetry;
 
   @override
   State<_MessageBubble> createState() => _MessageBubbleState();
@@ -641,11 +704,15 @@ class _MessageBubbleState extends State<_MessageBubble> {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
     // Exactly what is shown on screen: the user's own text as typed,
     // an assistant reply without its Markdown markers. Copying copies
-    // this text, never the raw Markdown.
+    // this text, never the raw Markdown. A failed bubble shows the
+    // specific reason the provider kept (daily limit, rate limit,
+    // provider down, network, …) — the generic text below is only the
+    // fallback when no reason survived (e.g. after a restart).
     final String displayText = message.hasError
-        ? (Localizations.localeOf(context).languageCode == 'ar'
-            ? 'تعذّر تحميل رد الذكاء الاصطناعي — تحقق من الاتصال وحاول مجدداً.'
-            : 'Something went wrong. The AI reply could not be loaded — please try again.')
+        ? (widget.errorText ??
+            (Localizations.localeOf(context).languageCode == 'ar'
+                ? 'تعذّر تحميل رد الذكاء الاصطناعي — تحقق من الاتصال وحاول مجدداً.'
+                : 'Something went wrong. The AI reply could not be loaded — please try again.'))
         : (message.isStreaming && message.content.isEmpty
             ? 'Thinking…'
             : isUser
@@ -784,6 +851,25 @@ class _MessageBubbleState extends State<_MessageBubble> {
               ),
             ),
           ),
+          // Retry for a failed AI reply (live report 2026-12-09
+          // 09:36): resends the user message this bubble answers,
+          // via the existing editAndResend path.
+          if (message.hasError && widget.onRetry != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: TextButton.icon(
+                onPressed: widget.onRetry,
+                icon: const Icon(Icons.refresh, size: 18),
+                label: Text(
+                  Localizations.localeOf(context).languageCode == 'ar'
+                      ? 'إعادة المحاولة'
+                      : 'Try again',
+                ),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ),
           if (!isUser && !message.hasError)
             IconButton(
               icon: const Icon(Icons.copy_outlined, size: 18),

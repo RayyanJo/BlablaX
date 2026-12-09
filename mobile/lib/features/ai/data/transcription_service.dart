@@ -19,6 +19,7 @@ class TranscriptionResult {
     required this.requestedLocale,
     this.detectedLanguage,
     required this.model,
+    this.lowConfidence = false,
   });
 
   factory TranscriptionResult.fromJson(Map<String, dynamic> json) {
@@ -30,6 +31,7 @@ class TranscriptionResult {
       requestedLocale: (json['requestedLocale'] as String?) ?? '',
       detectedLanguage: json['detectedLanguage'] as String?,
       model: (json['model'] as String?) ?? '',
+      lowConfidence: (json['lowConfidence'] as bool?) ?? false,
     );
   }
 
@@ -49,6 +51,11 @@ class TranscriptionResult {
   final String requestedLocale;
   final String? detectedLanguage;
   final String model;
+
+  /// True when Whisper's own confidence says the transcript is
+  /// unreliable (hallucination on rumble / non-speech, diagnosed
+  /// 2026-12-09). The text is still shown, but with a warning.
+  final bool lowConfidence;
 }
 
 /// Client for POST /ai/transcribe (multipart audio upload).
@@ -58,10 +65,24 @@ class TranscriptionResult {
 /// to Groq Whisper and returns the transcript. Nothing is faked: a
 /// missing server key surfaces as a [ServerException] with the backend's
 /// clear message.
+///
+/// [audioPath] is usually a local file — but for a voice note that was
+/// synced from the server, `Message.mediaUrl` is a remote presigned
+/// URL, not a file. Passing such a URL to `MultipartFile.fromFile`
+/// used to throw (no local file exists at that path), so transcribing
+/// any received voice note always failed. Remote URLs are therefore
+/// downloaded first and uploaded from bytes; only a genuinely local
+/// path goes through `fromFile`.
 class TranscriptionService {
-  TranscriptionService({ApiClient? api}) : _api = api ?? ApiClient();
+  TranscriptionService({ApiClient? api, Dio? downloadDio})
+      : _api = api ?? ApiClient(),
+        _downloadDio = downloadDio;
 
   final ApiClient _api;
+
+  /// Bare Dio for downloading remote audio (overridden in tests).
+  /// Deliberately NOT the API client's Dio — see [_audioPart].
+  final Dio? _downloadDio;
 
   Future<TranscriptionResult> transcribe({
     required String audioPath,
@@ -69,11 +90,9 @@ class TranscriptionService {
     required TranscriptOutputStyle outputStyle,
   }) async {
     try {
+      final MultipartFile audioPart = await _audioPart(audioPath);
       final FormData formData = FormData.fromMap(<String, dynamic>{
-        'audio': await MultipartFile.fromFile(
-          audioPath,
-          filename: audioPath.split('/').last,
-        ),
+        'audio': audioPart,
         'language': languageId,
         'outputStyle': outputStyle.name,
       });
@@ -110,5 +129,85 @@ class TranscriptionService {
       }
       throw ServerException(message, code: 'server_error', statusCode: status);
     }
+  }
+
+  /// Builds the multipart `audio` part for [audioPath].
+  ///
+  /// Remote (`http(s)`) paths are downloaded first — `MultipartFile`
+  /// needs bytes or a local file, never a URL. The download uses a
+  /// bare Dio instance, NOT the shared API client: the client's auth
+  /// interceptor would attach the JWT `Authorization` header to the
+  /// B2 presigned URL, and S3 rejects requests carrying both a
+  /// presigned signature and an `Authorization` header ("Only one
+  /// auth mechanism allowed"). The filename keeps its original
+  /// extension so the server (and Whisper behind it) can detect the
+  /// container; an unknown extension falls back to `voice-note.m4a`,
+  /// the format the recorder writes.
+  Future<MultipartFile> _audioPart(String audioPath) async {
+    final String filename = _audioFilename(audioPath);
+    if (audioPath.startsWith('http://') || audioPath.startsWith('https://')) {
+      try {
+        final Response<List<int>> res = await (_downloadDio ??
+                Dio(
+                  BaseOptions(
+                    connectTimeout: const Duration(seconds: 30),
+                    receiveTimeout: const Duration(seconds: 60),
+                  ),
+                ))
+            .get<List<int>>(
+          audioPath,
+          options: Options(responseType: ResponseType.bytes),
+        );
+        final List<int>? bytes = res.data;
+        if (bytes == null || bytes.isEmpty) {
+          throw const NetworkException(
+            'Could not download this voice note. Check your connection and try again.',
+            code: 'network_error',
+          );
+        }
+        return MultipartFile.fromBytes(
+          bytes,
+          filename: filename,
+          contentType: DioMediaType.parse(_contentTypeFor(filename)),
+        );
+      } on DioException {
+        throw const NetworkException(
+          'Could not download this voice note. Check your connection and try again.',
+          code: 'network_error',
+        );
+      }
+    }
+    return MultipartFile.fromFile(
+      audioPath,
+      filename: filename,
+      contentType: DioMediaType.parse(_contentTypeFor(filename)),
+    );
+  }
+
+  /// Filename for the upload: the last path segment, with any query
+  /// string stripped (presigned URLs carry one). Falls back to the
+  /// recorder's format when nothing usable remains.
+  String _audioFilename(String audioPath) {
+    final String withoutQuery = audioPath.split('?').first;
+    final String last = withoutQuery.split('/').last;
+    if (last.isEmpty || !last.contains('.')) return 'voice-note.m4a';
+    return last;
+  }
+
+  /// Explicit MIME type by extension (Dio's own lookup maps `.m4a` to
+  /// `audio/mp4`; either is accepted by the server, but an explicit
+  /// value keeps the upload deterministic across Dio versions).
+  String _contentTypeFor(String filename) {
+    final String ext = filename.split('.').last.toLowerCase();
+    return switch (ext) {
+      'm4a' => 'audio/m4a',
+      'mp3' => 'audio/mpeg',
+      'wav' => 'audio/wav',
+      'ogg' => 'audio/ogg',
+      'aac' => 'audio/aac',
+      'flac' => 'audio/flac',
+      'mp4' => 'audio/mp4',
+      _ => 'application/octet-stream',
+    };
   }
 }

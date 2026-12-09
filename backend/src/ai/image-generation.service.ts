@@ -41,6 +41,31 @@ import { fetchWithTimeout, readErrorBody } from './providers/sse.util';
 export const IMAGE_GENERATION_DAILY_LIMIT = 10;
 /** Pollinations fetch timeout (the model can take tens of seconds). */
 export const IMAGE_GENERATION_TIMEOUT_MS = 60_000;
+/**
+ * One automatic retry, rate-limit rejections only (diagnosed 2026-12-09).
+ *
+ * The anonymous tier answers 402 "Free limit reached: 1 image every
+ * 45 seconds per IP" and 503 "Classic API is at its limit right now.
+ * Retry after 10s" when its shared-IP budget is spent — on Render's
+ * shared egress IP that budget is spent by other tenants, so a first
+ * attempt can fail through no fault of the user. Ibrahim's Dec-8
+ * report ("the image didn't arrive, then arrived very late") matches
+ * exactly this: he had to retry by hand. A single retry after the
+ * provider's own "Retry after" delay (capped at 10 s) turns that
+ * into a success without the user noticing — but the retry only runs
+ * when the first attempt failed FAST, and the second attempt's
+ * timeout is cut so the whole call still fits the client's 70 s
+ * receive timeout. A slow failure is never retried: re-running a
+ * 50 s generation would only make the user wait longer. If the retry
+ * also fails, the honest provider error is returned unchanged.
+ */
+export const IMAGE_GENERATION_MAX_ATTEMPTS = 2;
+/** Longest automatic wait before the retry (provider asks for ≤10 s). */
+export const IMAGE_GENERATION_RETRY_DELAY_MS = 10_000;
+/** Whole-call wall budget: first attempt + wait + retry (client allows 70 s). */
+export const IMAGE_GENERATION_TOTAL_BUDGET_MS = 60_000;
+/** Shortest retry worth attempting (a shorter window cannot finish). */
+export const IMAGE_GENERATION_MIN_RETRY_TIMEOUT_MS = 5_000;
 /** Prompt length cap (chars, after trimming). */
 export const IMAGE_GENERATION_MAX_PROMPT_CHARS = 1000;
 
@@ -65,6 +90,25 @@ export interface ImageGenerationRecord {
   userId: string;
   mediaAssetId: string;
   createdAt: Date;
+}
+
+/** Statuses worth one retry: the provider's own rate/capacity limits. */
+function isRetryableProviderStatus(status: number): boolean {
+  return status === 402 || status === 429 || status === 503;
+}
+
+/**
+ * "Retry after 10s" / "Retry after 41s" from a provider error body,
+ * in ms, capped at IMAGE_GENERATION_RETRY_DELAY_MS. No hint → the cap.
+ */
+export function retryDelayFromErrorBody(detail: string): number {
+  const match = /retry after (\d+)\s*s/i.exec(detail);
+  if (!match) return IMAGE_GENERATION_RETRY_DELAY_MS;
+  return Math.min(Number(match[1]) * 1000, IMAGE_GENERATION_RETRY_DELAY_MS);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** Quota counting + recording. Same split as UsageStore: Postgres in production, in-memory in dev/tests. */
@@ -146,23 +190,44 @@ export class ImageGenerationService {
       `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt)}` +
       `?model=flux&width=${width}&height=${height}&nologo=true`;
 
-    let res: Response;
-    try {
-      res = await fetchWithTimeout(url, {}, IMAGE_GENERATION_TIMEOUT_MS);
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        throw new ImageProviderError('Image generation timed out (60s). Please try again.');
+    // One retry on the provider's rate/capacity rejections (402/429/
+    // 503) — see IMAGE_GENERATION_MAX_ATTEMPTS. Any other failure
+    // (timeout, network, non-image body) fails immediately, as before.
+    const startedAt = Date.now();
+    let res: Response | undefined;
+    let lastDetail = '';
+    for (let attempt = 1; attempt <= IMAGE_GENERATION_MAX_ATTEMPTS; attempt++) {
+      const elapsedMs = Date.now() - startedAt;
+      const attemptTimeout = Math.max(
+        IMAGE_GENERATION_TOTAL_BUDGET_MS - elapsedMs,
+        IMAGE_GENERATION_MIN_RETRY_TIMEOUT_MS,
+      );
+      try {
+        res = await fetchWithTimeout(url, {}, attemptTimeout);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          throw new ImageProviderError('Image generation timed out (60s). Please try again.');
+        }
+        throw new ImageProviderError('Image generation failed: could not reach the image service. Please try again.');
       }
-      throw new ImageProviderError('Image generation failed: could not reach the image service. Please try again.');
+      if (res.ok) break;
+      lastDetail = await readErrorBody(res);
+      const retryable = isRetryableProviderStatus(res.status) && attempt < IMAGE_GENERATION_MAX_ATTEMPTS;
+      if (!retryable) break;
+      const delayMs = retryDelayFromErrorBody(lastDetail);
+      const remainingMs = IMAGE_GENERATION_TOTAL_BUDGET_MS - (Date.now() - startedAt) - delayMs;
+      // A slow first failure leaves no room for a useful retry: fail
+      // now instead of pushing the user past the client's 70 s limit.
+      if (remainingMs < IMAGE_GENERATION_MIN_RETRY_TIMEOUT_MS) break;
+      await sleep(delayMs);
     }
-    if (!res.ok) {
-      const detail = await readErrorBody(res);
+    if (!res || !res.ok) {
       // Pollinations' anonymous tier answers 503 "Classic API is at
       // its limit right now. Retry after 10s" when saturated — pass
       // that through honestly instead of inventing an image.
-      const hint = detail.includes('Retry after') ? ' The provider says to retry after a few seconds.' : '';
+      const hint = lastDetail.includes('Retry after') ? ' The provider says to retry after a few seconds.' : '';
       throw new ImageProviderError(
-        `Image generation is temporarily unavailable (provider returned ${res.status}).${hint} Please try again.`,
+        `Image generation is temporarily unavailable (provider returned ${res?.status}).${hint} Please try again.`,
       );
     }
     const contentType = (res.headers.get('content-type') ?? '').split(';')[0].trim();

@@ -258,6 +258,7 @@ class Message {
     this.replyTo,
     this.starredByMe = false,
     this.forwarded = false,
+    this.isAiReply = false,
   });
 
   factory Message.fromJson(Map<String, dynamic> json) {
@@ -303,6 +304,10 @@ class Message {
       // ids locally (ForwardedMessageStore) so the label survives a
       // reload on this device.
       forwarded: json['forwarded'] as bool? ?? false,
+      // Set by the backend when the sender is the BlablaX AI
+      // assistant (ai@blablax.local): MessageBubble shows the AI
+      // badge on these messages. Absent on older payloads = false.
+      isAiReply: json['isAiReply'] as bool? ?? false,
     );
   }
 
@@ -347,6 +352,11 @@ class Message {
   /// store — the backend stores no forwarded flag.
   final bool forwarded;
 
+  /// True when the sender is the BlablaX AI assistant (@AI reply).
+  /// Set from the backend `isAiReply` field; the bubble shows a small
+  /// "AI" badge so the reply is never mistaken for a human's words.
+  final bool isAiReply;
+
   /// Text for the conversation-list preview. A dolphin message has no
   /// text content, so it shows the localised "🐬 Dolphin" label instead
   /// of a blank line (or the misleading "No messages yet"). Media
@@ -390,6 +400,7 @@ class Message {
         if (replyTo != null) 'replyTo': replyTo!.toJson(),
         'starredByMe': starredByMe,
         if (forwarded) 'forwarded': true,
+        if (isAiReply) 'isAiReply': true,
       };
 
   Message copyWith({
@@ -409,6 +420,7 @@ class Message {
     QuotedMessage? replyTo,
     bool? starredByMe,
     bool? forwarded,
+    bool? isAiReply,
   }) {
     // Note: `editedAt` and `replyTo` cannot be cleared back to null via
     // copyWith (a null argument keeps the current value). Nothing in the
@@ -431,6 +443,7 @@ class Message {
       replyTo: replyTo ?? this.replyTo,
       starredByMe: starredByMe ?? this.starredByMe,
       forwarded: forwarded ?? this.forwarded,
+      isAiReply: isAiReply ?? this.isAiReply,
     );
   }
 }

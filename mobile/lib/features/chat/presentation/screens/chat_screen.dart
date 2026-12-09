@@ -51,6 +51,41 @@ const List<String> kReactionEmojis = <String>[
 /// contract).
 const List<int?> kDisappearingOptions = <int?>[null, 86400, 604800, 7776000];
 
+/// @AI mention suggestion (AI round, part 1): show the "@AI" dropdown
+/// row when the word being typed — up to the cursor — starts with "@"
+/// and the rest is a prefix of "ai" ("@", "@a", "@ai"). The "@" must
+/// start a word (start of text or after whitespace), so "a@ai.com"
+/// never suggests. Pure, so it is unit-testable without pumping the
+/// whole screen.
+bool shouldShowAiMentionSuggestion(String text, int cursorOffset) {
+  final int cursor = cursorOffset.clamp(0, text.length);
+  final String before = text.substring(0, cursor);
+  final int at = before.lastIndexOf('@');
+  if (at < 0) return false;
+  if (at > 0 && before[at - 1] != ' ' && before[at - 1] != '\n') return false;
+  final String word = before.substring(at + 1);
+  if (word.contains(' ') || word.contains('\n')) return false;
+  return 'ai'.startsWith(word.toLowerCase());
+}
+
+/// Replace the "@..." word under the cursor with "@AI " (the rest of
+/// the text is kept) and put the cursor right after the insert, so
+/// tapping the suggestion lets the user keep typing the question.
+TextEditingValue insertAiMention(TextEditingValue value) {
+  final String text = value.text;
+  final int cursor = value.selection.extentOffset.clamp(0, text.length);
+  final String before = text.substring(0, cursor);
+  final int at = before.lastIndexOf('@');
+  if (at < 0) return value;
+  final String after = text.substring(cursor);
+  final String inserted = '${before.substring(0, at)}@AI $after';
+  final int newOffset = at + 4; // "@AI " is 4 chars
+  return TextEditingValue(
+    text: inserted,
+    selection: TextSelection.collapsed(offset: newOffset),
+  );
+}
+
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen(
       {required this.conversationId, this.targetMessageId, super.key});
@@ -179,6 +214,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   /// Whether the emoji/sticker picker panel is open below the composer.
   bool _emojiPickerVisible = false;
+
+  /// Whether the "@AI" suggestion row shows above the composer
+  /// (recomputed on every composer change — see [_onComposerChanged]).
+  bool _showAiMentionSuggestion = false;
 
   /// In-chat search (item 44 header): true while the header shows the
   /// search field; [_searchQuery] filters the loaded messages
@@ -461,6 +500,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
   /// mistake never loses typed text; not saved while editing, since
   /// that text belongs to the message being edited, not a new draft.
   void _onComposerChanged() {
+    // @AI suggestion: the word being typed (up to the cursor) decides.
+    // Not while editing — an edit goes through editMessage, not send,
+    // so it can never trigger an AI reply. setState only when the
+    // visibility actually changes (the listener also fires on draft
+    // restore and on send-clear).
+    final bool showSuggestion = _editingMessage == null &&
+        shouldShowAiMentionSuggestion(
+          _messageController.text,
+          _messageController.selection.extentOffset,
+        );
+    if (showSuggestion != _showAiMentionSuggestion) {
+      _showAiMentionSuggestion = showSuggestion;
+      if (mounted) setState(() {});
+    }
     if (_editingMessage != null) return;
     _realtimeChat.onComposerChanged(
       _conversationId,
@@ -475,6 +528,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
         ),
       );
     });
+  }
+
+  /// Tap the "@AI" suggestion: replace the "@..." word with "@AI ",
+  /// hide the row, keep the keyboard up so the user types the question.
+  void _insertAiMention() {
+    _messageController.value = insertAiMention(_messageController.value);
+    setState(() => _showAiMentionSuggestion = false);
+    _composerFocusNode.requestFocus();
   }
 
   Future<void> _send() async {
@@ -496,6 +557,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     setState(() {
       _replyTo = null;
       _editingMessage = null;
+      _showAiMentionSuggestion = false;
     });
     // The user's own message goes to the bottom: show it even when the
     // user had scrolled up to read history.
@@ -1623,6 +1685,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                       });
                     },
                   ),
+                // @AI suggestion row (AI round, part 1): above the
+                // composer, only while the word being typed starts
+                // with "@" (see [_onComposerChanged]). Tapping inserts
+                // "@AI " so the user can type the question. Hidden
+                // while a voice draft is being reviewed.
+                if (_showAiMentionSuggestion && _draftVoicePath == null)
+                  _AiMentionSuggestionRow(onTap: _insertAiMention),
                 // A finished recording replaces the composer with a review
                 // bar (listen / Send / Delete) until it is sent or discarded.
                 if (_draftVoicePath != null)
@@ -1898,6 +1967,70 @@ class _ComposerPreview extends StatelessWidget {
             onPressed: onCancel,
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// "@AI" suggestion row above the composer (AI round, part 1).
+/// Tapping inserts "@AI " into the composer. The subtitle is a
+/// hardcoded bilingual literal (same pattern as the forwarded label
+/// in message_bubble.dart) — no new l10n strings in this round.
+class _AiMentionSuggestionRow extends StatelessWidget {
+  const _AiMentionSuggestionRow({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isArabic = Localizations.localeOf(context).languageCode == 'ar';
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.6),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: BlablaXSpace.md,
+            vertical: BlablaXSpace.sm,
+          ),
+          child: Row(
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.secondaryContainer,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.auto_awesome,
+                  size: 16,
+                  color: Theme.of(context).colorScheme.onSecondaryContainer,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      '@AI',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                    Text(
+                      isArabic ? 'اسأل مساعد الذكاء' : 'Ask the AI assistant',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

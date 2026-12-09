@@ -6,8 +6,9 @@
  * on proposal-round calls, a ```proposal JSON block. No live provider
  * is ever called here.
  */
-import { CouncilService, COUNCIL_ALLOWED_MODELS, DEFAULT_COUNCIL_AGENDA, DEFAULT_COUNCIL_ROSTER } from './council.service';
+import { CouncilService, COUNCIL_ALLOWED_MODELS, COUNCIL_MAX_PROMPT_TOKENS, COUNCIL_MAX_RESPONSE_TOKENS, DEFAULT_COUNCIL_AGENDA, DEFAULT_COUNCIL_ROSTER } from './council.service';
 import { GROQ_MODELS } from '../providers/groq.adapter';
+import { estimateMessagesTokens } from '../providers/provider.interface';
 
 function stubGateway() {
   return {
@@ -274,5 +275,49 @@ describe('CouncilService', () => {
     expect(svc.listCouncils('owner1')).toHaveLength(1);
     const audit = svc.getAuditLog('owner1', council.id);
     expect(audit.map((e) => e.event)).toContain('council_created');
+  });
+
+  it('keeps every turn prompt under the token budget with long replies (4096-token fix)', async () => {
+    // The old buildTurnMessages sent the FULL transcript + system
+    // prompts every turn: after 2 long gpt-oss turns the prompt blew
+    // past Groq's free-plan 4096/request limit and the debate died.
+    // Now only the last 2 turns go in full, older turns collapse
+    // into a rolling summary, and every call caps its completion.
+    const requests: Array<{ model: string; messages: Array<{ role: string; content: string }>; maxTokens?: number }> = [];
+    const longReply = 'x'.repeat(30000); // ~7500 tokens per turn
+    const gateway = {
+      chat: async (req: { model: string; messages: Array<{ role: string; content: string }>; maxTokens?: number }) => {
+        requests.push(req);
+        return { content: longReply };
+      },
+    };
+    const svc = new CouncilService(gateway as never);
+    const council = svc.createCouncil(
+      createInput({
+        agenda: [{ title: 'Improve search in conversations', target: 'backend/src/messages/message-search.controller.ts' }],
+        maxTurnsPerItem: 6,
+      }),
+    );
+    const done = await svc.start('owner1', council.id);
+    expect(done.status).toBe('completed');
+    expect(done.messages.filter((m) => m.senderType === 'agent')).toHaveLength(6);
+    expect(requests.length).toBeGreaterThanOrEqual(6);
+    for (const req of requests) {
+      expect(estimateMessagesTokens(req.messages as never)).toBeLessThanOrEqual(COUNCIL_MAX_PROMPT_TOKENS);
+    }
+    // Every debate turn caps its completion (proposal round may use
+    // its own slightly larger cap for the JSON block).
+    const turnRequests = requests.filter((r) => !r.messages.some((m) => m.content.includes('Write your proposal')));
+    expect(turnRequests.length).toBe(6);
+    for (const req of turnRequests) {
+      expect(req.maxTokens).toBe(COUNCIL_MAX_RESPONSE_TOKENS);
+    }
+    // Later turns carry the rolling summary instead of the full old
+    // transcript: turn 4+ must mention the earlier debate compactly
+    // and must NOT contain the full text of turn 1's long reply.
+    const late = requests[3];
+    const lateText = late.messages.map((m) => m.content).join('\n');
+    expect(lateText).toMatch(/Earlier in this debate/);
+    expect(lateText).not.toContain(longReply);
   });
 });

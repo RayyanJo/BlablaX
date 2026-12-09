@@ -23,6 +23,18 @@ describe('TranscriptionService (mocked fetch — no live calls, no keys)', () =>
     );
   }
 
+  function mockWhisperVerboseFetch(
+    text: string,
+    segments: Array<{ avg_logprob: number; start: number; end: number }>,
+  ) {
+    return jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ text, language: 'ar', duration: 4.8, segments }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+  }
+
   it('refuses without GROQ_API_KEY and never returns a fake transcript', async () => {
     delete process.env.GROQ_API_KEY;
     const service = new TranscriptionService();
@@ -57,8 +69,80 @@ describe('TranscriptionService (mocked fetch — no live calls, no keys)', () =>
     const form = fetchSpy.mock.calls[0][1]!.body as FormData;
     expect(form.get('model')).toBe(WHISPER_MODEL);
     expect(form.get('language')).toBe('ar');
-    expect(form.get('response_format')).toBe('json');
+    // verbose_json: plain `json` cannot tell a hallucination on
+    // non-speech from a real transcript (diagnosed 2026-12-09).
+    expect(form.get('response_format')).toBe('verbose_json');
     expect((fetchSpy.mock.calls[0][0] as string)).toContain('/audio/transcriptions');
+  });
+
+  it('flags a low-confidence transcript instead of presenting hallucination as fact', async () => {
+    process.env.GROQ_API_KEY = 'test-key-never-a-real-key';
+    // Calibrated 2026-12-09 on the local tiny model: Ibrahim's rumble
+    // recordings scored −0.89 / −1.15 / −1.38, a clean Arabic control
+    // −0.56. The threshold (−0.75) sits between them.
+    mockWhisperVerboseFetch('إدار جميطال عطالة ماني بحق عرف', [
+      { avg_logprob: -1.38, start: 0, end: 4.8 },
+    ]);
+    const service = new TranscriptionService();
+    const result = await service.transcribe({
+      userId: 'u1',
+      audio: Buffer.from('fake-audio-bytes'),
+      filename: 'note.m4a',
+      mimeType: 'audio/m4a',
+      languageId: 'ar-JO',
+    });
+    // The text is still returned (never hidden) — but flagged, so the
+    // client warns instead of showing invented words as what was said.
+    expect(result.text).toBe('إدار جميطال عطالة ماني بحق عرف');
+    expect(result.lowConfidence).toBe(true);
+  });
+
+  it('does not flag a confident transcript', async () => {
+    process.env.GROQ_API_KEY = 'test-key-never-a-real-key';
+    mockWhisperVerboseFetch('مرحبا كيف حالك', [{ avg_logprob: -0.4, start: 0, end: 3.5 }]);
+    const service = new TranscriptionService();
+    const result = await service.transcribe({
+      userId: 'u1',
+      audio: Buffer.from('fake-audio-bytes'),
+      filename: 'note.m4a',
+      mimeType: 'audio/m4a',
+      languageId: 'ar-JO',
+    });
+    expect(result.text).toBe('مرحبا كيف حالك');
+    expect(result.lowConfidence).toBe(false);
+  });
+
+  it('does not flag when the provider returns no segments (fails open)', async () => {
+    process.env.GROQ_API_KEY = 'test-key-never-a-real-key';
+    mockWhisperFetch('مرحبا كيف حالك', 'ar');
+    const service = new TranscriptionService();
+    const result = await service.transcribe({
+      userId: 'u1',
+      audio: Buffer.from('fake-audio-bytes'),
+      filename: 'note.m4a',
+      mimeType: 'audio/m4a',
+      languageId: 'ar-JO',
+    });
+    expect(result.lowConfidence).toBe(false);
+  });
+
+  it('weights segment confidence by duration', async () => {
+    process.env.GROQ_API_KEY = 'test-key-never-a-real-key';
+    // 0.5 s of confident speech + 4.5 s of guessing: the weighted
+    // mean (−1.06) is below the threshold even though one segment is fine.
+    mockWhisperVerboseFetch('مرحبا', [
+      { avg_logprob: -0.2, start: 0, end: 0.5 },
+      { avg_logprob: -1.15, start: 0.5, end: 5 },
+    ]);
+    const service = new TranscriptionService();
+    const result = await service.transcribe({
+      userId: 'u1',
+      audio: Buffer.from('fake-audio-bytes'),
+      filename: 'note.m4a',
+      mimeType: 'audio/m4a',
+      languageId: 'ar-JO',
+    });
+    expect(result.lowConfidence).toBe(true);
   });
 
   it('omits the language field for auto-detect', async () => {

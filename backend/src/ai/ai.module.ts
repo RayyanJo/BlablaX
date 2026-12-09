@@ -19,6 +19,7 @@ import { JwtModule } from '@nestjs/jwt';
 import type { Pool } from 'pg';
 import { AiGatewayService } from './ai-gateway.service';
 import { AiController } from './ai.controller';
+import { MentionService } from './mention.service';
 import { AiAuthGuard } from './ai-auth.guard';
 import { UsageService, InMemoryUsageStore } from './usage.service';
 import { IMAGE_GENERATION_STORE, ImageGenerationService, InMemoryImageGenerationStore } from './image-generation.service';
@@ -49,6 +50,7 @@ import { MetricsService } from '../common/observability/metrics.service';
   controllers: [AiController, AgentsController, CouncilController, TranscriptionController],
   providers: [
     AiGatewayService,
+    MentionService,
     TranscriptionService,
     ImageGenerationService,
     AgentService,
@@ -72,6 +74,6 @@ import { MetricsService } from '../common/observability/metrics.service';
       inject: [PG_POOL, ConfigService, MetricsService],
     },
   ],
-  exports: [AiGatewayService, AgentService, AgentRuntimeService, CouncilService, TranscriptionService, ImageGenerationService, UsageService],
+  exports: [AiGatewayService, MentionService, AgentService, AgentRuntimeService, CouncilService, TranscriptionService, ImageGenerationService, UsageService],
 })
 export class AiModule {}

@@ -71,7 +71,39 @@ export interface TranscriptionResult {
   model: string;
   /** Seconds of audio transcribed (Groq `duration`), when reported. */
   durationSeconds?: number;
+  /**
+   * True when Whisper's own confidence says this transcript is
+   * unreliable — hallucination on non-speech, not a real transcript.
+   * The text is still returned (never hidden), but the client must
+   * show it with a warning instead of presenting it as what was said.
+   * See LOW_CONFIDENCE_AVG_LOGPROB.
+   */
+  lowConfidence?: boolean;
 }
+
+/**
+ * Hallucination guard (diagnosed 2026-12-09, see below).
+ *
+ * Three of Ibrahim's voice notes (Test group, 2026-12-08) transcribed
+ * to garbage on Groq whisper-large-v3-turbo AND on a local Whisper
+ * tiny control — auto-detect even hallucinated Icelandic/Japanese/
+ * Korean — while a clean Arabic control sample transcribed
+ * word-perfect through the same endpoint. The stored files are valid
+ * AAC-LC 16 kHz mono m4a; spectral analysis shows why: the loud
+ * bursts are 55–98% sub-200 Hz energy with only 1–20% in the
+ * 300–3400 Hz speech band (real speech dominates that band), i.e. the
+ * mic captured low-frequency handling rumble, not intelligible speech.
+ * No server change can recover words that were never recorded — but
+ * Whisper *does* know it is guessing: its per-segment `avg_logprob`
+ * is far lower on the rumble than on real speech. Calibrated on the
+ * local tiny model (forced `ar`): rumble notes −0.89 / −1.15 / −1.38,
+ * clean control −0.56. The threshold sits between them; a false
+ * positive only adds a warning label (the text is still shown), while
+ * a false negative presents invented words as fact. The threshold was
+ * calibrated on tiny, not on large-v3-turbo — re-validate it against
+ * live verbose_json output if the flag fires too often or too rarely.
+ */
+export const LOW_CONFIDENCE_AVG_LOGPROB = -0.75;
 
 export class TranscriptionDailyCapExceededError extends Error {
   readonly status = 429;
@@ -84,6 +116,32 @@ export class TranscriptionDailyCapExceededError extends Error {
 function transcribeDailyLimit(): number {
   const raw = Number(process.env.AI_TRANSCRIBE_DAILY_LIMIT ?? TRANSCRIBE_DAILY_LIMIT_DEFAULT);
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : TRANSCRIBE_DAILY_LIMIT_DEFAULT;
+}
+
+/**
+ * Hallucination guard: duration-weighted mean of the segments'
+ * `avg_logprob` below LOW_CONFIDENCE_AVG_LOGPROB means Whisper was
+ * guessing (typical for rumble / silence / non-speech). Missing or
+ * malformed segments fail OPEN — no flag — so a provider that stops
+ * returning them degrades to the old behaviour instead of flagging
+ * every transcript.
+ */
+export function isLowConfidenceTranscript(
+  segments?: Array<{ avg_logprob?: number; start?: number; end?: number }>,
+): boolean {
+  if (!segments || segments.length === 0) return false;
+  let weighted = 0;
+  let totalDuration = 0;
+  for (const seg of segments) {
+    if (typeof seg.avg_logprob !== 'number' || !Number.isFinite(seg.avg_logprob)) return false;
+    const start = typeof seg.start === 'number' ? seg.start : 0;
+    const end = typeof seg.end === 'number' ? seg.end : start;
+    const duration = Math.max(end - start, 0);
+    weighted += seg.avg_logprob * duration;
+    totalDuration += duration;
+  }
+  if (totalDuration <= 0) return false;
+  return weighted / totalDuration < LOW_CONFIDENCE_AVG_LOGPROB;
 }
 
 @Injectable()
@@ -123,7 +181,12 @@ export class TranscriptionService {
       input.filename || 'voice-note.m4a',
     );
     form.append('model', WHISPER_MODEL);
-    form.append('response_format', 'json');
+    // verbose_json: the plain `json` format returns only text, so a
+    // hallucination on non-speech looks exactly like a real transcript.
+    // verbose_json adds per-segment `avg_logprob`, which is how the
+    // low-confidence guard below tells them apart. `text`, `language`
+    // and `duration` are still present, so older clients are unaffected.
+    form.append('response_format', 'verbose_json');
     if (locale.whisperLanguage) form.append('language', locale.whisperLanguage);
 
     const res = await fetchWithTimeout(
@@ -141,7 +204,12 @@ export class TranscriptionService {
         res.status,
       );
     }
-    const data = (await res.json()) as { text?: string; language?: string; duration?: number };
+    const data = (await res.json()) as {
+      text?: string;
+      language?: string;
+      duration?: number;
+      segments?: Array<{ avg_logprob?: number; start?: number; end?: number }>;
+    };
     const verbatim = (data.text ?? '').trim();
     const result: TranscriptionResult = {
       text: verbatim,
@@ -150,6 +218,7 @@ export class TranscriptionService {
       detectedLanguage: data.language,
       model: WHISPER_MODEL,
       durationSeconds: data.duration,
+      lowConfidence: isLowConfidenceTranscript(data.segments),
     };
 
     const style: TranscriptOutputStyle = input.outputStyle ?? 'verbatim';

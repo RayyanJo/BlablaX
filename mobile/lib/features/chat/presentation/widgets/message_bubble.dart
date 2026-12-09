@@ -470,6 +470,43 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
+  /// Small "AI" badge above an AI assistant reply (@AI round, part 1):
+  /// the reply must never be mistaken for a human's words. Shown only
+  /// when [Message.isAiReply] is set by the backend; plain text "AI"
+  /// (no localisation needed — the same in both languages).
+  Widget _aiBadge(BuildContext context) {
+    if (!message.isAiReply) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.secondaryContainer,
+          borderRadius: BorderRadius.circular(BlablaXRadius.pill),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(
+              Icons.auto_awesome,
+              size: 12,
+              color: Theme.of(context).colorScheme.onSecondaryContainer,
+            ),
+            const SizedBox(width: 3),
+            Text(
+              'AI',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: Theme.of(context).colorScheme.onSecondaryContainer,
+                  ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// The bubble's inner column: quote, content, reactions, status.
   /// Used by the tailed bubble; the dolphin branch reuses the
   /// reactions + status pieces without the bubble chrome.
@@ -479,6 +516,7 @@ class MessageBubble extends StatelessWidget {
           isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
+        _aiBadge(context),
         _forwardedLabel(context),
         if (message.replyTo != null) _quote(context),
         _content(context),

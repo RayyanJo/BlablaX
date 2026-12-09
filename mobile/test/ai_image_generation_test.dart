@@ -121,6 +121,26 @@ void main() {
     expect(repository.lastPrompt, isNull);
   });
 
+  testWidgets('generating shows elapsed time while waiting',
+      (WidgetTester tester) async {
+    final _FakeAiRepository repository = _FakeAiRepository();
+    await _pumpScreen(tester, repository);
+    await _enterPrompt(tester, 'a blue dolphin');
+
+    await tester.tap(find.text('Generate image'));
+    await tester.pump();
+    // Progress state: the button label plus a legible elapsed-time
+    // note, so a slow provider wait does not feel stuck.
+    expect(find.text('Generating…'), findsOneWidget);
+    expect(find.textContaining('Generating for 0s'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Once the image arrives the progress note is gone.
+    expect(find.textContaining('Generating for'), findsNothing);
+    expect(find.text('Send to a chat'), findsOneWidget);
+  });
+
   testWidgets('successful generation shows the preview fallback and send button',
       (WidgetTester tester) async {
     final _FakeAiRepository repository = _FakeAiRepository(

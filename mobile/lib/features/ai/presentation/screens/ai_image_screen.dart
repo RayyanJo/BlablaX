@@ -44,9 +44,18 @@ class _AiImageScreenState extends ConsumerState<AiImageScreen> {
   GeneratedImage? _result;
   String? _error;
   bool _sending = false;
+  // Elapsed seconds while a generation runs (diagnosed 2026-12-09:
+  // the image itself arrives in ~5 s server-side, but the free
+  // provider's shared-IP rate limit can add a retry, so the wait is
+  // real and the screen used to show only a swimming dolphin with no
+  // sense of time. The counter + the honest "usually 10–30 s" note
+  // make the wait legible instead of feeling stuck).
+  Timer? _elapsedTimer;
+  int _elapsedSeconds = 0;
 
   @override
   void dispose() {
+    _elapsedTimer?.cancel();
     _promptController.dispose();
     super.dispose();
   }
@@ -62,6 +71,12 @@ class _AiImageScreenState extends ConsumerState<AiImageScreen> {
       _generating = true;
       _result = null;
       _error = null;
+      _elapsedSeconds = 0;
+    });
+    _elapsedTimer?.cancel();
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_generating) return;
+      setState(() => _elapsedSeconds++);
     });
     try {
       final GeneratedImage image = await ref.read(aiRepositoryProvider).generateImage(
@@ -82,6 +97,7 @@ class _AiImageScreenState extends ConsumerState<AiImageScreen> {
         ),
       );
     } finally {
+      _elapsedTimer?.cancel();
       if (mounted) setState(() => _generating = false);
     }
   }
@@ -212,11 +228,24 @@ class _AiImageScreenState extends ConsumerState<AiImageScreen> {
             ),
           ),
           const SizedBox(height: BlablaXSpace.md),
-          if (_generating)
+          if (_generating) ...<Widget>[
             const Padding(
               padding: EdgeInsets.symmetric(vertical: BlablaXSpace.lg),
               child: Center(child: DolphinSwim(size: 72)),
             ),
+            Center(
+              child: Text(
+                _t(
+                  'Generating for ${_elapsedSeconds}s — usually 10–30s. The free provider is sometimes busy; please wait.',
+                  'جارٍ التوليد منذ $_elapsedSeconds ث — عادةً 10–30 ث. المزوّد المجاني يكون مشغولاً أحياناً؛ يرجى الانتظار.',
+                ),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+            ),
+          ],
           if (_error != null)
             Container(
               padding: const EdgeInsets.all(BlablaXSpace.md),
@@ -249,6 +278,22 @@ class _AiImageScreenState extends ConsumerState<AiImageScreen> {
               child: Image.network(
                 _result!.mediaUrl,
                 fit: BoxFit.contain,
+                // While the preview downloads (on a slow connection a
+                // ~84 KB image can take seconds) show a spinner in a
+                // fixed-height box instead of blank space, so the
+                // result does not look stuck after "Generating…"
+                // disappears.
+                loadingBuilder: (context, child, loadingProgress) {
+                  if (loadingProgress == null) return child;
+                  return Container(
+                    height: 240,
+                    color: isDark
+                        ? BlablaXColors.surfaceElevatedDark
+                        : BlablaXColors.surfaceSubtleLight,
+                    alignment: Alignment.center,
+                    child: const CircularProgressIndicator(),
+                  );
+                },
                 // The preview URL is a 15-minute presigned link: if it
                 // expired (or the network fails), the image is still
                 // safely stored in B2 under its mediaId and can be
