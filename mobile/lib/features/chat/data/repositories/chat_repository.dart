@@ -28,13 +28,56 @@ abstract class ChatRepository {
   });
 
   /// Adds a participant to a conversation (`POST /conversations/:id/participants`).
-  /// Note: the backend has no RBAC check on this endpoint yet — any
-  /// participant can currently add members.
+  /// Server rule (ConversationsService): owner/admin only, and only
+  /// the owner may grant 'admin'.
   Future<Conversation> addParticipant({
     required String conversationId,
     required String userId,
     String role = 'member',
   });
+
+  /// Removes a participant (`DELETE
+  /// /conversations/:id/participants/:userId`). Server rule
+  /// (ConversationsService.removeParticipant): owner only, and the
+  /// owner cannot be removed (ownership moves only when the owner
+  /// leaves). Returns the updated conversation.
+  ///
+  /// Default throwing implementation (same rule as
+  /// [AuthRepository.verifyTwoFactorLogin]): the real implementation
+  /// lives in [ChatRepositoryImpl], and test fakes implementing this
+  /// interface keep compiling without stubbing it.
+  Future<Conversation> removeParticipant({
+    required String conversationId,
+    required String userId,
+  }) {
+    throw const AppException('Removing a member is not available yet.');
+  }
+
+  /// Changes a participant's role (`PATCH
+  /// /conversations/:id/participants/:userId/role` {"role"}).
+  /// Server rule: owner only, 'member' | 'admin' ('owner' is not
+  /// grantable — ownership moves only when the owner leaves).
+  /// Returns the updated conversation. Default throwing implementation
+  /// (see [removeParticipant]).
+  Future<Conversation> setParticipantRole({
+    required String conversationId,
+    required String userId,
+    required String role,
+  }) {
+    throw const AppException('Changing a role is not available yet.');
+  }
+
+  /// Mutes / unmutes a conversation for the caller only (`PATCH
+  /// /conversations/:id/mute` {"muted"}). The endpoint returns
+  /// `{conversationId, muted}` (migration 012) — this returns the
+  /// server-confirmed flag, never a locally assumed one. Default
+  /// throwing implementation (see [removeParticipant]).
+  Future<bool> setMuted({
+    required String conversationId,
+    required bool muted,
+  }) {
+    throw const AppException('Muting is not available yet.');
+  }
 
   Future<List<Message>> getMessages(
     String conversationId, {
@@ -219,6 +262,58 @@ class ChatRepositoryImpl implements ChatRepository {
         data: <String, dynamic>{'userId': userId, 'role': role},
       );
       return Conversation.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<Conversation> removeParticipant({
+    required String conversationId,
+    required String userId,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.delete<Map<String, dynamic>>(
+        '/conversations/$conversationId/participants/$userId',
+      );
+      return Conversation.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<Conversation> setParticipantRole({
+    required String conversationId,
+    required String userId,
+    required String role,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.patch<Map<String, dynamic>>(
+        '/conversations/$conversationId/participants/$userId/role',
+        data: <String, dynamic>{'role': role},
+      );
+      return Conversation.fromJson(res.data ?? <String, dynamic>{});
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<bool> setMuted({
+    required String conversationId,
+    required bool muted,
+  }) async {
+    try {
+      final Response<Map<String, dynamic>> res =
+          await _dio.patch<Map<String, dynamic>>(
+        '/conversations/$conversationId/mute',
+        data: <String, dynamic>{'muted': muted},
+      );
+      // The endpoint returns `{conversationId, muted}`.
+      return res.data?['muted'] as bool? ?? muted;
     } on DioException catch (e) {
       throw _mapError(e);
     }

@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
+import 'package:blablax/features/settings/data/block_repository.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 import 'package:blablax/shared/widgets/premium_widgets.dart';
 import '../../../chat/data/models/message.dart';
@@ -20,6 +23,7 @@ class GroupsScreen extends ConsumerStatefulWidget {
 
 class _GroupsScreenState extends ConsumerState<GroupsScreen> {
   Future<void> _showCreateGroupDialog() async {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final _CreateGroupResult? result = await showDialog<_CreateGroupResult>(
       context: context,
       builder: (BuildContext context) => const _CreateGroupDialog(),
@@ -38,7 +42,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     } on AppException catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not create group: ${e.message}')),
+        SnackBar(content: Text(l10n.group_createFailed(e.message))),
       );
     }
   }
@@ -55,7 +59,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
         actions: <Widget>[
           IconButton(
             icon: const Icon(Icons.group_add_outlined),
-            tooltip: 'Create group',
+            tooltip: l10n.createGroup,
             onPressed: _showCreateGroupDialog,
           ),
         ],
@@ -115,12 +119,12 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text('Could not load groups.\n${error.toString()}'),
+              Text('${l10n.group_couldNotLoadGroups}\n${error.toString()}'),
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: () =>
                     ref.read(conversationsProvider.notifier).refresh(),
-                child: const Text('Retry'),
+                child: Text(l10n.retry),
               ),
             ],
           ),
@@ -130,11 +134,11 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
               .where((Conversation c) => c.isGroup)
               .toList();
           if (groups.isEmpty) {
-            return const Center(
+            return Center(
               child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 32),
+                padding: const EdgeInsets.symmetric(horizontal: 32),
                 child: Text(
-                  'No groups yet.\nCreate a group to chat with several people at once.',
+                  l10n.group_noGroupsYet,
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -159,7 +163,9 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                     radius: 24,
                   ),
                   title: Text(
-                    group.title.isEmpty ? 'Group' : group.title,
+                    group.title.isEmpty
+                        ? l10n.chat_groupFallbackTitle
+                        : group.title,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context)
                         .textTheme
@@ -167,7 +173,9 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                         ?.copyWith(fontWeight: FontWeight.w600),
                   ),
                   subtitle: Text(
-                    '${group.participantIds.length} members',
+                    l10n.group_membersCount(
+                      group.participantIds.length.toString(),
+                    ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   trailing: group.isMuted
@@ -194,46 +202,84 @@ class _CreateGroupResult {
   final List<String> memberIds;
 }
 
-/// Create-group dialog: group name + member selection by user id.
-/// TODO: member selection is a plain user-id text field for now — there is
-/// no contact picker or user-search screen wired in this feature, and the
-/// backend has no user-search endpoint in the Phase 1 controllers. Replace
-/// it with a real member picker once user search exists. Admin controls
-/// (roles, permissions) are not implemented in this flow; the backend
-/// assigns the creator as `owner` and everyone else as `member`.
-class _CreateGroupDialog extends StatefulWidget {
+/// Create-group dialog: group name + member selection by searching
+/// public users (`GET /users/search`) — no pasted user ids. The
+/// backend assigns the creator as `owner` and everyone else as
+/// `member`; role changes happen afterwards from the group detail
+/// screen (owner only).
+class _CreateGroupDialog extends ConsumerStatefulWidget {
   const _CreateGroupDialog();
 
   @override
-  State<_CreateGroupDialog> createState() => _CreateGroupDialogState();
+  ConsumerState<_CreateGroupDialog> createState() =>
+      _CreateGroupDialogState();
 }
 
-class _CreateGroupDialogState extends State<_CreateGroupDialog> {
+class _CreateGroupDialogState extends ConsumerState<_CreateGroupDialog> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
-  final _memberIdController = TextEditingController();
-  final List<String> _memberIds = <String>[];
+  final _searchController = TextEditingController();
+  Timer? _debounce;
+  List<BlockableUser> _results = <BlockableUser>[];
+  bool _searching = false;
+  bool _searched = false;
+  final List<BlockableUser> _selected = <BlockableUser>[];
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _nameController.dispose();
-    _memberIdController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
-  void _addMember() {
-    final String id = _memberIdController.text.trim();
-    if (id.isEmpty || _memberIds.contains(id)) return;
+  Future<void> _search(String query) async {
+    _debounce?.cancel();
+    if (query.trim().isEmpty) {
+      setState(() {
+        _results = <BlockableUser>[];
+        _searched = false;
+        _searching = false;
+      });
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 300), () async {
+      setState(() => _searching = true);
+      try {
+        final List<BlockableUser> found =
+            await ref.read(blockRepositoryProvider).searchUsers(query);
+        if (!mounted) return;
+        final Set<String> selectedIds =
+            _selected.map((BlockableUser u) => u.id).toSet();
+        setState(() {
+          _results = found
+              .where((BlockableUser u) => !selectedIds.contains(u.id))
+              .toList();
+          _searched = true;
+        });
+      } catch (_) {
+        if (!mounted) return;
+        setState(() => _results = <BlockableUser>[]);
+      } finally {
+        if (mounted) setState(() => _searching = false);
+      }
+    });
+  }
+
+  void _select(BlockableUser user) {
     setState(() {
-      _memberIds.add(id);
-      _memberIdController.clear();
+      _selected.add(user);
+      _results.removeWhere((BlockableUser u) => u.id == user.id);
+      _searchController.clear();
+      _searched = false;
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     return AlertDialog(
-      title: const Text('Create group'),
+      title: Text(l10n.createGroup),
       content: Form(
         key: _formKey,
         child: SingleChildScrollView(
@@ -244,50 +290,86 @@ class _CreateGroupDialogState extends State<_CreateGroupDialog> {
               TextFormField(
                 controller: _nameController,
                 textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(labelText: 'Group name'),
+                decoration: InputDecoration(
+                  labelText: l10n.group_nameLabel,
+                ),
                 validator: (String? value) {
                   if ((value ?? '').trim().isEmpty) {
-                    return 'Group name is required.';
+                    return l10n.group_nameRequired;
                   }
                   return null;
                 },
               ),
               const SizedBox(height: 16),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: TextField(
-                      controller: _memberIdController,
-                      decoration: const InputDecoration(
-                        labelText: 'Member user id',
-                        hintText: 'Paste a user id',
-                      ),
-                      onSubmitted: (_) => _addMember(),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.add),
-                    tooltip: 'Add member',
-                    onPressed: _addMember,
-                  ),
-                ],
+              TextField(
+                key: const Key('createGroupSearchField'),
+                controller: _searchController,
+                decoration: InputDecoration(
+                  labelText: l10n.group_searchUsers,
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _searching
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : null,
+                ),
+                onChanged: _search,
               ),
-              if (_memberIds.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 8),
-                ..._memberIds.map(
-                  (String id) => Chip(
-                    label: Text(id, overflow: TextOverflow.ellipsis),
-                    onDeleted: () {
-                      setState(() => _memberIds.remove(id));
-                    },
+              const SizedBox(height: 8),
+              if (!_searched)
+                Text(
+                  l10n.group_searchToAdd,
+                  style: Theme.of(context).textTheme.bodySmall,
+                )
+              else if (_results.isEmpty && !_searching)
+                Text(
+                  l10n.group_noUsersFound,
+                  style: Theme.of(context).textTheme.bodySmall,
+                )
+              else
+                ..._results.map(
+                  (BlockableUser user) => ListTile(
+                    dense: true,
+                    leading: CircleAvatar(
+                      child: Text(
+                        user.displayName.isEmpty
+                            ? '?'
+                            : user.displayName[0].toUpperCase(),
+                      ),
+                    ),
+                    title: Text(
+                      user.displayName.isEmpty ? user.id : user.displayName,
+                    ),
+                    subtitle: user.bio == null || user.bio!.isEmpty
+                        ? null
+                        : Text(user.bio!),
+                    trailing: const Icon(Icons.add),
+                    onTap: () => _select(user),
                   ),
                 ),
+              if (_selected.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: _selected
+                      .map(
+                        (BlockableUser user) => Chip(
+                          label: Text(
+                            user.displayName.isEmpty
+                                ? user.id
+                                : user.displayName,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onDeleted: () {
+                            setState(() => _selected.remove(user));
+                          },
+                        ),
+                      )
+                      .toList(),
+                ),
               ],
-              const SizedBox(height: 8),
-              const Text(
-                'Admin controls are not available in this flow yet.',
-                style: TextStyle(fontSize: 12),
-              ),
             ],
           ),
         ),
@@ -295,15 +377,15 @@ class _CreateGroupDialogState extends State<_CreateGroupDialog> {
       actions: <Widget>[
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(l10n.cancel),
         ),
         FilledButton(
           onPressed: () {
             if (!_formKey.currentState!.validate()) return;
-            if (_memberIds.isEmpty) {
+            if (_selected.isEmpty) {
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Add at least one member.'),
+                SnackBar(
+                  content: Text(l10n.group_addAtLeastOne),
                 ),
               );
               return;
@@ -311,11 +393,12 @@ class _CreateGroupDialogState extends State<_CreateGroupDialog> {
             Navigator.of(context).pop(
               _CreateGroupResult(
                 name: _nameController.text.trim(),
-                memberIds: List<String>.of(_memberIds),
+                memberIds:
+                    _selected.map((BlockableUser u) => u.id).toList(),
               ),
             );
           },
-          child: const Text('Create'),
+          child: Text(l10n.createGroup),
         ),
       ],
     );

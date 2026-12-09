@@ -23,6 +23,28 @@ class _NoopPlayer implements SoundPlayer {
 }
 
 class _FakeChatRepository implements ChatRepository {
+  @override
+  Future<Conversation> removeParticipant({
+    required String conversationId,
+    required String userId,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Conversation> setParticipantRole({
+    required String conversationId,
+    required String userId,
+    required String role,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<bool> setMuted({
+    required String conversationId,
+    required bool muted,
+  }) =>
+      throw UnimplementedError();
+
   final List<MessageType> sentTypes = <MessageType>[];
   final List<String> sentTexts = <String>[];
   final List<String?> sentMediaIds = <String?>[];

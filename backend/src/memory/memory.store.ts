@@ -16,7 +16,7 @@
 import type { Pool } from 'pg';
 import { v4 as uuid } from 'uuid';
 import { createHash } from 'crypto';
-import { normalizeArabicText } from '../messages/arabic-normalize';
+import { normalizeArabicText, expandArabicToken } from '../messages/arabic-normalize';
 
 export interface MemoryImport {
   id: string;
@@ -126,14 +126,40 @@ export const MEMORY_SEARCH_STOP_WORDS: ReadonlySet<string> = new Set([
   // ('شو' is 2 letters so the length filter drops it anyway; it is
   // listed explicitly so the intent is visible, not accidental.)
   'وين', 'ليش', 'ايش', 'شو', 'شنو', 'فين',
+  // Dialect pronouns + fillers (fix round 3): "احنا قررنا ايه" must
+  // tokenise to just the content word — "احنا" / "ايه" carry no
+  // evidence, and "يعني" / "يلا" are pure filler. All stored
+  // normalised (see the header comment above).
+  'انا', 'انت', 'انتي', 'احنا', 'انتو', 'هما',
+  'يلا', 'يعني', 'ايه', 'ازاي', 'كمان', 'برضو',
+  'هاد', 'هيدا', 'هيك', 'كده',
 ]);
 
-/** Distinctive query tokens: normalised, de-punctuated, stop-words dropped. */
+/**
+ * Distinctive query tokens: normalised, de-punctuated, stop-words
+ * dropped — then light-stemmed and synonym-expanded (arabic-normalize:
+ * `expandArabicToken`). "قررنا" becomes its stem "قرر" plus the whole
+ * decision group ("قرار"/"اتفق"/"تفق"/"اتفاق"/"حسم"), so a question
+ * phrased with "قرر" matches a message phrased with "اتفق" — the
+ * Instinct case ("شو قررنا؟" vs "اتفقنا نروح…").
+ *
+ * Still empty for a stop-words-only question (expansion never invents
+ * a token), so the "no evidence" path is unchanged. The Pg query
+ * grows one ILIKE/similarity clause per variant (OR-joined, ranked by
+ * matched-token count) — a message matching two variants of ONE word
+ * ("اتفقنا" contains both "اتفق" and "تفق") counts 2, a small ranking
+ * skew toward the synonym-matched hit, which is the hit we want.
+ */
 export function memorySearchTokens(query: string): string[] {
-  return normalizeArabicText(query)
+  const base = normalizeArabicText(query)
     .split(' ')
     .map((t) => t.replace(/[^\p{L}\p{N}]+/gu, ''))
     .filter((t) => t.length > 2 && !MEMORY_SEARCH_STOP_WORDS.has(t));
+  const expanded = new Set<string>();
+  for (const token of base) {
+    for (const variant of expandArabicToken(token)) expanded.add(variant);
+  }
+  return [...expanded];
 }
 
 /**

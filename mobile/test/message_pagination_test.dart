@@ -32,6 +32,28 @@ List<Message> _messages(int count) => List<Message>.generate(
 
 /// Fake honouring the new pagination contract.
 class _PaginatingRepository implements ChatRepository {
+  @override
+  Future<Conversation> removeParticipant({
+    required String conversationId,
+    required String userId,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Conversation> setParticipantRole({
+    required String conversationId,
+    required String userId,
+    required String role,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<bool> setMuted({
+    required String conversationId,
+    required bool muted,
+  }) =>
+      throw UnimplementedError();
+
   _PaginatingRepository(this.all);
 
   final List<Message> all; // chronological, oldest first

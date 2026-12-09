@@ -1026,4 +1026,159 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get openDecisions => 'لوحة القرارات';
+
+  @override
+  String get group_addMember => 'إضافة عضو';
+
+  @override
+  String get group_removeMember => 'إزالة عضو';
+
+  @override
+  String get group_removeMemberConfirm => 'إزالة هذا العضو من المجموعة؟';
+
+  @override
+  String get group_memberRemoved => 'تمت إزالة العضو';
+
+  @override
+  String get group_memberAdded => 'تمت إضافة العضو';
+
+  @override
+  String get group_makeAdmin => 'جعله مشرفاً';
+
+  @override
+  String get group_removeAdmin => 'إزالة الإشراف';
+
+  @override
+  String get group_roleUpdated => 'تم تحديث الدور';
+
+  @override
+  String get group_muted => 'تم الكتم';
+
+  @override
+  String get group_unmuted => 'تم إلغاء الكتم';
+
+  @override
+  String get group_mute => 'كتم';
+
+  @override
+  String get group_unmute => 'إلغاء الكتم';
+
+  @override
+  String get group_noMembers => 'لا يوجد أعضاء.';
+
+  @override
+  String get group_notFound => 'المجموعة غير موجودة.';
+
+  @override
+  String get group_couldNotLoad => 'تعذّر تحميل المجموعة.';
+
+  @override
+  String get group_couldNotLoadGroups => 'تعذّر تحميل المجموعات.';
+
+  @override
+  String get group_openChat => 'فتح المحادثة';
+
+  @override
+  String group_addMemberFailed(String error) {
+    return 'تعذّرت إضافة العضو: $error';
+  }
+
+  @override
+  String group_couldNotRemove(String error) {
+    return 'تعذّرت إزالة العضو: $error';
+  }
+
+  @override
+  String group_couldNotChangeRole(String error) {
+    return 'تعذّر تغيير الدور: $error';
+  }
+
+  @override
+  String group_couldNotMute(String error) {
+    return 'تعذّر تغيير الكتم: $error';
+  }
+
+  @override
+  String group_couldNotLeave(String error) {
+    return 'تعذّرت مغادرة المجموعة: $error';
+  }
+
+  @override
+  String get group_searchUsers => 'ابحث عن مستخدم بالاسم أو البريد';
+
+  @override
+  String get group_searchToAdd => 'اكتب للبحث عن مستخدمين لإضافتهم';
+
+  @override
+  String get group_noUsersFound => 'لا يوجد مستخدمون';
+
+  @override
+  String get group_nameRequired => 'اسم المجموعة مطلوب.';
+
+  @override
+  String get group_addAtLeastOne => 'أضف عضواً واحداً على الأقل.';
+
+  @override
+  String group_createFailed(String error) {
+    return 'تعذّر إنشاء المجموعة: $error';
+  }
+
+  @override
+  String get group_roleOwner => 'المالك';
+
+  @override
+  String get group_roleAdmin => 'مشرف';
+
+  @override
+  String get group_roleMember => 'عضو';
+
+  @override
+  String get group_you => 'أنت';
+
+  @override
+  String get group_onlyOwnerCanManage => 'مالك المجموعة فقط يمكنه إزالة الأعضاء أو تغيير الأدوار.';
+
+  @override
+  String group_membersCount(String count) {
+    return '$count أعضاء';
+  }
+
+  @override
+  String get group_noGroupsYet => 'لا توجد مجموعات بعد.\nأنشئ مجموعة للمحادثة مع عدة أشخاص معاً.';
+
+  @override
+  String get chat_mute => 'كتم';
+
+  @override
+  String get chat_unmute => 'إلغاء الكتم';
+
+  @override
+  String get admin_accessRequired => 'الوصول للإدارة مطلوب';
+
+  @override
+  String get admin_accessRequiredBody => 'ليس لديك صلاحية إدارة. تواصل مع أحد المشرفين إن احتجتها.';
+
+  @override
+  String get admin_users => 'المستخدمون';
+
+  @override
+  String get admin_reports => 'التقارير';
+
+  @override
+  String get admin_aiProviders => 'مزودات الذكاء الاصطناعي / النماذج';
+
+  @override
+  String get admin_agents => 'الوكلاء';
+
+  @override
+  String get admin_subscriptions => 'الاشتراكات';
+
+  @override
+  String get admin_systemHealth => 'صحة النظام';
+
+  @override
+  String get admin_auditLog => 'سجل التدقيق';
+
+  @override
+  String get group_nameLabel => 'اسم المجموعة';
 }

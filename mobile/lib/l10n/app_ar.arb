@@ -437,5 +437,101 @@
     }
   },
   "guestLinkExpires": "الرابط بينتهي بعد 7 أيام",
-  "openDecisions": "لوحة القرارات"
+  "openDecisions": "لوحة القرارات",
+  "group_addMember": "إضافة عضو",
+  "group_removeMember": "إزالة عضو",
+  "group_removeMemberConfirm": "إزالة هذا العضو من المجموعة؟",
+  "group_memberRemoved": "تمت إزالة العضو",
+  "group_memberAdded": "تمت إضافة العضو",
+  "group_makeAdmin": "جعله مشرفاً",
+  "group_removeAdmin": "إزالة الإشراف",
+  "group_roleUpdated": "تم تحديث الدور",
+  "group_muted": "تم الكتم",
+  "group_unmuted": "تم إلغاء الكتم",
+  "group_mute": "كتم",
+  "group_unmute": "إلغاء الكتم",
+  "group_noMembers": "لا يوجد أعضاء.",
+  "group_notFound": "المجموعة غير موجودة.",
+  "group_couldNotLoad": "تعذّر تحميل المجموعة.",
+  "group_couldNotLoadGroups": "تعذّر تحميل المجموعات.",
+  "group_openChat": "فتح المحادثة",
+  "group_addMemberFailed": "تعذّرت إضافة العضو: {error}",
+  "@group_addMemberFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "group_couldNotRemove": "تعذّرت إزالة العضو: {error}",
+  "@group_couldNotRemove": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "group_couldNotChangeRole": "تعذّر تغيير الدور: {error}",
+  "@group_couldNotChangeRole": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "group_couldNotMute": "تعذّر تغيير الكتم: {error}",
+  "@group_couldNotMute": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "group_couldNotLeave": "تعذّرت مغادرة المجموعة: {error}",
+  "@group_couldNotLeave": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "group_searchUsers": "ابحث عن مستخدم بالاسم أو البريد",
+  "group_searchToAdd": "اكتب للبحث عن مستخدمين لإضافتهم",
+  "group_noUsersFound": "لا يوجد مستخدمون",
+  "group_nameRequired": "اسم المجموعة مطلوب.",
+  "group_addAtLeastOne": "أضف عضواً واحداً على الأقل.",
+  "group_createFailed": "تعذّر إنشاء المجموعة: {error}",
+  "@group_createFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "group_roleOwner": "المالك",
+  "group_roleAdmin": "مشرف",
+  "group_roleMember": "عضو",
+  "group_you": "أنت",
+  "group_onlyOwnerCanManage": "مالك المجموعة فقط يمكنه إزالة الأعضاء أو تغيير الأدوار.",
+  "group_membersCount": "{count} أعضاء",
+  "@group_membersCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "group_noGroupsYet": "لا توجد مجموعات بعد.\nأنشئ مجموعة للمحادثة مع عدة أشخاص معاً.",
+  "chat_mute": "كتم",
+  "chat_unmute": "إلغاء الكتم",
+  "admin_accessRequired": "الوصول للإدارة مطلوب",
+  "admin_accessRequiredBody": "ليس لديك صلاحية إدارة. تواصل مع أحد المشرفين إن احتجتها.",
+  "admin_users": "المستخدمون",
+  "admin_reports": "التقارير",
+  "admin_aiProviders": "مزودات الذكاء الاصطناعي / النماذج",
+  "admin_agents": "الوكلاء",
+  "admin_subscriptions": "الاشتراكات",
+  "admin_systemHealth": "صحة النظام",
+  "admin_auditLog": "سجل التدقيق",
+  "group_nameLabel": "اسم المجموعة"
 }

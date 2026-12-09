@@ -1026,4 +1026,159 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get openDecisions => 'Decisions board';
+
+  @override
+  String get group_addMember => 'Add member';
+
+  @override
+  String get group_removeMember => 'Remove member';
+
+  @override
+  String get group_removeMemberConfirm => 'Remove this member from the group?';
+
+  @override
+  String get group_memberRemoved => 'Member removed';
+
+  @override
+  String get group_memberAdded => 'Member added';
+
+  @override
+  String get group_makeAdmin => 'Make admin';
+
+  @override
+  String get group_removeAdmin => 'Remove admin';
+
+  @override
+  String get group_roleUpdated => 'Role updated';
+
+  @override
+  String get group_muted => 'Muted';
+
+  @override
+  String get group_unmuted => 'Unmuted';
+
+  @override
+  String get group_mute => 'Mute';
+
+  @override
+  String get group_unmute => 'Unmute';
+
+  @override
+  String get group_noMembers => 'No members listed.';
+
+  @override
+  String get group_notFound => 'Group not found.';
+
+  @override
+  String get group_couldNotLoad => 'Could not load group.';
+
+  @override
+  String get group_couldNotLoadGroups => 'Could not load groups.';
+
+  @override
+  String get group_openChat => 'Open chat';
+
+  @override
+  String group_addMemberFailed(String error) {
+    return 'Could not add member: $error';
+  }
+
+  @override
+  String group_couldNotRemove(String error) {
+    return 'Could not remove member: $error';
+  }
+
+  @override
+  String group_couldNotChangeRole(String error) {
+    return 'Could not change role: $error';
+  }
+
+  @override
+  String group_couldNotMute(String error) {
+    return 'Could not change mute setting: $error';
+  }
+
+  @override
+  String group_couldNotLeave(String error) {
+    return 'Could not leave the group: $error';
+  }
+
+  @override
+  String get group_searchUsers => 'Search users by name or email';
+
+  @override
+  String get group_searchToAdd => 'Type to search for users to add';
+
+  @override
+  String get group_noUsersFound => 'No users found';
+
+  @override
+  String get group_nameRequired => 'Group name is required.';
+
+  @override
+  String get group_addAtLeastOne => 'Add at least one member.';
+
+  @override
+  String group_createFailed(String error) {
+    return 'Could not create group: $error';
+  }
+
+  @override
+  String get group_roleOwner => 'Owner';
+
+  @override
+  String get group_roleAdmin => 'Admin';
+
+  @override
+  String get group_roleMember => 'Member';
+
+  @override
+  String get group_you => 'You';
+
+  @override
+  String get group_onlyOwnerCanManage => 'Only the group owner can remove members or change roles.';
+
+  @override
+  String group_membersCount(String count) {
+    return '$count members';
+  }
+
+  @override
+  String get group_noGroupsYet => 'No groups yet.\nCreate a group to chat with several people at once.';
+
+  @override
+  String get chat_mute => 'Mute';
+
+  @override
+  String get chat_unmute => 'Unmute';
+
+  @override
+  String get admin_accessRequired => 'Admin access required';
+
+  @override
+  String get admin_accessRequiredBody => 'You do not have admin access. Contact an administrator if you need it.';
+
+  @override
+  String get admin_users => 'Users';
+
+  @override
+  String get admin_reports => 'Reports';
+
+  @override
+  String get admin_aiProviders => 'AI Providers / Models';
+
+  @override
+  String get admin_agents => 'Agents';
+
+  @override
+  String get admin_subscriptions => 'Subscriptions';
+
+  @override
+  String get admin_systemHealth => 'System Health';
+
+  @override
+  String get admin_auditLog => 'Audit Log';
+
+  @override
+  String get group_nameLabel => 'Group name';
 }

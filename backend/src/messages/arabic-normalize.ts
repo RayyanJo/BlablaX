@@ -49,6 +49,173 @@ export function arabicTokens(input: string): string[] {
   return normalized ? normalized.split(' ') : [];
 }
 
+/**
+ * Light Arabic stemmer for search (fix round 3, 2026-12-09 — Instinct:
+ * "ask your conversation" missed when the question was phrased with
+ * "قررنا" and the message with "اتفقنا").
+ *
+ * Edge-affix stripping ONLY — no internal-letter changes — because the
+ * index side is NOT stemmed: the query stem is matched by substring
+ * (ILIKE / rankSearchResults) against the normalised message text, so
+ * the stem must stay a contiguous substring of the original word
+ * ("اتفقنا" contains "تفق", "قررنا" contains "قرر"). Stripping an
+ * inner alef would break that ("اتفاق" does not contain "تفق").
+ *
+ *   - Suffixes, longest first, looped until stable: pronoun suffixes
+ *     (نا/ها/هم/هن/كم/كن — may leave a 2-letter stem: "رحنا" → "رح")
+ *     and plural/verb suffixes (ات/ون/ين/وا — must leave ≥ 3 letters,
+ *     so "مكان" is NOT cut to "مك" and "بنت" is NOT cut to "بن"),
+ *     then single-letter suffixes (ك/ي/ت — must leave ≥ 3 letters).
+ *     The single-letter ن is NOT stripped: it would cut "مكان" to
+ *     "مكا".
+ *     The final ه (ته مربوطة, already normalised from ة) is NOT
+ *     stripped: "مدرسة" → "مدرس" would conflate the school with a
+ *     (male) teacher, and group lookup below needs the ة-form.
+ *   - Prefixes, longest first, looped until stable: article forms
+ *     (وال/بال/فال/كال/لل/ال) then single letters (و/ف/ب/ل) then verb
+ *     prefixes (ست/ي/ت/ن/م — "نروح" → "روح", "متفقين" → "تفق").
+ *     The single-letter س (future marker) is NOT stripped: it would
+ *     cut "سيارة" to "اره". The prefix ا is deliberately NOT stripped: it is part of the
+ *     افتعال pattern ("اتفق", "اجتماع") and of names ("احمد") — the
+ *     synonym groups below unify those forms instead.
+ *   - Words of ≤ 3 letters are returned as-is (nothing safe to strip).
+ *
+ * Deliberately lossy and recall-biased: over-stemming ("سعيد" → "عيد",
+ * "مطعم" → "طعم") can only broaden matches, never lose a true one —
+ * the ranking (matched-token count, then recency) still puts the best
+ * hit first. This is NOT a real morphological analyser: irregular
+ * verbs ("راح" vs "روح"), broken plurals and true synonyms are handled
+ * by the small synonym groups below, and anything beyond that needs
+ * embeddings (see the round-3 report — next-round design).
+ */
+const ARABIC_SUFFIX_PRONOUN = ['نا', 'ها', 'هم', 'هن', 'كم', 'كن'];
+const ARABIC_SUFFIX_MULTI = ['ات', 'ون', 'ين', 'وا'];
+const ARABIC_SUFFIX_SINGLE = ['ك', 'ي', 'ت'];
+const ARABIC_PREFIX_MULTI = ['وال', 'بال', 'فال', 'كال', 'لل', 'ال'];
+const ARABIC_PREFIX_SINGLE = ['و', 'ف', 'ب', 'ل'];
+const ARABIC_PREFIX_VERB = ['ست', 'ي', 'ت', 'ن', 'م'];
+
+export function stemArabicWord(word: string): string {
+  const forms = arabicStemForms(word);
+  return forms[forms.length - 1];
+}
+
+/**
+ * Every form of a word along the stripping path: the normalised word,
+ * then the form after each affix stripped ("المطعم" → "مطعم" → "طعم",
+ * "متفقين" → "متفق" → "تفق"). `expandArabicToken` tests synonym-group
+ * membership against ALL of them, so a word whose final stem left its
+ * group ("طعم" is not in the food group — "مطعم" is) still expands.
+ */
+export function arabicStemForms(word: string): string[] {
+  const forms: string[] = [];
+  let w = normalizeArabicText(word);
+  if (!w) return forms;
+  forms.push(w);
+  if (w.length <= 3) return forms;
+  // Suffixes first (a pronoun suffix can hide a verb suffix: "قررناها").
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const suf of ARABIC_SUFFIX_PRONOUN) {
+      if (w.endsWith(suf) && w.length - suf.length >= 2) {
+        w = w.slice(0, -suf.length);
+        forms.push(w);
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) {
+      for (const suf of ARABIC_SUFFIX_MULTI) {
+        if (w.endsWith(suf) && w.length - suf.length >= 3) {
+          w = w.slice(0, -suf.length);
+          forms.push(w);
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) {
+      for (const suf of ARABIC_SUFFIX_SINGLE) {
+        if (w.endsWith(suf) && w.length - 1 >= 3) {
+          w = w.slice(0, -1);
+          forms.push(w);
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+  // Then prefixes, looped ("فالمطعم" → "المطعم" → "مطعم").
+  changed = true;
+  while (changed) {
+    changed = false;
+    for (const pre of [...ARABIC_PREFIX_MULTI, ...ARABIC_PREFIX_SINGLE, ...ARABIC_PREFIX_VERB]) {
+      if (!w.startsWith(pre) || w.length - pre.length < 3) continue;
+      // 'م' is a participle marker only before ت ("متفق" → "تفق");
+      // anywhere else it is part of the word ("مكان" → "كان" would
+      // turn a place into the verb "was" and match everywhere).
+      if (pre === 'م' && w[1] !== 'ت') continue;
+      w = w.slice(pre.length);
+      forms.push(w);
+      changed = true;
+      break;
+    }
+  }
+  return forms;
+}
+
+/**
+ * Small hand-built synonym groups (canonical → member stems, all in
+ * normalised form). A question token whose stem is a member expands to
+ * the whole group, so the phrasing of the question no longer has to
+ * match the phrasing of the message: "شو قررنا؟" (قررنا → قرر → the
+ * قرار group) matches a message that says "اتفقنا نروح…".
+ *
+ * Starter list only — the common decision / going / meeting /
+ * appointment / food verbs of a chat. Growing this list is cheap but
+ * manual; the real fix is semantic (embeddings), not a bigger list.
+ */
+export const ARABIC_SYNONYM_GROUPS: Readonly<Record<string, readonly string[]>> = {
+  // Deciding / agreeing — the Instinct case.
+  قرار: ['قرر', 'اتفق', 'تفق', 'اتفاق', 'حسم', 'قرار'],
+  // Going / leaving (dialect variants): نروح / رحنا / راح / ذهبنا.
+  روح: ['روح', 'رح', 'راح', 'ذهب', 'مشي'],
+  // Meeting / gathering.
+  اجتماع: ['اجتماع', 'لقاء', 'جلسه', 'قعد'],
+  // Appointment / date.
+  موعد: ['موعد', 'ميعاد'],
+  // Eating / food.
+  اكل: ['اكل', 'طعام', 'مطعم', 'عشا', 'غدا', 'فطور'],
+};
+
+/**
+ * Expand one query token to its stem plus its synonym group (if any),
+ * de-duplicated, stem first. Group membership is tested against every
+ * form on the stripping path (see `arabicStemForms`): a stem that lost
+ * a pronoun suffix may be the ة-form of a group member ("جلسنا" →
+ * "جلس" → member "جلسه"), so the lookup also tries each form + "ه".
+ */
+export function expandArabicToken(token: string): string[] {
+  const forms = arabicStemForms(token);
+  const stem = forms[forms.length - 1] ?? '';
+  const out = new Set<string>();
+  if (stem) out.add(stem);
+  const candidates = new Set<string>();
+  for (const f of forms) {
+    candidates.add(f);
+    if (!f.endsWith('ه')) candidates.add(`${f}ه`);
+  }
+  for (const [canonical, members] of Object.entries(ARABIC_SYNONYM_GROUPS)) {
+    if ([...candidates].some((c) => members.includes(c))) {
+      out.add(canonical);
+      for (const m of members) out.add(m);
+      break;
+    }
+  }
+  return [...out];
+}
+
 /** Character trigrams of a string, padded so short words still match. */
 export function trigrams(input: string): Set<string> {
   const padded = `  ${input} `;

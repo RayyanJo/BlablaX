@@ -2080,6 +2080,288 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Decisions board'**
   String get openDecisions;
+
+  /// No description provided for @group_addMember.
+  ///
+  /// In en, this message translates to:
+  /// **'Add member'**
+  String get group_addMember;
+
+  /// No description provided for @group_removeMember.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove member'**
+  String get group_removeMember;
+
+  /// No description provided for @group_removeMemberConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove this member from the group?'**
+  String get group_removeMemberConfirm;
+
+  /// No description provided for @group_memberRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'Member removed'**
+  String get group_memberRemoved;
+
+  /// No description provided for @group_memberAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Member added'**
+  String get group_memberAdded;
+
+  /// No description provided for @group_makeAdmin.
+  ///
+  /// In en, this message translates to:
+  /// **'Make admin'**
+  String get group_makeAdmin;
+
+  /// No description provided for @group_removeAdmin.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove admin'**
+  String get group_removeAdmin;
+
+  /// No description provided for @group_roleUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Role updated'**
+  String get group_roleUpdated;
+
+  /// No description provided for @group_muted.
+  ///
+  /// In en, this message translates to:
+  /// **'Muted'**
+  String get group_muted;
+
+  /// No description provided for @group_unmuted.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmuted'**
+  String get group_unmuted;
+
+  /// No description provided for @group_mute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get group_mute;
+
+  /// No description provided for @group_unmute.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute'**
+  String get group_unmute;
+
+  /// No description provided for @group_noMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'No members listed.'**
+  String get group_noMembers;
+
+  /// No description provided for @group_notFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Group not found.'**
+  String get group_notFound;
+
+  /// No description provided for @group_couldNotLoad.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load group.'**
+  String get group_couldNotLoad;
+
+  /// No description provided for @group_couldNotLoadGroups.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load groups.'**
+  String get group_couldNotLoadGroups;
+
+  /// No description provided for @group_openChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Open chat'**
+  String get group_openChat;
+
+  /// No description provided for @group_addMemberFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not add member: {error}'**
+  String group_addMemberFailed(String error);
+
+  /// No description provided for @group_couldNotRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not remove member: {error}'**
+  String group_couldNotRemove(String error);
+
+  /// No description provided for @group_couldNotChangeRole.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change role: {error}'**
+  String group_couldNotChangeRole(String error);
+
+  /// No description provided for @group_couldNotMute.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change mute setting: {error}'**
+  String group_couldNotMute(String error);
+
+  /// No description provided for @group_couldNotLeave.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not leave the group: {error}'**
+  String group_couldNotLeave(String error);
+
+  /// No description provided for @group_searchUsers.
+  ///
+  /// In en, this message translates to:
+  /// **'Search users by name or email'**
+  String get group_searchUsers;
+
+  /// No description provided for @group_searchToAdd.
+  ///
+  /// In en, this message translates to:
+  /// **'Type to search for users to add'**
+  String get group_searchToAdd;
+
+  /// No description provided for @group_noUsersFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No users found'**
+  String get group_noUsersFound;
+
+  /// No description provided for @group_nameRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Group name is required.'**
+  String get group_nameRequired;
+
+  /// No description provided for @group_addAtLeastOne.
+  ///
+  /// In en, this message translates to:
+  /// **'Add at least one member.'**
+  String get group_addAtLeastOne;
+
+  /// No description provided for @group_createFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not create group: {error}'**
+  String group_createFailed(String error);
+
+  /// No description provided for @group_roleOwner.
+  ///
+  /// In en, this message translates to:
+  /// **'Owner'**
+  String get group_roleOwner;
+
+  /// No description provided for @group_roleAdmin.
+  ///
+  /// In en, this message translates to:
+  /// **'Admin'**
+  String get group_roleAdmin;
+
+  /// No description provided for @group_roleMember.
+  ///
+  /// In en, this message translates to:
+  /// **'Member'**
+  String get group_roleMember;
+
+  /// No description provided for @group_you.
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get group_you;
+
+  /// No description provided for @group_onlyOwnerCanManage.
+  ///
+  /// In en, this message translates to:
+  /// **'Only the group owner can remove members or change roles.'**
+  String get group_onlyOwnerCanManage;
+
+  /// No description provided for @group_membersCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} members'**
+  String group_membersCount(String count);
+
+  /// No description provided for @group_noGroupsYet.
+  ///
+  /// In en, this message translates to:
+  /// **'No groups yet.\nCreate a group to chat with several people at once.'**
+  String get group_noGroupsYet;
+
+  /// No description provided for @chat_mute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute'**
+  String get chat_mute;
+
+  /// No description provided for @chat_unmute.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute'**
+  String get chat_unmute;
+
+  /// No description provided for @admin_accessRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Admin access required'**
+  String get admin_accessRequired;
+
+  /// No description provided for @admin_accessRequiredBody.
+  ///
+  /// In en, this message translates to:
+  /// **'You do not have admin access. Contact an administrator if you need it.'**
+  String get admin_accessRequiredBody;
+
+  /// No description provided for @admin_users.
+  ///
+  /// In en, this message translates to:
+  /// **'Users'**
+  String get admin_users;
+
+  /// No description provided for @admin_reports.
+  ///
+  /// In en, this message translates to:
+  /// **'Reports'**
+  String get admin_reports;
+
+  /// No description provided for @admin_aiProviders.
+  ///
+  /// In en, this message translates to:
+  /// **'AI Providers / Models'**
+  String get admin_aiProviders;
+
+  /// No description provided for @admin_agents.
+  ///
+  /// In en, this message translates to:
+  /// **'Agents'**
+  String get admin_agents;
+
+  /// No description provided for @admin_subscriptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Subscriptions'**
+  String get admin_subscriptions;
+
+  /// No description provided for @admin_systemHealth.
+  ///
+  /// In en, this message translates to:
+  /// **'System Health'**
+  String get admin_systemHealth;
+
+  /// No description provided for @admin_auditLog.
+  ///
+  /// In en, this message translates to:
+  /// **'Audit Log'**
+  String get admin_auditLog;
+
+  /// No description provided for @group_nameLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Group name'**
+  String get group_nameLabel;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

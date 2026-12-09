@@ -263,6 +263,30 @@ class ConversationsNotifier extends AsyncNotifier<List<Conversation>> {
     state = AsyncValue.data(_sorted(current));
   }
 
+  /// Mutes / unmutes a conversation for the caller only (fix round 3,
+  /// Instinct finding 2): `PATCH /conversations/:id/mute` via the
+  /// repository, and the list state updates from the server-confirmed
+  /// flag — the mute is persisted server-side (migration 012) and
+  /// restored from the `muted` field on every list fetch, so it is
+  /// never local-only. On failure the row keeps its old state and the
+  /// error is rethrown.
+  Future<void> setMuted(String conversationId, bool muted) async {
+    final bool confirmed = await ref
+        .read(chatRepositoryProvider)
+        .setMuted(conversationId: conversationId, muted: muted);
+    final List<Conversation>? current = state.valueOrNull;
+    if (current == null) return;
+    state = AsyncValue.data(
+      current
+          .map(
+            (Conversation c) => c.id == conversationId
+                ? c.copyWith(isMuted: confirmed)
+                : c,
+          )
+          .toList(),
+    );
+  }
+
   /// Removes a conversation from this device's list (fix round,
   /// item 19 — "delete conversation"). There is NO backend endpoint
   /// to delete a conversation, so this uses the leave endpoint
@@ -428,12 +452,29 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
   /// touching [_hasMoreOlder] — a poll every ~5 s must never flash the
   /// loading spinner or reset pagination. Failures are swallowed so a
   /// dead server leaves the last good messages on screen.
+  ///
+  /// In-flight optimistic messages (id `local-…`) are preserved across
+  /// the replace: the server list can never contain them yet, and a
+  /// wholesale replace would drop a bubble that is still uploading —
+  /// worst for voice notes, whose presign → PUT → complete upload
+  /// keeps the send in flight across several 5 s poll ticks on a slow
+  /// connection. Without this the bubble vanishes mid-upload, and the
+  /// send confirm afterwards finds no local id to replace, so the
+  /// message only reappears on the next poll tick — the "voice message
+  /// doesn't show immediately" delay (2026-12-09). The polling
+  /// fallback calls this unconditionally (unlike the chat screen's
+  /// resume path, which already skips a refresh while a message is
+  /// sending), so the guard has to live here. They sort last: they
+  /// are the newest messages in the conversation.
   Future<void> refreshSilently() async {
     try {
       final List<Message> fresh = await _withResolvedMedia(
         await ref.read(chatRepositoryProvider).getMessages(_conversationId),
       );
-      state = AsyncValue.data(fresh);
+      final List<Message> pending = (state.valueOrNull ?? <Message>[])
+          .where((Message m) => m.id.startsWith('local-'))
+          .toList();
+      state = AsyncValue.data(<Message>[...fresh, ...pending]);
     } catch (_) {
       // Best-effort: keep the last good messages; the next poll retries.
     }

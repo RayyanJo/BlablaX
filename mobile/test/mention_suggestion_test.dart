@@ -48,6 +48,28 @@ class _FakeSocketService extends SocketService {
 /// ChatRepository interface.
 class _FakeChatRepository implements ChatRepository {
   @override
+  Future<Conversation> removeParticipant({
+    required String conversationId,
+    required String userId,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Conversation> setParticipantRole({
+    required String conversationId,
+    required String userId,
+    required String role,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<bool> setMuted({
+    required String conversationId,
+    required bool muted,
+  }) =>
+      throw UnimplementedError();
+
+  @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnimplementedError('${invocation.memberName}');
 

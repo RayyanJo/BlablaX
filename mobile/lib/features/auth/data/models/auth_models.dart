@@ -18,6 +18,7 @@ class UserModel {
     this.bio,
     required this.createdAt,
     this.isVerified = false,
+    this.role = 'user',
   });
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
@@ -31,6 +32,11 @@ class UserModel {
           ? DateTime.now()
           : DateTime.parse(json['createdAt'] as String),
       isVerified: json['isVerified'] as bool? ?? false,
+      // App role from the server ('user' | 'moderator' | 'admin').
+      // `GET /users/me` returns it (publicViewResolved keeps role for
+      // the caller) and login/register return it in the `user` object
+      // — the JWT also carries it. Absent = plain user, never admin.
+      role: (json['role'] as String?) ?? 'user',
     );
   }
 
@@ -45,6 +51,11 @@ class UserModel {
   final DateTime createdAt;
   final bool isVerified;
 
+  /// App role from the server: 'user' | 'moderator' | 'admin'.
+  /// Drives the admin screen gate (see AdminScreen). Defaults to
+  /// 'user' — the app never assumes admin.
+  final String role;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'id': id,
         'displayName': displayName,
@@ -53,6 +64,7 @@ class UserModel {
         if (bio != null) 'bio': bio,
         'createdAt': createdAt.toIso8601String(),
         'isVerified': isVerified,
+        'role': role,
       };
 
   UserModel copyWith({
@@ -63,6 +75,7 @@ class UserModel {
     String? bio,
     DateTime? createdAt,
     bool? isVerified,
+    String? role,
   }) {
     return UserModel(
       id: id ?? this.id,
@@ -72,6 +85,7 @@ class UserModel {
       bio: bio ?? this.bio,
       createdAt: createdAt ?? this.createdAt,
       isVerified: isVerified ?? this.isVerified,
+      role: role ?? this.role,
     );
   }
 }

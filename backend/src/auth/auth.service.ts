@@ -190,8 +190,22 @@ export class AuthService {
     // issueTokens never counts the session being rotated out.
     return this.issueTokens(user, session.device, { userAgent: session.userAgent, ip: session.ip });
   }
-  async logout(refreshToken: string): Promise<void> {
-    try { const p = this.jwt.verify(refreshToken, { secret: this.config.get('jwt.refreshSecret') }); await this.sessions.deleteById(p.jti); } catch { /* already invalid — logout is idempotent */ }
+  /**
+   * Fix round 3 — both tokens are optional: a body-less logout is a
+   * plain {ok: true} (the client drops its tokens locally). When a
+   * token IS supplied its session is revoked best-effort, so logout
+   * actually logs out; an absent / expired / already-revoked token is
+   * a no-op — logout is idempotent and never 400s. The refresh token
+   * revokes the session it names; the access token (its jti IS the
+   * session id) revokes the caller's current session.
+   */
+  async logout(refreshToken?: string, accessToken?: string): Promise<void> {
+    if (refreshToken) {
+      try { const p = this.jwt.verify(refreshToken, { secret: this.config.get('jwt.refreshSecret') }); await this.sessions.deleteById(p.jti); } catch { /* already invalid — logout is idempotent */ }
+    }
+    if (accessToken) {
+      try { const p = this.jwt.verify(accessToken, { secret: this.config.get('jwt.accessSecret') }); await this.sessions.deleteById(p.jti); } catch { /* already invalid / expired — logout is idempotent */ }
+    }
   }
   /**
    * The caller's active sessions, in the agreed mobile contract shape

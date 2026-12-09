@@ -28,8 +28,15 @@ export class MessagesController {
   @Get() async list(@Param('conversationId') c: string, @CurrentUser('sub') u: string, @Query('limit') limit?: string, @Query('before') before?: string) { await this.assertMember(c, u); return this.msgs.list(c, limit ? parseInt(limit, 10) : 50, u, before); }
   @Patch(':id') edit(@Param('id') id: string, @CurrentUser('sub') u: string, @Body() dto: EditMessageDto) { return this.msgs.edit(id, u, dto.content); }
   @Delete(':id') remove(@Param('id') id: string, @CurrentUser('sub') u: string) { return this.msgs.delete(id, u); }
-  @Post(':id/read') read(@Param('id') id: string, @CurrentUser('sub') u: string) { return this.msgs.markRead(id, u); }
-  @Post(':id/delivered') delivered(@Param('id') id: string, @CurrentUser('sub') u: string) { return this.msgs.markDelivered(id, u); }
+  /**
+   * Fix round 3 — read / delivered are participant-only, like every
+   * other route here: assertMember 404s on a missing conversation and
+   * 403s on a non-participant, BEFORE the service touches readBy.
+   * (Before: no membership check at all — an outsider's POST .../read
+   * returned 201 and their id landed in readBy.)
+   */
+  @Post(':id/read') async read(@Param('conversationId') c: string, @Param('id') id: string, @CurrentUser('sub') u: string) { await this.assertMember(c, u); return this.msgs.markRead(id, u); }
+  @Post(':id/delivered') async delivered(@Param('conversationId') c: string, @Param('id') id: string, @CurrentUser('sub') u: string) { await this.assertMember(c, u); return this.msgs.markDelivered(id, u); }
   /** Per-participant delivery/read status for a message (participant-only). */
   @Get(':id/receipts') receipts(@Param('id') id: string, @CurrentUser('sub') u: string) { return this.msgs.getReceipts(id, u); }
   /** Toggle an emoji reaction on a message (participant-only). Returns {messageId, reactions} with reactedByMe for the caller. */

@@ -437,5 +437,101 @@
     }
   },
   "guestLinkExpires": "Link expires in 7 days",
-  "openDecisions": "Decisions board"
+  "openDecisions": "Decisions board",
+  "group_addMember": "Add member",
+  "group_removeMember": "Remove member",
+  "group_removeMemberConfirm": "Remove this member from the group?",
+  "group_memberRemoved": "Member removed",
+  "group_memberAdded": "Member added",
+  "group_makeAdmin": "Make admin",
+  "group_removeAdmin": "Remove admin",
+  "group_roleUpdated": "Role updated",
+  "group_muted": "Muted",
+  "group_unmuted": "Unmuted",
+  "group_mute": "Mute",
+  "group_unmute": "Unmute",
+  "group_noMembers": "No members listed.",
+  "group_notFound": "Group not found.",
+  "group_couldNotLoad": "Could not load group.",
+  "group_couldNotLoadGroups": "Could not load groups.",
+  "group_openChat": "Open chat",
+  "group_addMemberFailed": "Could not add member: {error}",
+  "@group_addMemberFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "group_couldNotRemove": "Could not remove member: {error}",
+  "@group_couldNotRemove": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "group_couldNotChangeRole": "Could not change role: {error}",
+  "@group_couldNotChangeRole": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "group_couldNotMute": "Could not change mute setting: {error}",
+  "@group_couldNotMute": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "group_couldNotLeave": "Could not leave the group: {error}",
+  "@group_couldNotLeave": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "group_searchUsers": "Search users by name or email",
+  "group_searchToAdd": "Type to search for users to add",
+  "group_noUsersFound": "No users found",
+  "group_nameRequired": "Group name is required.",
+  "group_addAtLeastOne": "Add at least one member.",
+  "group_createFailed": "Could not create group: {error}",
+  "@group_createFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "group_roleOwner": "Owner",
+  "group_roleAdmin": "Admin",
+  "group_roleMember": "Member",
+  "group_you": "You",
+  "group_onlyOwnerCanManage": "Only the group owner can remove members or change roles.",
+  "group_membersCount": "{count} members",
+  "@group_membersCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "group_noGroupsYet": "No groups yet.\nCreate a group to chat with several people at once.",
+  "chat_mute": "Mute",
+  "chat_unmute": "Unmute",
+  "admin_accessRequired": "Admin access required",
+  "admin_accessRequiredBody": "You do not have admin access. Contact an administrator if you need it.",
+  "admin_users": "Users",
+  "admin_reports": "Reports",
+  "admin_aiProviders": "AI Providers / Models",
+  "admin_agents": "Agents",
+  "admin_subscriptions": "Subscriptions",
+  "admin_systemHealth": "System Health",
+  "admin_auditLog": "Audit Log",
+  "group_nameLabel": "Group name"
 }

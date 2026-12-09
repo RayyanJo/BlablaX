@@ -175,10 +175,10 @@ class _ConversationListScreenState
   /// Long-press actions for one conversation tile (fix round,
   /// item 19 — WhatsApp-style DM menu): KEEPS the existing options
   /// (Ask the conversation, Share guest link, Archive) and ADDS
-  /// Pin/Unpin, Block (DM only) and Delete conversation / Leave group.
-  /// Mute is deliberately NOT here: there is no backend mute endpoint
-  /// (`Conversation.isMuted` is never written server-side), so a mute
-  /// row would be decorative. Every row below does something real.
+  /// Pin/Unpin, Mute/Unmute (server-persisted via `PATCH
+  /// /conversations/:id/mute`, fix round 3), Block (DM only) and
+  /// Delete conversation / Leave group. Every row below does
+  /// something real.
   Future<void> _showConversationActions(Conversation conversation) async {
     final AppLocalizations l10n = AppLocalizations.of(context);
     final String currentUserId = ref.read(authProvider).user?.id ?? '';
@@ -189,10 +189,14 @@ class _ConversationListScreenState
     await showModalBottomSheet<void>(
       context: context,
       builder: (BuildContext sheetContext) {
+        // Scrollable: the sheet now holds seven rows (pin, mute, ask,
+        // guest link, archive, block, delete) and must not overflow on
+        // short screens — a fixed Column overflowed by ~55px.
         return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
               ListTile(
                 leading: Icon(
                   pinned ? Icons.push_pin : Icons.push_pin_outlined,
@@ -201,6 +205,20 @@ class _ConversationListScreenState
                 onTap: () {
                   Navigator.of(sheetContext).pop();
                   unawaited(_togglePin(conversation));
+                },
+              ),
+              ListTile(
+                leading: Icon(
+                  conversation.isMuted
+                      ? Icons.volume_off_outlined
+                      : Icons.volume_up_outlined,
+                ),
+                title: Text(
+                  conversation.isMuted ? l10n.chat_unmute : l10n.chat_mute,
+                ),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  unawaited(_toggleMute(conversation));
                 },
               ),
               ListTile(
@@ -262,7 +280,8 @@ class _ConversationListScreenState
                   unawaited(_deleteConversation(conversation));
                 },
               ),
-            ],
+              ],
+            ),
           ),
         );
       },
@@ -278,6 +297,32 @@ class _ConversationListScreenState
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.toString())),
+      );
+    }
+  }
+
+  /// Mute / unmute for one conversation (groups + DMs): persisted
+  /// server-side (`PATCH /conversations/:id/mute`) and restored from
+  /// the `muted` field on every list fetch.
+  Future<void> _toggleMute(Conversation conversation) async {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    try {
+      await ref.read(conversationsProvider.notifier).setMuted(
+            conversation.id,
+            !conversation.isMuted,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            conversation.isMuted ? l10n.group_unmuted : l10n.group_muted,
+          ),
+        ),
+      );
+    } on AppException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.group_couldNotMute(e.message))),
       );
     }
   }

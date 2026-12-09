@@ -10,7 +10,7 @@
  * the in-memory fallback (per-token) passed its own unit tests.
  */
 import type { Pool } from 'pg';
-import { PgMemoryStore } from './memory.store';
+import { PgMemoryStore, memorySearchTokens } from './memory.store';
 
 /** Fake pg Pool: records every query's text + bound params, returns canned rows. */
 function makePool(rows: any[] = []) {
@@ -40,8 +40,37 @@ const CONV_ROW = {
   created_at: new Date('2026-12-09T17:00:00Z'),
 };
 
+describe('memorySearchTokens — stemming + synonym expansion (fix round 3)', () => {
+  it('expands "شو قررنا؟" to the decision stem + group, never the raw word', () => {
+    const tokens = memorySearchTokens('شو قررنا؟');
+    // Stem + whole group: the question phrased with قرر matches a
+    // message phrased with اتفق (the Instinct case).
+    expect(tokens).toContain('قرر');
+    expect(tokens).toContain('اتفق');
+    expect(tokens).toContain('قرار');
+    expect(tokens).not.toContain('شو');
+    expect(tokens).not.toContain('قررنا');
+  });
+
+  it('drops dialect pronouns/fillers: "احنا قررنا ايه؟" tokenises like "شو قررنا؟"', () => {
+    expect(new Set(memorySearchTokens('احنا قررنا ايه؟'))).toEqual(new Set(memorySearchTokens('شو قررنا؟')));
+  });
+
+  it('stems the article: "متى الاجتماع؟" → the meeting group', () => {
+    expect(memorySearchTokens('متى الاجتماع؟')).toEqual(
+      expect.arrayContaining(['اجتماع', 'لقاء', 'جلسه', 'قعد']),
+    );
+    expect(memorySearchTokens('متى الاجتماع؟')).not.toContain('الاجتماع');
+  });
+
+  it('is still empty for a stop-words-only question', () => {
+    expect(memorySearchTokens('شو متى؟')).toEqual([]);
+    expect(memorySearchTokens('احنا ايه؟')).toEqual([]);
+  });
+});
+
 describe('PgMemoryStore.searchImportMessages — per-token retrieval', () => {
-  it('tokenises "شو قررنا؟" and binds قررنا — never the whole question', async () => {
+  it('tokenises "شو قررنا؟" and binds the قرر stem + its اتفق synonym — never the whole question', async () => {
     const { pool, queries } = makePool([IMPORT_ROW]);
     const store = new PgMemoryStore(pool);
     const res = await store.searchImportMessages('imp-1', 'شو قررنا؟', 8);
@@ -50,9 +79,14 @@ describe('PgMemoryStore.searchImportMessages — per-token retrieval', () => {
     expect(res[0].content).toMatch(/المطعم/);
     expect(queries).toHaveLength(1);
     const { text, params } = queries[0];
-    // "شو" drops by length, "قررنا" is the only token: one ILIKE pair.
-    expect(params).toContain('%قررنا%');
-    expect(params).toContain('قررنا');
+    // "شو" drops by length, "قررنا" stems to "قرر" and expands to the
+    // decision group — one ILIKE pair per variant (6), OR-joined.
+    // The synonym "اتفق" is what actually matches the seeded row
+    // ("اتفقنا نروح على المطعم…"), which the old literal token missed.
+    expect(params).toContain('%قرر%');
+    expect(params).toContain('%اتفق%');
+    expect(params).toContain('اتفق');
+    expect(params).not.toContain('%قررنا%');
     expect(params).not.toContain('%شو قررنا%');
     expect(params).not.toContain('شو قررنا');
     expect(params.some((p) => typeof p === 'string' && (p as string).includes('شو'))).toBe(false);
@@ -62,21 +96,25 @@ describe('PgMemoryStore.searchImportMessages — per-token retrieval', () => {
     expect(params[params.length - 1]).toBe(8); // LIMIT bound last
   });
 
-  it('builds one ILIKE per token, OR-joined, for a multi-token question', async () => {
+  it('builds one ILIKE per token variant, OR-joined, for a multi-token question', async () => {
     const { pool, queries } = makePool([IMPORT_ROW]);
     const store = new PgMemoryStore(pool);
     await store.searchImportMessages('imp-1', 'قررنا الاجتماع يوم الخميس', 8);
 
     expect(queries).toHaveLength(1);
     const { text, params } = queries[0];
-    // Tokens: قررنا / الاجتماع / يوم / الخميس — one filter clause each.
+    // Tokens, stemmed + expanded: قررنا → 6 (decision group),
+    // الاجتماع → 4 (meeting group), يوم → 1, الخميس → 1: 12 clauses.
     // (ILIKE also appears in the matched-count expression, so count
     // the full "(ILIKE … OR similarity …)" filter clauses, not raw ILIKEs.)
-    expect((text.match(/\(content_normalized ILIKE \$\d+ OR similarity\(content_normalized, \$\d+\) > 0\.3\)/g) ?? []).length).toBe(4);
-    expect((text.match(/similarity\(content_normalized, \$\d+\) > 0\.3/g) ?? []).length).toBe(4);
+    expect((text.match(/\(content_normalized ILIKE \$\d+ OR similarity\(content_normalized, \$\d+\) > 0\.3\)/g) ?? []).length).toBe(12);
+    expect((text.match(/similarity\(content_normalized, \$\d+\) > 0\.3/g) ?? []).length).toBe(12);
     expect(text).toMatch(/\)\s*OR\s*\(/); // OR semantics, not AND
-    for (const tok of ['قررنا', 'الاجتماع', 'يوم', 'الخميس']) {
+    for (const tok of ['قرر', 'اتفق', 'اجتماع', 'يوم', 'خميس']) {
       expect(params).toContain(`%${tok}%`);
+    }
+    for (const tok of ['قررنا', 'الاجتماع', 'الخميس']) {
+      expect(params).not.toContain(`%${tok}%`);
     }
   });
 
@@ -108,7 +146,7 @@ describe('PgMemoryStore.searchImportMessages — per-token retrieval', () => {
     await store.searchImportMessages('imp-1', 'وين الاجتماع؟', 8);
 
     const { params } = queries[0];
-    expect(params).toContain('%الاجتماع%');
+    expect(params).toContain('%اجتماع%');
     expect(params.some((p) => typeof p === 'string' && (p as string).includes('وين'))).toBe(false);
   });
 });
@@ -128,10 +166,11 @@ describe('PgMemoryStore.searchConversationMessages — live-conversation retriev
     expect(text).toMatch(/FROM messages/);
     expect(text).toMatch(/conversation_id = \$1/);
     expect(text).toMatch(/deleted_at IS NULL/); // never ground an answer in a deleted message
-    // "متى" is a stop-word: only الاجتماع is bound, never the whole question.
-    expect(params).toContain('%الاجتماع%');
+    // "متى" is a stop-word: only the الاجتماع stem + meeting group are
+    // bound, never the whole question.
+    expect(params).toContain('%اجتماع%');
     expect(params.some((p) => typeof p === 'string' && (p as string).includes('متى'))).toBe(false);
-    expect((text.match(/\(content_normalized ILIKE \$\d+ OR similarity\(content_normalized, \$\d+\) > 0\.3\)/g) ?? []).length).toBe(1);
+    expect((text.match(/\(content_normalized ILIKE \$\d+ OR similarity\(content_normalized, \$\d+\) > 0\.3\)/g) ?? []).length).toBe(4);
     expect(text.indexOf('matched_tokens DESC')).toBeGreaterThan(-1);
   });
 

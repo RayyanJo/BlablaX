@@ -38,6 +38,14 @@ export const EXPIRY_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 /** Max messages soft-deleted per conversation per sweep (small batches). */
 export const EXPIRY_SWEEP_BATCH = 100;
 /**
+ * Ask-AI fallback window (fix round 3): when a question matches no
+ * message, "ask your conversation" grounds the answer in the most
+ * recent messages instead of answering with no context. Also the
+ * history size askAi hands to the model in that case (vs the usual
+ * MENTION_CONTEXT_MESSAGES = 20).
+ */
+export const ASK_AI_FALLBACK_MESSAGES = 50;
+/**
  * MessagesService — business rules only. Message rows live in the injected
  * MessageRepository (Postgres `messages` when DATABASE_URL is set, otherwise
  * the clearly-labelled in-memory fallback). The offline queue lives in the
@@ -184,6 +192,21 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     if (mediaId && (type === MessageType.IMAGE || type === MessageType.VIDEO || type === MessageType.VOICE || type === MessageType.FILE)) {
       await this.media?.requireReadyOwnedAsset(mediaId, senderId);
     }
+    // Fix round 3 — the reply target must exist in THIS conversation:
+    // reply_to_id is a Postgres FK (migrations/001_init.sql), so a
+    // missing original made the INSERT violate it and the send blew up
+    // with a 500. A missing / cross-conversation original is a 404
+    // instead. Only well-formed UUIDs are checked: a malformed
+    // replyToId keeps the reliability-round (8c) behaviour — the
+    // message is created and its quote resolves to null (pinned by
+    // messages-validation.spec.ts). A soft-deleted original is
+    // deliberately NOT a 404 either: the reply is still created and
+    // its quote resolves to null at enrichment (silent-delete rule —
+    // deleted content is never surfaced).
+    if (replyToId && UUID_RE.test(replyToId)) {
+      const orig = await this.repo.findById(replyToId);
+      if (!orig || orig.conversationId !== conversationId) throw new NotFoundException('Replied message not found');
+    }
     const created = await this.repo.create({ conversationId, senderId, type, content, mediaId, replyToId });
     // Delivery rows for every other participant start as 'sent'.
     const recipients = (participantIds ?? []).filter((id) => id !== senderId);
@@ -277,7 +300,7 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     // ride on the delivered message object (never in the reply text).
     // The trigger itself is excluded: a question must never cite
     // itself as its own evidence.
-    const citations = await this.retrieveCitations(conversationId, parsed.prompt, 3, triggerMessage.id);
+    const { citations } = await this.retrieveCitations(conversationId, parsed.prompt, 3, triggerMessage.id);
     await this.deliverAssistantMessage(
       conversationId,
       aiUserId,
@@ -298,19 +321,25 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
    * the in-memory fallback) one token at a time, because a whole
    * natural question never matches a message verbatim.
    *
+   * Fallback (fix round 3): when NOTHING matches — including a
+   * question with no searchable tokens at all — the answer is
+   * grounded in the most recent ASK_AI_FALLBACK_MESSAGES messages
+   * instead (newest first, the trigger / empty-content messages
+   * excluded), so "ask your conversation" never answers with no
+   * context. usedFallback tells the caller the history window grew.
+   *
    * Never throws: a failed retrieval means no citations, never a
    * failed reply. Deleted messages never ground an answer (the
-   * repository search already excludes them).
+   * repository search / list already excludes them).
    */
   private async retrieveCitations(
     conversationId: string,
     question: string,
     topK = 3,
     excludeId?: string,
-  ): Promise<Array<{ messageId: string; content: string }>> {
+  ): Promise<{ citations: Array<{ messageId: string; content: string }>; usedFallback: boolean }> {
     try {
       const tokens = memorySearchTokens(question);
-      if (tokens.length === 0) return [];
       const matched = new Map<string, { content: string; createdAt: Date; count: number }>();
       for (const token of tokens) {
         const hits = await this.repo.search(token, [conversationId], topK);
@@ -322,13 +351,29 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
           else matched.set(hit.id, { content: hit.content, createdAt: hit.createdAt, count: 1 });
         }
       }
-      return [...matched.entries()]
-        .sort((a, b) => b[1].count - a[1].count || b[1].createdAt.getTime() - a[1].createdAt.getTime())
-        .slice(0, topK)
-        .map(([messageId, hit]) => ({ messageId, content: citationSnippet(hit.content) }));
+      if (matched.size > 0) {
+        return {
+          citations: [...matched.entries()]
+            .sort((a, b) => b[1].count - a[1].count || b[1].createdAt.getTime() - a[1].createdAt.getTime())
+            .slice(0, topK)
+            .map(([messageId, hit]) => ({ messageId, content: citationSnippet(hit.content) })),
+          usedFallback: false,
+        };
+      }
+      // No match at all: fall back to the most recent messages.
+      // repo.list is chronological (oldest → newest) and already
+      // excludes deleted rows; take the last topK after excluding the
+      // trigger / empty content, newest first.
+      const recent = await this.repo.list(conversationId, ASK_AI_FALLBACK_MESSAGES);
+      const citations = recent
+        .filter((m) => m.id !== excludeId && m.content?.trim())
+        .slice(-topK)
+        .reverse()
+        .map((m) => ({ messageId: m.id, content: citationSnippet(m.content!) }));
+      return { citations, usedFallback: true };
     } catch (err) {
       this.logger.warn(`@AI citation retrieval failed: ${(err as Error).message}`);
-      return [];
+      return { citations: [], usedFallback: false };
     }
   }
   /**
@@ -336,7 +381,8 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
    *
    * Persists NOTHING — no user message, no AI message, no realtime
    * emit, no push, no auto-unarchive. Same generation path as the @AI
-   * mention reply (same last-20 history, same model rules, same E2EE
+   * mention reply (same last-20 history — last-50 when the no-match
+   * fallback grounds the answer —, same model rules, same E2EE
    * refusal, same free-tier daily quota through
    * MentionService.generateReply), so the answer is identical to
    * asking @AI in the chat — only the asker ever sees it. Citations
@@ -357,7 +403,13 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     // Membership first (404 unknown, 403 non-member) — the same
     // check the mention path gets for free inside send().
     await this.convs.get(conversationId, userId);
-    const history = await this.repo.list(conversationId, MENTION_CONTEXT_MESSAGES);
+    // Retrieval FIRST (fix round 3): when nothing matches, the
+    // fallback grounds the answer in the last
+    // ASK_AI_FALLBACK_MESSAGES messages, so the model gets that same
+    // wider history window instead of the usual last-20.
+    const { citations, usedFallback } = await this.retrieveCitations(conversationId, question);
+    const historyLimit = usedFallback ? ASK_AI_FALLBACK_MESSAGES : MENTION_CONTEXT_MESSAGES;
+    const history = await this.repo.list(conversationId, historyLimit);
     const aiUserId = await this.mention.getAiUserId().catch(() => undefined);
     if (!aiUserId) {
       throw new Error('The AI assistant is not configured on this server yet. Please try again later.');
@@ -375,7 +427,6 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
       isE2ee,
       aiUserId,
     });
-    const citations = await this.retrieveCitations(conversationId, question);
     return { reply: result.content, citations, model: result.model };
   }
   /**
@@ -596,14 +647,30 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     }
     return { items: out, total };
   }
+  /**
+   * Fix round 3 — membership gate for markRead / markDelivered
+   * (defence in depth behind the controller's assertMember, same
+   * pattern as getReceipts): the message is loaded first (404 when
+   * missing / malformed), then a non-participant gets 403. Skipped
+   * when no conversations service is wired (older manual
+   * constructions), exactly like getReceipts.
+   */
+  private async assertParticipant(conversationId: string, userId: string): Promise<void> {
+    if (this.convs && !(await this.convs.isParticipant(conversationId, userId))) {
+      throw new ForbiddenException('Not a participant of this conversation');
+    }
+  }
   async markRead(id: string, userId: string): Promise<Message> {
+    const m = await this.require(id);
+    await this.assertParticipant(m.conversationId, userId);
     const updated = await this.repo.addReader(id, userId); if (!updated) throw new NotFoundException('Message not found');
     await this.deliveries.markRead(id, userId);
     return this.enrich(updated, userId);
   }
   /** Mark a message delivered to a participant (does not imply read). */
   async markDelivered(id: string, userId: string): Promise<MessageDelivery | undefined> {
-    await this.require(id);
+    const m = await this.require(id);
+    await this.assertParticipant(m.conversationId, userId);
     return this.deliveries.markDelivered(id, userId);
   }
   /**

@@ -527,6 +527,7 @@ class Conversation {
     this.unreadCount = 0,
     required this.updatedAt,
     required this.participantIds,
+    this.participantRoles = const <String, String>{},
     this.isMuted = false,
     this.disappearingSeconds,
     this.archived = false,
@@ -546,6 +547,23 @@ class Conversation {
         })
         .where((String id) => id.isNotEmpty)
         .toList();
+    // Roles come from the backend participants objects
+    // (`GET /conversations` returns `{userId, role, joinedAt, muted}` per
+    // participant — see backend pg-repositories `listParticipants`).
+    // Unknown/absent roles default to 'member'; the server is the
+    // authority (remove = owner only, add = owner/admin, role = owner
+    // only — ConversationsService), the UI only hides what the server
+    // would reject with 403.
+    final Map<String, String> participantRoles = <String, String>{};
+    for (final dynamic p in rawParticipants) {
+      if (p is Map<String, dynamic>) {
+        final String userId = p['userId'] as String? ?? '';
+        if (userId.isNotEmpty) {
+          participantRoles[userId] =
+              (p['role'] as String?) ?? 'member';
+        }
+      }
+    }
     final Map<String, dynamic>? lastMessageJson =
         json['lastMessage'] as Map<String, dynamic>?;
     return Conversation(
@@ -565,7 +583,13 @@ class Conversation {
               : DateTime.parse(json['createdAt'] as String))
           : DateTime.parse(json['updatedAt'] as String),
       participantIds: participantIds,
-      isMuted: json['isMuted'] as bool? ?? false,
+      participantRoles: participantRoles,
+      // The backend calls this field `muted` (ConversationsService
+      // attaches the caller's own membership flag as `muted`; the old
+      // `isMuted` key never arrives, so mute state never restored).
+      // `isMuted` is kept as a fallback for cached/local payloads.
+      isMuted:
+          json['muted'] as bool? ?? json['isMuted'] as bool? ?? false,
       disappearingSeconds: (json['disappearingSeconds'] as num?)?.toInt(),
       archived: json['archived'] as bool? ?? false,
     );
@@ -579,7 +603,18 @@ class Conversation {
   final int unreadCount;
   final DateTime updatedAt;
   final List<String> participantIds;
+
+  /// Per-participant role from the server (`owner` | `admin` |
+  /// `member`), keyed by user id. Empty when the payload carried only
+  /// bare ids (old cache) — callers treat a missing role as 'member'.
+  final Map<String, String> participantRoles;
+
   final bool isMuted;
+
+  /// The caller's role in this conversation ('owner' | 'admin' |
+  /// 'member'; 'member' when unknown). Drives which group-management
+  /// buttons the UI shows; the server still enforces every rule.
+  String roleOf(String userId) => participantRoles[userId] ?? 'member';
 
   /// Disappearing-messages timer for this conversation in seconds, or
   /// null when the timer is off.
@@ -612,6 +647,13 @@ class Conversation {
         'unreadCount': unreadCount,
         'updatedAt': updatedAt.toIso8601String(),
         'participantIds': participantIds,
+        'participants': participantIds
+            .map((String userId) => <String, dynamic>{
+                  'userId': userId,
+                  'role': roleOf(userId),
+                })
+            .toList(),
+        'muted': isMuted,
         'isMuted': isMuted,
         if (disappearingSeconds != null)
           'disappearingSeconds': disappearingSeconds,
@@ -627,6 +669,7 @@ class Conversation {
     int? unreadCount,
     DateTime? updatedAt,
     List<String>? participantIds,
+    Map<String, String>? participantRoles,
     bool? isMuted,
     int? disappearingSeconds,
     bool? archived,
@@ -643,6 +686,7 @@ class Conversation {
       unreadCount: unreadCount ?? this.unreadCount,
       updatedAt: updatedAt ?? this.updatedAt,
       participantIds: participantIds ?? this.participantIds,
+      participantRoles: participantRoles ?? this.participantRoles,
       isMuted: isMuted ?? this.isMuted,
       disappearingSeconds: disappearingSeconds ?? this.disappearingSeconds,
       archived: archived ?? this.archived,
@@ -660,6 +704,7 @@ class Conversation {
       unreadCount: unreadCount,
       updatedAt: updatedAt,
       participantIds: participantIds,
+      participantRoles: participantRoles,
       isMuted: isMuted,
       disappearingSeconds: disappearingSeconds,
       archived: archived,

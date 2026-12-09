@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { AuthService, SessionClientInfo } from './auth.service';
-import { LoginDto, RefreshDto, RegisterDto, GoogleLoginDto, TwoFactorCodeDto, TwoFactorVerifyDto } from './dto';
+import { LoginDto, LogoutDto, RefreshDto, RegisterDto, GoogleLoginDto, TwoFactorCodeDto, TwoFactorVerifyDto } from './dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthRateLimitGuard } from '../common/security/rate-limit.guard';
@@ -31,7 +31,18 @@ export class AuthController {
   /** Google sign-in: verifies the Google ID token, creates or links the account, issues the same token pair as login. */
   @Post('google') async google(@Req() req: Request, @Body() dto: GoogleLoginDto) { const { user, tokens } = await this.auth.loginWithGoogle(dto.idToken, clientInfo(req)); return { user: { id: user.id, email: user.email, displayName: user.displayName, role: user.role }, tokens }; }
   @Post('refresh') async refresh(@Body() dto: RefreshDto) { return this.auth.refresh(dto.refreshToken); }
-  @Post('logout') async logout(@Body() dto: RefreshDto) { await this.auth.logout(dto.refreshToken); return { ok: true }; }
+  /**
+   * Fix round 3 — the body is optional (LogoutDto: refreshToken
+   * optional). No body at all → 200 {ok: true}; when the caller sends
+   * a Bearer access token it is passed through so the current session
+   * is revoked server-side even without a refresh token.
+   */
+  @Post('logout') async logout(@Req() req: Request, @Body() dto?: LogoutDto) {
+    const header = req.headers.authorization;
+    const accessToken = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : undefined;
+    await this.auth.logout(dto?.refreshToken, accessToken);
+    return { ok: true };
+  }
   /**
    * Active sessions for the caller (reliability item 11, agreed with
    * the mobile sessions screen): 200 [{id, createdAt, lastUsedAt,

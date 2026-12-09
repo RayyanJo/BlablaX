@@ -66,6 +66,28 @@ class _RecordingSocketService extends SocketService {
 }
 
 class _RecordingChatRepository implements ChatRepository {
+  @override
+  Future<Conversation> removeParticipant({
+    required String conversationId,
+    required String userId,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Conversation> setParticipantRole({
+    required String conversationId,
+    required String userId,
+    required String role,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<bool> setMuted({
+    required String conversationId,
+    required bool muted,
+  }) =>
+      throw UnimplementedError();
+
   List<Message> messages = <Message>[];
   final List<String> deletedMessageIds = <String>[];
 

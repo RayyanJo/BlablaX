@@ -93,6 +93,57 @@ describe('MessagesService.askAi (private @AI Q&A)', () => {
     expect(repo).toBeDefined();
   });
 
+  it('matches a differently-phrased question via Arabic stemming + synonyms (Instinct case)', async () => {
+    const { s } = setup();
+    // The message phrases the decision with "اتفقنا", the question
+    // with "قررنا" — different words, same decision. Before fix
+    // round 3 the token match missed and citations came back empty.
+    const seed = await s.send('c1', 'u1', MessageType.TEXT, 'اتفقنا نروح عالمطعم يوم الجمعة', undefined, undefined, ['u1', 'u2']);
+    const result = await s.askAi('u1', 'c1', 'شو قررنا؟');
+    expect(result.reply).toBe('AI reply here.');
+    expect(result.citations.length).toBeGreaterThanOrEqual(1);
+    expect(result.citations[0].messageId).toBe(seed.id);
+    expect(result.citations[0].content).toMatch(/المطعم/);
+  });
+
+  it('falls back to the most recent messages when nothing matches (fix round 3)', async () => {
+    const { s, gatewayCalls } = setup();
+    const older = await s.send('c1', 'u1', MessageType.TEXT, 'قررنا نروح عالمطعم يوم الجمعة', undefined, undefined, ['u1', 'u2']);
+    const newer = await s.send('c1', 'u2', MessageType.TEXT, 'اشترينا تذاكر السينما أمس', undefined, undefined, ['u1', 'u2']);
+    // No token of this question matches either seeded message.
+    const result = await s.askAi('u1', 'c1', 'شو لون الفيل البنفسجي؟');
+    expect(result.reply).toBe('AI reply here.');
+    // Fallback citations: non-empty, newest first.
+    expect(result.citations.length).toBeGreaterThanOrEqual(1);
+    expect(result.citations[0].messageId).toBe(newer.id);
+    expect(result.citations[0].content).toMatch(/السينما/);
+    expect(result.citations.map((c) => c.messageId)).toContain(older.id);
+    // The model got the wider last-50 history window (not last-20):
+    // the gateway request carries the seeded messages as context
+    // (buildMessages drops only the last one as the trigger).
+    expect(gatewayCalls).toHaveLength(1);
+    const reqMessages = (gatewayCalls[0].req as { messages?: Array<{ content?: string }> }).messages ?? [];
+    expect(reqMessages.some((m) => m.content?.includes('عالمطعم'))).toBe(true);
+  });
+
+  it('fallback widens the model history to the last 50 (not 20)', async () => {
+    const { s, gatewayCalls } = setup();
+    // 25 messages, none matching the question's tokens.
+    for (let i = 1; i <= 25; i++) {
+      await s.send('c1', 'u1', MessageType.TEXT, `رسالة رقم ${i} عن الطقس`, undefined, undefined, ['u1', 'u2']);
+    }
+    const result = await s.askAi('u1', 'c1', 'شو لون الفيل البنفسجي؟');
+    expect(result.reply).toBe('AI reply here.');
+    // Fallback citations: the 3 newest.
+    expect(result.citations).toHaveLength(3);
+    expect(result.citations[0].content).toMatch(/رسالة رقم 25/);
+    // The gateway saw ALL 25 messages — a last-20 window would have
+    // dropped the first five (buildMessages drops only the newest
+    // one as the trigger, so #24 is the newest context message).
+    const reqMessages = (gatewayCalls[0].req as { messages?: Array<{ content?: string }> }).messages ?? [];
+    expect(reqMessages.some((m) => m.content?.includes('رسالة رقم 1 '))).toBe(true);
+    expect(reqMessages.some((m) => m.content?.includes('رسالة رقم 24'))).toBe(true);
+  });
   it('refuses a non-member with 403 and an unknown conversation with 404', async () => {
     const { s } = setup();
     await expect(s.askAi('u3', 'c1', 'hi')).rejects.toBeInstanceOf(ForbiddenException);

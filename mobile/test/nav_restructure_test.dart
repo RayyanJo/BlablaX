@@ -68,6 +68,28 @@ class _EmptyStoriesFeed extends StoriesFeedNotifier {
 
 /// Serves canned data; every untested call throws.
 class _FakeChatRepository implements ChatRepository {
+  @override
+  Future<Conversation> removeParticipant({
+    required String conversationId,
+    required String userId,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<Conversation> setParticipantRole({
+    required String conversationId,
+    required String userId,
+    required String role,
+  }) =>
+      throw UnimplementedError();
+
+  @override
+  Future<bool> setMuted({
+    required String conversationId,
+    required bool muted,
+  }) =>
+      throw UnimplementedError();
+
   List<Message> messages = <Message>[];
   List<Conversation> conversations = <Conversation>[];
   List<Conversation> archived = <Conversation>[];
