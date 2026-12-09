@@ -14,6 +14,7 @@
  * No live Pollinations, S3 or Postgres is used: `global.fetch` is
  * stubbed and MediaService is a mock.
  */
+import { Logger } from '@nestjs/common';
 import {
   ImageGenerationService,
   ImagePromptInvalidError,
@@ -149,7 +150,13 @@ describe('ImageGenerationService', () => {
       const promise = service.generate('user-1', 'a cat', undefined);
       await jest.advanceTimersByTimeAsync(10_000);
       const out = await promise;
-      expect(out).toEqual({ mediaId: 'media-123', mediaUrl: 'https://b2.example/presigned.jpg?x=1' });
+      expect(out).toEqual(expect.objectContaining({
+        mediaId: 'media-123',
+        mediaUrl: 'https://b2.example/presigned.jpg?x=1',
+      }));
+      expect(out.sourceUrl).toContain('https://image.pollinations.ai/prompt/a%20cat');
+      // The retry re-uses the same generation URL (same seed).
+      expect(fetchSpy.mock.calls[0][0]).toBe(fetchSpy.mock.calls[1][0]);
       expect(fetchSpy).toHaveBeenCalledTimes(2);
       expect(await service.countToday('user-1')).toBe(1);
     } finally {
@@ -216,7 +223,11 @@ describe('ImageGenerationService', () => {
   it('stores the bytes via the B2 media flow and records the generation once', async () => {
     fetchSpy.mockResolvedValue(jpegResponse());
     const out = await service.generate('user-1', 'a blue dolphin', '768x1152');
-    expect(out).toEqual({ mediaId: 'media-123', mediaUrl: 'https://b2.example/presigned.jpg?x=1' });
+    expect(out).toEqual(expect.objectContaining({
+      mediaId: 'media-123',
+      mediaUrl: 'https://b2.example/presigned.jpg?x=1',
+    }));
+    expect(out.sourceUrl).toBe(String(fetchSpy.mock.calls[0][0]));
     // Pollinations URL: prompt url-encoded, flux model, portrait dims, nologo.
     const calledUrl = String(fetchSpy.mock.calls[0][0]);
     expect(calledUrl).toContain('https://image.pollinations.ai/prompt/a%20blue%20dolphin');
@@ -238,5 +249,63 @@ describe('ImageGenerationService', () => {
     fetchSpy.mockResolvedValue(jpegResponse());
     await service.generate('user-1', 'a cat', undefined);
     expect(String(fetchSpy.mock.calls[0][0])).toContain('width=1024&height=1024');
+  });
+
+  // Wrong-image investigation (2026-12-09): Ibrahim asked for "a cat
+  // playing with a ball of wool" and got a person in pink — nothing
+  // like a cat. The backend sent the prompt verbatim with NO seed, so
+  // Pollinations could serve a stale/cached image for that prompt.
+  // Every generation must therefore carry its own random seed (a
+  // fresh image, never a cached repeat), and the exact upstream URL
+  // must be logged + returned so a wrong image can be traced.
+  function seedOf(url: string): string | null {
+    return new URL(url).searchParams.get('seed');
+  }
+
+  it('uses a different random seed on every generation', async () => {
+    fetchSpy.mockImplementation(() => jpegResponse());
+    await service.generate('user-1', 'a cat playing with a ball of wool', undefined);
+    await service.generate('user-1', 'a cat playing with a ball of wool', undefined);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const seed1 = seedOf(String(fetchSpy.mock.calls[0][0]));
+    const seed2 = seedOf(String(fetchSpy.mock.calls[1][0]));
+    expect(seed1).toMatch(/^\d+$/);
+    expect(seed2).toMatch(/^\d+$/);
+    expect(seed1).not.toBe(seed2);
+  });
+
+  it('keeps model=flux, nologo=true and the encoded prompt alongside the seed', async () => {
+    fetchSpy.mockResolvedValue(jpegResponse());
+    await service.generate('user-1', 'a cat playing with a ball of wool', undefined);
+    const calledUrl = String(fetchSpy.mock.calls[0][0]);
+    expect(calledUrl).toContain('https://image.pollinations.ai/prompt/a%20cat%20playing%20with%20a%20ball%20of%20wool');
+    expect(calledUrl).toContain('model=flux');
+    expect(calledUrl).toContain('nologo=true');
+    expect(seedOf(calledUrl)).toMatch(/^\d+$/);
+  });
+
+  it('returns the exact Pollinations URL used as sourceUrl', async () => {
+    fetchSpy.mockResolvedValue(jpegResponse());
+    const out = await service.generate('user-1', 'a cat playing with a ball of wool', undefined);
+    const calledUrl = String(fetchSpy.mock.calls[0][0]);
+    expect(out.sourceUrl).toBe(calledUrl);
+    expect(out.mediaId).toBe('media-123');
+  });
+
+  it('logs the generation with mediaId, seed and full source URL', async () => {
+    const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    try {
+      fetchSpy.mockResolvedValue(jpegResponse());
+      const out = await service.generate('user-1', 'a cat playing with a ball of wool', undefined);
+      const calledUrl = String(fetchSpy.mock.calls[0][0]);
+      const seed = seedOf(calledUrl);
+      const logged = logSpy.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(logged).toContain('media-123');
+      expect(logged).toContain(String(seed));
+      expect(logged).toContain(calledUrl);
+      expect(logged).toContain(String(out.sourceUrl));
+    } finally {
+      logSpy.mockRestore();
+    }
   });
 });

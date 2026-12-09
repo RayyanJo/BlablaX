@@ -20,20 +20,33 @@
  *      (MediaService.storeBytes — same S3 bucket, key scheme and
  *      `media_assets` row as the presign/complete flow). The B2
  *      mediaId is the permanent reference; the Pollinations URL is
- *      never stored or returned as one.
+ *      never used as the image reference — it is returned only as
+ *      `sourceUrl` (traceability) and logged, so a wrong image can
+ *      be traced back to the exact upstream request.
  *   5. Record the generation (only on success — a failed generation
- *      consumes no quota) and return `{ mediaId, mediaUrl }`, where
- *      `mediaUrl` is a 15-minute presigned GET URL for preview. The
- *      app sends the image into a chat as a NORMAL image message
- *      (POST /conversations/:id/messages with `type: "image"` and
- *      this `mediaId`), so it renders, forwards and views like any
- *      image.
+ *      consumes no quota) and return `{ mediaId, mediaUrl,
+ *      sourceUrl }`, where `mediaUrl` is a 15-minute presigned GET
+ *      URL for preview. The app sends the image into a chat as a
+ *      NORMAL image message (POST /conversations/:id/messages with
+ *      `type: "image"` and this `mediaId`), so it renders, forwards
+ *      and views like any image.
+ *
+ * Seed (wrong-image investigation, 2026-12-09): Ibrahim asked for "a
+ * cat playing with a ball of wool" and got a person in pink. The
+ * backend used to send the prompt verbatim with NO seed, so
+ * Pollinations could answer a stale/cached image for that prompt
+ * (its anonymous tier caches by prompt URL). Every generation now
+ * carries a fresh random `seed` in the Pollinations URL, so each
+ * request generates a new image instead of re-serving a cached one.
+ * The seed + full upstream URL are logged per generation and the
+ * URL is returned as `sourceUrl` for tracing.
  *
  * Safety: prompts come only from the requesting user's request body —
  * no prompt content is ever taken from other messages, AI replies or
  * stored data.
  */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
+import { randomInt } from 'node:crypto';
 import { MediaService } from '../media/media.service';
 import { fetchWithTimeout, readErrorBody } from './providers/sse.util';
 
@@ -147,6 +160,8 @@ export function startOfUtcDay(now = new Date()): Date {
 
 @Injectable()
 export class ImageGenerationService {
+  private readonly logger = new Logger(ImageGenerationService.name);
+
   constructor(
     private readonly media: MediaService,
     @Inject(IMAGE_GENERATION_STORE) private readonly store: ImageGenerationStore,
@@ -164,7 +179,11 @@ export class ImageGenerationService {
    * ImagePromptInvalidError (400), ImageQuotaExceededError (429) or
    * ImageProviderError (502) — never a fake image.
    */
-  async generate(userId: string, prompt: unknown, size: unknown): Promise<{ mediaId: string; mediaUrl: string }> {
+  async generate(
+    userId: string,
+    prompt: unknown,
+    size: unknown,
+  ): Promise<{ mediaId: string; mediaUrl: string; sourceUrl: string }> {
     const cleanPrompt = typeof prompt === 'string' ? prompt.trim() : '';
     if (!cleanPrompt) throw new ImagePromptInvalidError('A prompt is required to generate an image.');
     if (cleanPrompt.length > IMAGE_GENERATION_MAX_PROMPT_CHARS) {
@@ -186,9 +205,15 @@ export class ImageGenerationService {
     }
 
     const { width, height } = IMAGE_SIZES[sizeKey];
+    // A fresh random seed per generation: Pollinations caches by
+    // prompt URL, so a seedless repeat of the same prompt can be
+    // answered with a stale/cached image (2026-12-09: a cat prompt
+    // came back as a person in pink). The seed is drawn once per
+    // generation — the automatic retry re-uses the same URL/seed.
+    const seed = randomInt(0, 2 ** 31);
     const url =
       `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt)}` +
-      `?model=flux&width=${width}&height=${height}&nologo=true`;
+      `?model=flux&width=${width}&height=${height}&nologo=true&seed=${seed}`;
 
     // One retry on the provider's rate/capacity rejections (402/429/
     // 503) — see IMAGE_GENERATION_MAX_ATTEMPTS. Any other failure
@@ -245,6 +270,9 @@ export class ImageGenerationService {
     // Only a stored image consumes quota: a failure above leaves the
     // count untouched, so the user can retry.
     await this.store.record(userId, asset.id);
-    return { mediaId: asset.id, mediaUrl };
+    // Traceability for wrong-image reports: the exact upstream URL
+    // (public — no keys) + the seed that produced this image.
+    this.logger.log(`image generated mediaId=${asset.id} seed=${seed} sourceUrl=${url}`);
+    return { mediaId: asset.id, mediaUrl, sourceUrl: url };
   }
 }
