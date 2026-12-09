@@ -1,17 +1,28 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { MessagesService } from './messages.service';
+import { MessagesService, Message } from './messages.service';
 import { EditMessageDto, SendMessageDto, ToggleReactionDto } from './dto';
-import { ConversationsService } from '../conversations/conversations.service';
+import { ConversationsService, Conversation } from '../conversations/conversations.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { ForbiddenException } from '@nestjs/common';
 @Controller('conversations/:conversationId/messages') @UseGuards(JwtAuthGuard)
 export class MessagesController {
   constructor(private readonly msgs: MessagesService, private readonly convs: ConversationsService) {}
-  private async assertMember(convId: string, userId: string) { if (!(await this.convs.isParticipant(convId, userId))) throw new ForbiddenException('Not a participant'); }
+  /**
+   * Reliability round, item 8c: resolve the conversation first — a
+   * malformed / missing conversation id 404s here (ConversationsService
+   * validates the UUID shape) instead of the old behaviour, where a
+   * participant check on a garbage id fell through to 403 (or, against
+   * Postgres, a 500 on the uuid column). A real conversation the caller
+   * is not in still 403s.
+   */
+  private async assertMember(convId: string, userId: string): Promise<Conversation> {
+    const conv = await this.convs.get(convId);
+    if (!conv.participants.some((p) => p.userId === userId)) throw new ForbiddenException('Not a participant');
+    return conv;
+  }
   @Post() async send(@Param('conversationId') c: string, @CurrentUser('sub') u: string, @Body() dto: SendMessageDto) {
-    await this.assertMember(c, u);
-    const conv = await this.convs.get(c);
+    const conv = await this.assertMember(c, u);
     return this.msgs.send(c, u, dto.type, dto.content, dto.mediaId, dto.replyToId, conv.participants.map((p) => p.userId));
   }
   @Get() async list(@Param('conversationId') c: string, @CurrentUser('sub') u: string, @Query('limit') limit?: string, @Query('before') before?: string) { await this.assertMember(c, u); return this.msgs.list(c, limit ? parseInt(limit, 10) : 50, u, before); }

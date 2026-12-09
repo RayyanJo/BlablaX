@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/network/retry_interceptor.dart';
+import '../models/active_session.dart';
 import '../models/auth_models.dart';
 
 /// Result of a login that may require a second factor.
@@ -89,6 +90,22 @@ abstract class AuthRepository {
   /// GET URL in serialization. Returns the updated user as the backend
   /// stored it.
   Future<UserModel> setAvatar({required String mediaId});
+
+  /// Lists the user's active sessions (`GET /auth/sessions`, JWT).
+  /// Kept with a default throwing implementation (like
+  /// [verifyTwoFactorLogin]) so existing test fakes implementing this
+  /// interface keep compiling; the real implementation lives in
+  /// [AuthRepositoryImpl].
+  Future<List<ActiveSession>> listSessions() {
+    throw const AppException('Active sessions are not available yet.');
+  }
+
+  /// Revokes one session (`DELETE /auth/sessions/:id`, JWT). Revoking
+  /// the current session is a 400 from the backend — the UI offers no
+  /// End button for it. Same default-throwing rule as [listSessions].
+  Future<void> revokeSession(String sessionId) {
+    throw const AppException('Active sessions are not available yet.');
+  }
 }
 
 class AuthRepositoryImpl implements AuthRepository {
@@ -321,6 +338,30 @@ class AuthRepositoryImpl implements AuthRepository {
         return getCurrentUser();
       }
       return UserModel.fromJson(data);
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<List<ActiveSession>> listSessions() async {
+    try {
+      final Response<List<dynamic>> res =
+          await _dio.get<List<dynamic>>('/auth/sessions');
+      final List<dynamic> data = res.data ?? <dynamic>[];
+      return data
+          .whereType<Map<String, dynamic>>()
+          .map(ActiveSession.fromJson)
+          .toList();
+    } on DioException catch (e) {
+      throw _mapError(e);
+    }
+  }
+
+  @override
+  Future<void> revokeSession(String sessionId) async {
+    try {
+      await _dio.delete<void>('/auth/sessions/$sessionId');
     } on DioException catch (e) {
       throw _mapError(e);
     }

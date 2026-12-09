@@ -15,6 +15,8 @@ import { InMemoryOfflineQueueStore } from '../database/offline-queue-store';
 import { ConversationType } from '../conversations/dto';
 import { MessageType } from '../messages/dto';
 import { closeTestApp, createTestApp, http, registerUser, TestApp } from '../test-utils';
+import { MEDIA_REPOSITORY } from '../database/repositories';
+import type { MediaRepository } from '../database/repositories';
 
 function buildService() {
   const convs = new ConversationsService(new InMemoryConversationRepository(), new InMemoryMessageRepository());
@@ -111,5 +113,79 @@ describe('CommunitiesController (HTTP)', () => {
       .expect(200);
     expect(listed.body).toHaveLength(1);
     expect(listed.body[0].content).toBe('hello!');
+  });
+});
+
+describe('POST /channels/:id/messages — accepted request shape (reliability item 10)', () => {
+  let t: TestApp;
+  beforeEach(async () => { t = await createTestApp(); });
+  afterEach(async () => { await closeTestApp(t); });
+
+  async function channelWithMember() {
+    const u1 = await registerUser(t, 'shape-owner@blablax.test');
+    const u2 = await registerUser(t, 'shape-member@blablax.test');
+    const community = await http(t)
+      .post('/api/v1/communities')
+      .set('Authorization', `Bearer ${u1.token}`)
+      .send({ name: 'Devs' })
+      .expect(201);
+    const channel = await http(t)
+      .post(`/api/v1/communities/${community.body.id}/channels`)
+      .set('Authorization', `Bearer ${u1.token}`)
+      .send({ name: 'announcements' })
+      .expect(201);
+    await http(t)
+      .post(`/api/v1/communities/${community.body.id}/members`)
+      .set('Authorization', `Bearer ${u1.token}`)
+      .send({ userId: u2.userId })
+      .expect(201);
+    return { u1, u2, channelId: channel.body.id as string };
+  }
+
+  it('the correct shape succeeds: {type: "text", content} → 201', async () => {
+    const { u2, channelId } = await channelWithMember();
+    const posted = await http(t)
+      .post(`/api/v1/channels/${channelId}/messages`)
+      .set('Authorization', `Bearer ${u2.token}`)
+      .send({ type: 'text', content: 'hello channel!' })
+      .expect(201);
+    expect(posted.body.content).toBe('hello channel!');
+    expect(posted.body.type).toBe('text');
+  });
+
+  it('a media message with a ready owned asset succeeds', async () => {
+    const { u2, channelId } = await channelWithMember();
+    const mediaRepo: MediaRepository = t.app.get(MEDIA_REPOSITORY);
+    const asset = await mediaRepo.create({
+      s3Key: `${u2.userId}/2026-12-09/pic.png`,
+      ownerId: u2.userId,
+      mimeType: 'image/png',
+      fileName: 'pic.png',
+      fileSizeBytes: 100,
+      mediaType: 'image',
+    });
+    await mediaRepo.markReady(asset.id);
+    const posted = await http(t)
+      .post(`/api/v1/channels/${channelId}/messages`)
+      .set('Authorization', `Bearer ${u2.token}`)
+      .send({ type: 'image', mediaId: asset.id })
+      .expect(201);
+    expect(posted.body.mediaId).toBe(asset.id);
+  });
+
+  it('wrong shapes → 400: missing type, wrong enum value, extra field, empty text, media without mediaId', async () => {
+    const { u2, channelId } = await channelWithMember();
+    const url = `/api/v1/channels/${channelId}/messages`;
+    const auth = { Authorization: `Bearer ${u2.token}` };
+    // No `type` at all.
+    await http(t).post(url).set(auth).send({ content: 'hi' }).expect(400);
+    // Uppercase / unknown enum value.
+    await http(t).post(url).set(auth).send({ type: 'TEXT', content: 'hi' }).expect(400);
+    await http(t).post(url).set(auth).send({ type: 'message', content: 'hi' }).expect(400);
+    // Extra field — the global ValidationPipe forbids non-whitelisted fields.
+    await http(t).post(url).set(auth).send({ type: 'text', content: 'hi', senderId: u2.userId }).expect(400);
+    // Empty text / media without mediaId (item-7 validation, shared path).
+    await http(t).post(url).set(auth).send({ type: 'text', content: '   ' }).expect(400);
+    await http(t).post(url).set(auth).send({ type: 'image' }).expect(400);
   });
 });

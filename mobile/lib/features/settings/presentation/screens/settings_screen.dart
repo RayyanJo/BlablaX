@@ -303,6 +303,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 dense: true,
                 visualDensity: VisualDensity.compact,
                 leading: const Icon(
+                  Icons.devices_outlined,
+                  color: BlablaXColors.blue,
+                ),
+                title: Text(l10n.activeSessions),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => context.push('/settings/sessions'),
+              ),
+              ListTile(
+                dense: true,
+                visualDensity: VisualDensity.compact,
+                leading: const Icon(
                   Icons.block_outlined,
                   color: BlablaXColors.blue,
                 ),

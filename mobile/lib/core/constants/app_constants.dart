@@ -12,6 +12,23 @@ class ApiConfig {
   static String get wsUrl =>
       dotenv.maybeGet('BLABLAX_WS_URL') ?? 'wss://api.blablax.example';
 
+  /// True only when a REAL websocket URL is configured. A missing
+  /// `BLABLAX_WS_URL` (or one still pointing at the placeholder
+  /// `api.blablax.example` host) is NOT a working socket: the app must
+  /// never silently "connect" to the dead placeholder and leave the
+  /// chat list frozen with no signal. [SocketService.connect] checks
+  /// this first and reports `misconfigured` instead of dialling.
+  static bool get wsConfigured {
+    // dotenv is not loaded yet (tests, first run without a .env):
+    // `maybeGet` would throw NotInitializedError, so treat that as
+    // "not configured" instead of crashing.
+    if (!dotenv.isInitialized) return false;
+    final String? url = dotenv.maybeGet('BLABLAX_WS_URL');
+    return url != null &&
+        url.isNotEmpty &&
+        !url.contains('api.blablax.example');
+  }
+
   static String get sentryDsn => dotenv.maybeGet('SENTRY_DSN') ?? '';
 }
 
@@ -34,6 +51,7 @@ class AppRoutes {
   static String agentWith(String agentId) => '/agents/$agentId';
   static String callWith(String conversationId, {bool isVideo = false}) =>
       '/call/$conversationId?video=${isVideo ? 'true' : 'false'}';
+  static const String activeSessions = '/settings/sessions';
 }
 
 /// Keys used with [SecureStorageService] / SharedPreferences.

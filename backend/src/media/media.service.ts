@@ -5,6 +5,8 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { v4 as uuid } from 'uuid';
 import { CONVERSATION_REPOSITORY, ConversationRepository, MEDIA_REPOSITORY, MediaRepository, MESSAGE_REPOSITORY, MessageRepository, STORY_REPOSITORY, StoryRepository, USER_REPOSITORY, UserRepository } from '../database/repositories';
 const ALLOWED = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'audio/ogg', 'audio/mpeg', 'audio/mp4', 'application/pdf', 'application/octet-stream'];
+/** Canonical UUID shape (v1–v5). Pg throws a 500 on a non-UUID id sent to a uuid column, so ids from the client are validated against this first — 404 (lookup paths) or 400 (the ready+owned gate) instead (reliability round, items 8a + 8c). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Presigned download URLs (GET /media/:id/url, message/story/avatar enrichment) live 15 minutes. */
 export const MEDIA_URL_TTL_SECONDS = 900;
 
@@ -90,7 +92,15 @@ export class MediaService {
     return { mediaId: asset.id, s3Key: key, uploadUrl: url, expiresInSeconds: 900, bucket: this.bucket };
   }
   findAssetByS3Key(s3Key: string): Promise<MediaAsset | undefined> { return this.media.findByS3Key(s3Key); }
-  findAssetById(id: string): Promise<MediaAsset | undefined> { return this.media.findById(id); }
+  /**
+   * Lookup by id. A malformed (non-UUID) id can never be an asset —
+   * undefined here (callers turn it into their 404 / 400) instead of
+   * letting Pg throw a 500 on the uuid column.
+   */
+  findAssetById(id: string): Promise<MediaAsset | undefined> {
+    if (!UUID_RE.test(id)) return Promise.resolve(undefined);
+    return this.media.findById(id);
+  }
   listMyUploads(ownerId: string): Promise<MediaAsset[]> { return this.media.listByOwner(ownerId); }
   markAssetReady(id: string): Promise<MediaAsset | undefined> { return this.media.markReady(id); }
   /**
@@ -133,7 +143,7 @@ export class MediaService {
    * (one error for all three, so nothing is leaked about which failed).
    */
   async requireReadyOwnedAsset(mediaId: string, ownerId: string): Promise<MediaAsset> {
-    const asset = await this.media.findById(mediaId);
+    const asset = await this.findAssetById(mediaId);
     if (!asset || asset.status !== 'ready' || asset.ownerId !== ownerId) {
       throw new BadRequestException('Media asset must exist, be ready, and belong to the sender');
     }
@@ -150,7 +160,7 @@ export class MediaService {
    * config error (400, same wording as presign).
    */
   async downloadUrl(id: string, callerId: string): Promise<{ url: string; expiresInSeconds: number }> {
-    const asset = await this.media.findById(id);
+    const asset = await this.findAssetById(id);
     if (!asset || asset.status !== 'ready') throw new NotFoundException('Media asset not found');
     if (!(await this.canAccessAsset(asset, callerId))) throw new NotFoundException('Media asset not found');
     if (!this.client) throw new BadRequestException('S3 storage is not configured (set S3_ACCESS_KEY / S3_SECRET_KEY)');
@@ -188,7 +198,7 @@ export class MediaService {
     if (!stored) return undefined;
     const ref = MediaService.parseAvatarRef(stored);
     if (!ref) return stored;
-    const asset = await this.media.findById(ref).catch(() => undefined);
+    const asset = await this.findAssetById(ref).catch(() => undefined);
     if (!asset || asset.status !== 'ready') return undefined;
     return (await this.presignedGetUrl(asset)) ?? undefined;
   }
@@ -200,7 +210,7 @@ export class MediaService {
    * be completed — the client must start a new presign.
    */
   async completeUpload(id: string, ownerId: string): Promise<MediaAsset> {
-    const asset = await this.media.findById(id);
+    const asset = await this.findAssetById(id);
     if (!asset) throw new NotFoundException('Media asset not found');
     if (asset.ownerId !== ownerId) throw new ForbiddenException('This media asset belongs to another user');
     if (asset.status === 'ready') return asset;

@@ -1,4 +1,4 @@
-import { ConflictException, HttpException, HttpStatus, Inject, Injectable, NotImplementedException, Optional, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Inject, Injectable, NotFoundException, NotImplementedException, Optional, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
@@ -10,7 +10,30 @@ export interface GoogleTokenInfo { iss: string; aud: string; sub: string; email:
 import { TwoFactorService, TwoFactorSetupResult } from './two-factor.service';
 import { SecurityAuditService } from '../common/security/security-audit.service';
 export interface TokenPair { accessToken: string; refreshToken: string; userId: string; }
-export interface SessionRecord { id: string; userId: string; device?: string; createdAt: Date; lastSeenAt: Date; refreshTokenHash: string; }
+export interface SessionRecord {
+  id: string; userId: string; device?: string;
+  /** User-Agent header captured at login (reliability item 11). */
+  userAgent?: string;
+  /** Client IP captured at login (reliability item 11). */
+  ip?: string;
+  createdAt: Date; lastSeenAt: Date; refreshTokenHash: string;
+}
+/** Client descriptor captured at login for the sessions list. */
+export interface SessionClientInfo { userAgent?: string; ip?: string; }
+/**
+ * One session as returned by GET /auth/sessions — the agreed contract
+ * with the mobile sessions screen (reliability item 11). `lastUsedAt`
+ * is the session's last-seen time; `current` marks the session the
+ * caller's access token belongs to. No token material is ever returned.
+ */
+export interface SessionView {
+  id: string; createdAt: Date; lastUsedAt: Date; current: boolean;
+  userAgent: string | null; ip: string | null;
+}
+/** Max active sessions per account (reliability item 11): a login past this evicts the oldest session. */
+export const MAX_SESSIONS = 5;
+/** Canonical UUID shape (v1–v5) — a malformed session id 404s instead of letting Pg throw a 500 on the uuid column. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * AuthService — users live in UsersService and refresh-token sessions in the
  * injected SessionRepository (Postgres `sessions` when DATABASE_URL is set —
@@ -27,11 +50,11 @@ export class AuthService {
     @Optional() private readonly twoFactor?: TwoFactorService,
     @Optional() private readonly securityAudit?: SecurityAuditService,
   ) {}
-  async register(email: string, displayName: string, password: string): Promise<{ user: UserRecord; tokens: TokenPair }> {
+  async register(email: string, displayName: string, password: string, client?: SessionClientInfo): Promise<{ user: UserRecord; tokens: TokenPair }> {
     if (await this.users.findByEmail(email)) throw new ConflictException('Email already registered');
     const passwordHash = await bcrypt.hash(password, 12);
     const user = await this.users.create({ email, displayName, passwordHash });
-    return { user, tokens: await this.issueTokens(user, 'registration') };
+    return { user, tokens: await this.issueTokens(user, 'registration', client) };
   }
   /**
    * Login. When the account has 2FA enabled this throws 401 with code
@@ -40,7 +63,7 @@ export class AuthService {
    * Failed attempts are recorded in the security audit log (metadata
    * only: email + reason, never the password or a TOTP code).
    */
-  async login(email: string, password: string, device?: string): Promise<{ user: UserRecord; tokens: TokenPair }> {
+  async login(email: string, password: string, device?: string, client?: SessionClientInfo): Promise<{ user: UserRecord; tokens: TokenPair }> {
     const user = await this.validateCredentials(email, password);
     if (this.twoFactor?.isEnabled(user.id)) {
       throw new HttpException(
@@ -48,7 +71,7 @@ export class AuthService {
         HttpStatus.UNAUTHORIZED,
       );
     }
-    return { user, tokens: await this.issueTokens(user, device) };
+    return { user, tokens: await this.issueTokens(user, device, client) };
   }
   /** Password + TOTP (or recovery code) login for 2FA-enabled accounts. */
   async loginWithTwoFactor(
@@ -57,12 +80,13 @@ export class AuthService {
     code?: string,
     recoveryCode?: string,
     device?: string,
+    client?: SessionClientInfo,
   ): Promise<{ user: UserRecord; tokens: TokenPair }> {
     const user = await this.validateCredentials(email, password);
     if (!this.twoFactor) throw new NotImplementedException('Two-factor authentication is not wired in this deployment');
     if (!this.twoFactor.isEnabled(user.id)) {
       // Not a 2FA account: plain login semantics (no second factor to check).
-      return { user, tokens: await this.issueTokens(user, device) };
+      return { user, tokens: await this.issueTokens(user, device, client) };
     }
     let ok = false;
     if (code) {
@@ -82,7 +106,7 @@ export class AuthService {
       throw new UnauthorizedException('Two-factor code required');
     }
     if (!ok) throw new UnauthorizedException('Invalid two-factor code');
-    return { user, tokens: await this.issueTokens(user, device) };
+    return { user, tokens: await this.issueTokens(user, device, client) };
   }
   /**
    * Google sign-in ("Continue with Google").
@@ -96,7 +120,7 @@ export class AuthService {
    * user, so no app-level TOTP challenge is issued for Google sign-in.
    * Fails closed with 503 when GOOGLE_CLIENT_ID is not configured.
    */
-  async loginWithGoogle(idToken: string): Promise<{ user: UserRecord; tokens: TokenPair }> {
+  async loginWithGoogle(idToken: string, client?: SessionClientInfo): Promise<{ user: UserRecord; tokens: TokenPair }> {
     const clientId = this.config.get<string>('googleClientId');
     if (!clientId) {
       throw new HttpException(
@@ -122,7 +146,7 @@ export class AuthService {
       const displayName = (info.name ?? '').trim() || info.email.split('@')[0];
       user = await this.users.create({ email: info.email, displayName, passwordHash: null, googleId: info.sub, provider: 'google' });
     }
-    return { user, tokens: await this.issueTokens(user, 'google') };
+    return { user, tokens: await this.issueTokens(user, 'google', client) };
   }
   /** Verifies a Google ID token via Google's tokeninfo endpoint (no SDK). */
   private async verifyGoogleIdToken(idToken: string): Promise<GoogleTokenInfo> {
@@ -161,18 +185,52 @@ export class AuthService {
     const user = await this.users.findById(payload.sub);
     if (!user) throw new UnauthorizedException('User not found');
     await this.sessions.deleteById(payload.jti); // rotation: old refresh token is single-use
-    return this.issueTokens(user, session.device);
+    // The rotated session keeps the old session's client descriptor (same
+    // device); the old row is already deleted, so the limit eviction in
+    // issueTokens never counts the session being rotated out.
+    return this.issueTokens(user, session.device, { userAgent: session.userAgent, ip: session.ip });
   }
   async logout(refreshToken: string): Promise<void> {
     try { const p = this.jwt.verify(refreshToken, { secret: this.config.get('jwt.refreshSecret') }); await this.sessions.deleteById(p.jti); } catch { /* already invalid — logout is idempotent */ }
   }
-  async listSessions(userId: string): Promise<Omit<SessionRecord, 'refreshTokenHash'>[]> {
+  /**
+   * The caller's active sessions, in the agreed mobile contract shape
+   * (reliability item 11): [{id, createdAt, lastUsedAt, current,
+   * userAgent, ip}]. `currentSessionId` is the jti of the caller's
+   * access token (see issueTokens) — that one entry is flagged current.
+   * Never returns token material (the hash is stripped).
+   */
+  async listSessions(userId: string, currentSessionId?: string): Promise<SessionView[]> {
     const rows = await this.sessions.listByUser(userId);
-    return rows.map(({ refreshTokenHash: _h, ...rest }) => rest);
+    return rows.map((s) => ({
+      id: s.id,
+      createdAt: s.createdAt,
+      lastUsedAt: s.lastSeenAt,
+      current: currentSessionId !== undefined && s.id === currentSessionId,
+      userAgent: s.userAgent ?? null,
+      ip: s.ip ?? null,
+    }));
   }
   async revokeSession(userId: string, sessionId: string): Promise<boolean> {
+    if (!UUID_RE.test(sessionId)) return false;
     const s = await this.sessions.findById(sessionId);
     if (!s || s.userId !== userId) return false;
+    return this.sessions.deleteById(sessionId);
+  }
+  /**
+   * Revoke one session by id (DELETE /auth/sessions/:id). Refuses the
+   * caller's CURRENT session with 400 (revoking it would log the caller
+   * out from under themselves — use POST /auth/logout for that), and
+   * 404s on an unknown id, a malformed id, or a session owned by
+   * someone else (fail closed, never leak existence).
+   */
+  async deleteSession(userId: string, sessionId: string, currentSessionId?: string): Promise<boolean> {
+    if (currentSessionId !== undefined && sessionId === currentSessionId) {
+      throw new BadRequestException('Cannot revoke the current session');
+    }
+    if (!UUID_RE.test(sessionId)) throw new NotFoundException('Session not found');
+    const s = await this.sessions.findById(sessionId);
+    if (!s || s.userId !== userId) throw new NotFoundException('Session not found');
     return this.sessions.deleteById(sessionId);
   }
   /** 2FA (Phase 9–10, implemented — see two-factor.service.ts). */
@@ -198,11 +256,31 @@ export class AuthService {
   twoFactorRecoveryCodesRemaining(userId: string): number {
     return this.twoFactor?.recoveryCodesRemaining(userId) ?? 0;
   }
-  private async issueTokens(user: UserRecord, device?: string): Promise<TokenPair> {
+  /**
+   * Issue an access + refresh pair and record the session. The access
+   * token carries the session id as `jti`, so GET /auth/sessions can
+   * flag the caller's own session as `current` and DELETE can refuse
+   * to revoke it.
+   *
+   * Session limit (reliability item 11): at most MAX_SESSIONS active
+   * sessions per account. When the limit is already reached, the
+   * oldest session(s) are evicted first (oldest createdAt first), so a
+   * new login never pushes the account past the limit. Rotation
+   * (refresh) already deleted the old session before calling here, so
+   * the session being rotated is never the one evicted.
+   */
+  private async issueTokens(user: UserRecord, device?: string, client?: SessionClientInfo): Promise<TokenPair> {
     const jti = uuid();
-    const accessToken = this.jwt.sign({ sub: user.id, email: user.email, role: user.role }, { secret: this.config.get('jwt.accessSecret'), expiresIn: this.config.get('jwt.accessTtlSeconds') });
+    const accessToken = this.jwt.sign({ sub: user.id, email: user.email, role: user.role, jti }, { secret: this.config.get('jwt.accessSecret'), expiresIn: this.config.get('jwt.accessTtlSeconds') });
     const refreshToken = this.jwt.sign({ sub: user.id, jti }, { secret: this.config.get('jwt.refreshSecret'), expiresIn: this.config.get('jwt.refreshTtlSeconds') });
-    await this.sessions.create({ id: jti, userId: user.id, device, createdAt: new Date(), lastSeenAt: new Date(), refreshTokenHash: await bcrypt.hash(refreshToken, 10) });
+    const existing = await this.sessions.listByUser(user.id);
+    if (existing.length >= MAX_SESSIONS) {
+      const oldestFirst = [...existing].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      for (const s of oldestFirst.slice(0, existing.length - MAX_SESSIONS + 1)) {
+        await this.sessions.deleteById(s.id);
+      }
+    }
+    await this.sessions.create({ id: jti, userId: user.id, device, userAgent: client?.userAgent, ip: client?.ip, createdAt: new Date(), lastSeenAt: new Date(), refreshTokenHash: await bcrypt.hash(refreshToken, 10) });
     return { accessToken, refreshToken, userId: user.id };
   }
 }

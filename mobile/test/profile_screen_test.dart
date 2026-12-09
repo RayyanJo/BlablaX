@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:blablax/core/storage/secure_storage_service.dart';
 import 'package:blablax/features/auth/data/models/auth_models.dart';
+import 'package:blablax/features/auth/data/models/active_session.dart';
 import 'package:blablax/features/auth/data/repositories/auth_repository.dart';
 import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
 import 'package:blablax/features/settings/presentation/screens/profile_screen.dart';
@@ -95,6 +96,12 @@ class _FakeAuthRepository implements AuthRepository {
     );
     return user;
   }
+
+  @override
+  Future<List<ActiveSession>> listSessions() => throw UnimplementedError();
+
+  @override
+  Future<void> revokeSession(String sessionId) => throw UnimplementedError();
 }
 
 Future<void> _pumpProfile(

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:blablax/core/storage/secure_storage_service.dart';
 import 'package:blablax/features/auth/data/models/auth_models.dart';
+import 'package:blablax/features/auth/data/models/active_session.dart';
 import 'package:blablax/features/auth/data/repositories/auth_repository.dart';
 import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
 import 'package:blablax/features/auth/presentation/screens/login_screen.dart';
@@ -75,6 +76,12 @@ class HangingAuthRepository implements AuthRepository {
   @override
   Future<UserModel> setAvatar({required String mediaId}) =>
       throw UnimplementedError();
+
+  @override
+  Future<List<ActiveSession>> listSessions() => throw UnimplementedError();
+
+  @override
+  Future<void> revokeSession(String sessionId) => throw UnimplementedError();
 }
 
 /// Session restore must complete for the test to start from the idle

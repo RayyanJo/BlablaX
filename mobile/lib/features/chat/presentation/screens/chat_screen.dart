@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:blablax/core/errors/app_exceptions.dart';
 import 'package:blablax/core/notifications/push_notification_service.dart';
+import 'package:blablax/core/router/route_observer.dart';
 import 'package:blablax/core/storage/composer_draft_store.dart';
 import 'package:blablax/core/storage/forwarded_message_store.dart';
 import 'package:blablax/core/theme/design_tokens.dart';
@@ -27,6 +28,7 @@ import '../../data/models/message.dart';
 import '../providers/chat_provider.dart';
 import '../providers/realtime_chat.dart';
 import '../widgets/conversation_picker.dart';
+import '../widgets/connection_status_banner.dart';
 import '../widgets/dolphin_widgets.dart';
 import '../widgets/emoji_picker_panel.dart';
 import '../widgets/message_bubble.dart';
@@ -64,7 +66,7 @@ class ChatScreen extends ConsumerStatefulWidget {
 }
 
 class _ChatScreenState extends ConsumerState<ChatScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, RouteAware {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
 
@@ -223,6 +225,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
     unawaited(_restoreDraft());
     // Forwarded-message ids for the "Forwarded" label (item 58).
     unawaited(_loadForwardedIds());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // RouteAware (item 7): re-join this room when the user comes Back
+    // from a chat pushed on top of this one.
+    final ModalRoute<void>? route = ModalRoute.of(context);
+    if (route != null) routeObserver.subscribe(this, route);
+  }
+
+  @override
+  void didPopNext() {
+    // Back from a chat pushed on top of this one (e.g. chat B opened
+    // while A was open): opening B left A's room and moved the "open
+    // conversation" flag to B, and B's dispose cleared the flag — so
+    // without this, A would stop receiving live messages until it was
+    // opened again. Re-opening is idempotent: when A is still the open
+    // room (a dialog or bottom sheet above it just popped) this joins
+    // nothing twice.
+    PushNotificationService.setOpenConversation(_conversationId);
+    unawaited(
+      _realtimeChat.openConversation(
+        _conversationId,
+        currentUserId: _realtimeUserId,
+      ),
+    );
   }
 
   @override
@@ -393,6 +422,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 
   @override
   void dispose() {
+    routeObserver.unsubscribe(this);
     WidgetsBinding.instance.removeObserver(this);
     _scrollController.removeListener(_onListScrolled);
     _messageController.removeListener(_onComposerChanged);
@@ -1312,10 +1342,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
                   onDisappearing: conversation == null
                       ? null
                       : () => _showDisappearingDialog(conversation),
-                  onVoiceCall: () => context.push('/call/$_conversationId'),
-                  onVideoCall: () =>
-                      context.push('/call/$_conversationId?video=true'),
                 ),
+                const ConnectionStatusBanner(),
                 OfflineBanner(isOffline: _isOffline),
                 if (disappearingSeconds != null)
                   Container(
@@ -1655,9 +1683,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen>
 /// instead of a full-width AppBar. The search button swaps the title
 /// for a real in-chat search field (client-side filter over the loaded
 /// messages); the menu carries the existing actions (disappearing
-/// messages, voice / video call). The back button is a real
-/// [BackButton] (tooltip "Back") so the system-back behaviour and the
-/// existing back-button tests keep working.
+/// messages). Voice / video call entries were removed (reliability
+/// round, item 9): LiveKit is not configured and the call screen is a
+/// local-only mock, so no button may lead to it. The back button is a
+/// real [BackButton] (tooltip "Back") so the system-back behaviour and
+/// the existing back-button tests keep working.
 class _ChatHeader extends StatelessWidget {
   const _ChatHeader({
     required this.title,
@@ -1668,8 +1698,6 @@ class _ChatHeader extends StatelessWidget {
     required this.onToggleSearch,
     required this.onSearchChanged,
     required this.onDisappearing,
-    required this.onVoiceCall,
-    required this.onVideoCall,
   });
 
   final String title;
@@ -1680,8 +1708,6 @@ class _ChatHeader extends StatelessWidget {
   final VoidCallback onToggleSearch;
   final ValueChanged<String> onSearchChanged;
   final VoidCallback? onDisappearing;
-  final VoidCallback onVoiceCall;
-  final VoidCallback onVideoCall;
 
   @override
   Widget build(BuildContext context) {
@@ -1779,10 +1805,6 @@ class _ChatHeader extends StatelessWidget {
                 switch (value) {
                   case 'disappearing':
                     onDisappearing?.call();
-                  case 'voice':
-                    onVoiceCall();
-                  case 'video':
-                    onVideoCall();
                 }
               },
               itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
@@ -1793,27 +1815,12 @@ class _ChatHeader extends StatelessWidget {
                     children: <Widget>[
                       const Icon(Icons.timer_outlined, size: 20),
                       const SizedBox(width: 12),
-                      Text(l10n.disappearingMessages),
-                    ],
-                  ),
-                ),
-                PopupMenuItem<String>(
-                  value: 'voice',
-                  child: Row(
-                    children: <Widget>[
-                      const Icon(Icons.call_outlined, size: 20),
-                      const SizedBox(width: 12),
-                      Text(l10n.voiceCall),
-                    ],
-                  ),
-                ),
-                PopupMenuItem<String>(
-                  value: 'video',
-                  child: Row(
-                    children: <Widget>[
-                      const Icon(Icons.videocam_outlined, size: 20),
-                      const SizedBox(width: 12),
-                      Text(l10n.videoCall),
+                      Flexible(
+                        child: Text(
+                          l10n.disappearingMessages,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ],
                   ),
                 ),

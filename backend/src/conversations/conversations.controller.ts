@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { ConversationsService } from './conversations.service';
 import { AddParticipantDto, CreateConversationDto, CreateDmDto, SetArchivedDto, SetConversationAvatarDto, SetDisappearingDto, SetParticipantRoleDto } from './dto';
@@ -48,7 +48,10 @@ export class ConversationsController {
   }
   /** Set the disappearing-message timer (null = off). Any participant may set it. */
   @Patch(':id/disappearing') async setDisappearing(@Param('id') id: string, @CurrentUser('sub') userId: string, @Body() dto: SetDisappearingDto) {
-    if (!(await this.convs.isParticipant(id, userId))) throw new ForbiddenException('Not a participant');
+    // Reliability round, item 8c: resolve first — a malformed / missing
+    // id 404s (and a non-participant 403s) instead of the old
+    // participant-check-first order, which 403d a garbage id.
+    await this.convs.get(id, userId);
     return this.convs.setDisappearing(id, dto.seconds ?? null);
   }
 }

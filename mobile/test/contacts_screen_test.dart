@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:blablax/core/storage/secure_storage_service.dart';
 import 'package:blablax/features/auth/data/models/auth_models.dart';
+import 'package:blablax/features/auth/data/models/active_session.dart';
 import 'package:blablax/features/auth/data/repositories/auth_repository.dart';
 import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
 import 'package:blablax/features/chat/data/models/message.dart';
@@ -86,6 +87,12 @@ class _FakeAuthRepository implements AuthRepository {
   @override
   Future<UserModel> setAvatar({required String mediaId}) =>
       throw UnimplementedError();
+
+  @override
+  Future<List<ActiveSession>> listSessions() => throw UnimplementedError();
+
+  @override
+  Future<void> revokeSession(String sessionId) => throw UnimplementedError();
 }
 
 class _FakeContactsRepository implements ContactsRepository {

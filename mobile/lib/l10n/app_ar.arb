@@ -281,5 +281,27 @@
   "enterSixDigitCode": "أدخل الرمز المكوّن من 6 أرقام.",
   "signIn": "تسجيل الدخول",
   "backToSignIn": "العودة لتسجيل الدخول",
-  "create": "إنشاء"
+  "create": "إنشاء",
+  "realtimeConnecting": "جارٍ الاتصال بالتحديثات المباشرة…",
+  "realtimeDisconnected": "انقطع الاتصال — يتم التحديث من الخادم",
+  "realtimeError": "تعذّرت التحديثات المباشرة — يتم التحديث من الخادم",
+  "realtimeNotConfigured": "التحديثات المباشرة غير مهيأة — تُعرض بيانات الخادم",
+  "activeSessions": "الجلسات النشطة",
+  "activeSessionsNote": "يمكنك تسجيل الدخول في 5 جلسات نشطة كحد أقصى. عند تسجيل الدخول من جهاز جديد بعد تجاوز الحد، تُنهى أقدم جلسة تلقائياً.",
+  "thisDevice": "هذا الجهاز",
+  "endSession": "إنهاء",
+  "endSessionConfirm": "إنهاء هذه الجلسة؟ سيتم تسجيل الخروج من ذلك الجهاز.",
+  "sessionEnded": "تم إنهاء الجلسة",
+  "sessionEndFailed": "تعذّر إنهاء الجلسة. حاول مجدداً.",
+  "sessionsEmpty": "لا توجد جلسات نشطة",
+  "sessionsLoadFailed": "تعذّر تحميل الجلسات.",
+  "lastUsed": "آخر استخدام {time}",
+  "@lastUsed": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "unknownDevice": "جهاز غير معروف"
 }

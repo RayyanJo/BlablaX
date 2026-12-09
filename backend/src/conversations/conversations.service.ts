@@ -184,7 +184,17 @@ export class ConversationsService {
   clearArchivedForConversationExcept(conversationId: string, exceptUserId: string): Promise<void> {
     return this.repo.clearArchivedForConversationExcept(conversationId, exceptUserId);
   }
-  isParticipant(id: string, userId: string): Promise<boolean> { return this.repo.isParticipant(id, userId); }
+  /**
+   * Membership check. A malformed (non-UUID) conversation id can never
+   * be a conversation — return false here instead of letting Pg throw
+   * a 500 on the uuid column (reliability round, item 8c). Every caller
+   * treats false as "not a participant" (403); routes that must 404 on
+   * a bad id resolve the conversation first (see MessagesController).
+   */
+  isParticipant(id: string, userId: string): Promise<boolean> {
+    if (!UUID_RE.test(id)) return Promise.resolve(false);
+    return this.repo.isParticipant(id, userId);
+  }
   /**
    * Add a participant — HTTP path (caller-checked). 404 missing
    * conversation; 403 caller not a participant; 403 caller neither

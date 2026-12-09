@@ -13,6 +13,7 @@ import 'package:blablax/features/ai/data/repositories/ai_repository.dart';
 import 'package:blablax/features/ai/presentation/providers/ai_provider.dart';
 import 'package:blablax/features/ai/presentation/screens/ai_chat_screen.dart';
 import 'package:blablax/features/auth/data/models/auth_models.dart';
+import 'package:blablax/features/auth/data/models/active_session.dart';
 import 'package:blablax/features/auth/data/repositories/auth_repository.dart';
 import 'package:blablax/features/auth/presentation/providers/auth_provider.dart';
 import 'package:blablax/features/chat/data/models/message.dart';
@@ -294,6 +295,12 @@ class _FakeAuthRepository implements AuthRepository {
   @override
   Future<UserModel> setAvatar({required String mediaId}) =>
       throw UnimplementedError();
+
+  @override
+  Future<List<ActiveSession>> listSessions() => throw UnimplementedError();
+
+  @override
+  Future<void> revokeSession(String sessionId) => throw UnimplementedError();
 }
 
 class _FakeAiRepository implements AiRepository {

@@ -13,6 +13,7 @@ import 'package:blablax/shared/widgets/premium_widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/models/message.dart';
 import '../providers/chat_provider.dart';
+import '../widgets/connection_status_banner.dart';
 import '../widgets/conversation_picker.dart';
 import '../widgets/dolphin_widgets.dart';
 
@@ -285,6 +286,7 @@ class _ConversationListScreenState
       ),
       body: Column(
         children: <Widget>[
+          const ConnectionStatusBanner(),
           Padding(
             padding: const EdgeInsets.fromLTRB(
               BlablaXSpace.screenPadding,

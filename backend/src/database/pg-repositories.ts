@@ -48,7 +48,7 @@ function toMessage(row: any): Message {
   return { id: row.id, conversationId: row.conversation_id, senderId: row.sender_id, type: row.type, content: row.content ?? undefined, mediaId: row.media_id ?? undefined, replyToId: row.reply_to_id ?? undefined, createdAt: row.created_at, editedAt: row.edited_at ?? undefined, deletedAt: row.deleted_at ?? undefined, readBy: row.read_by ?? [], isE2eeEncrypted: row.is_e2ee_encrypted ?? false };
 }
 function toSession(row: any): SessionRecord {
-  return { id: row.id, userId: row.user_id, device: row.device ?? undefined, createdAt: row.created_at, lastSeenAt: row.last_seen_at, refreshTokenHash: row.refresh_token_hash };
+  return { id: row.id, userId: row.user_id, device: row.device ?? undefined, userAgent: row.user_agent ?? undefined, ip: row.ip_address ?? undefined, createdAt: row.created_at, lastSeenAt: row.last_seen_at, refreshTokenHash: row.refresh_token_hash };
 }
 function toMediaAsset(row: any): MediaAsset {
   return { id: row.id, s3Key: row.s3_key, s3Etag: row.s3_etag ?? undefined, ownerId: row.owner_id, mediaType: row.media_type, mimeType: row.mime_type, fileName: row.file_name ?? undefined, fileSizeBytes: Number(row.file_size_bytes), widthPx: row.width_px ?? undefined, heightPx: row.height_px ?? undefined, durationMs: row.duration_ms ?? undefined, thumbnailS3Key: row.thumbnail_s3_key ?? undefined, isE2eeEncrypted: row.is_e2ee_encrypted, status: row.status, deletedAt: row.deleted_at ?? undefined, createdAt: row.created_at, updatedAt: row.updated_at };
@@ -408,8 +408,8 @@ export class PgSessionRepository implements SessionRepository {
   constructor(private readonly pool: Pool) {}
   async create(session: SessionRecord): Promise<SessionRecord> {
     const { rows } = await this.pool.query(
-      'INSERT INTO sessions (id, user_id, device, refresh_token_hash, created_at, last_seen_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *',
-      [session.id, session.userId, session.device ?? null, session.refreshTokenHash, session.createdAt, session.lastSeenAt],
+      'INSERT INTO sessions (id, user_id, device, user_agent, ip_address, refresh_token_hash, created_at, last_seen_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *',
+      [session.id, session.userId, session.device ?? null, session.userAgent ?? null, session.ip ?? null, session.refreshTokenHash, session.createdAt, session.lastSeenAt],
     );
     return toSession(rows[0]);
   }

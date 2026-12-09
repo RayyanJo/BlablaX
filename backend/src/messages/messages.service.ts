@@ -21,6 +21,10 @@ export interface MessageReactionView extends MessageReaction { reactedByMe: bool
 /** The quoted original of a reply. Null when there is no quote, or when the original was deleted / is missing / belongs to another conversation (silent-delete rule: deleted content is never surfaced, not even as a quote). */
 export interface QuotedMessage { id: string; senderId: string; content: string; }
 export interface QueuedMessage { message: Message; queuedAt: Date; reason: 'recipient_offline'; }
+/** Canonical UUID shape (v1–v5). Pg throws a 500 on a non-UUID id sent to a uuid column, so ids from the client are validated against this first and 404 instead (same rule as conversations / users). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Media message types: an image / video / voice / file message is meaningless without the asset it points at. */
+const MEDIA_TYPES: ReadonlySet<MessageType> = new Set([MessageType.IMAGE, MessageType.VIDEO, MessageType.VOICE, MessageType.FILE]);
 /** How often the disappearing-message sweeper runs (5 minutes). */
 export const EXPIRY_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 /** Max messages soft-deleted per conversation per sweep (small batches). */
@@ -120,6 +124,20 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
   }
   onModuleDestroy() { if (this.expiryTimer) clearInterval(this.expiryTimer); }
   async send(conversationId: string, senderId: string, type: MessageType, content?: string, mediaId?: string, replyToId?: string, participantIds?: string[]): Promise<Message> {
+    // Reliability round, item 7 — input validation, before anything
+    // else (fail fast on a malformed payload):
+    // - a TEXT message needs non-empty content (empty / whitespace-only
+    //   / missing content is a 400, not a blank bubble in the chat);
+    // - an image / video / voice / file message needs a mediaId (a
+    //   media message with no asset is a 400, not a broken bubble).
+    // SYSTEM / DOLPHIN messages are system-generated and intentionally
+    // unvalidated here (DOLPHIN is sent with empty content today).
+    if (type === MessageType.TEXT && !content?.trim()) {
+      throw new BadRequestException('Text messages require non-empty content');
+    }
+    if (MEDIA_TYPES.has(type) && !mediaId) {
+      throw new BadRequestException('Media messages require mediaId');
+    }
     // Security round C — block enforcement (fail-closed, before the
     // message is persisted): when the user repository is wired and
     // participantIds names other participants, a block in EITHER
@@ -220,8 +238,10 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     const safeLimit = Number.isFinite(limit) ? Math.min(100, Math.max(1, Math.floor(limit))) : 50;
     let cursor: { id: string; createdAt: Date } | undefined;
     if (before) {
-      const anchor = await this.repo.findById(before);
-      if (!anchor || anchor.conversationId !== conversationId) throw new NotFoundException('Message not found');
+      // Reliability round, item 8c: a malformed anchor id 404s here
+      // instead of letting Pg throw a 500 on the uuid column.
+      const anchor = await this.require(before);
+      if (anchor.conversationId !== conversationId) throw new NotFoundException('Message not found');
       cursor = { id: anchor.id, createdAt: anchor.createdAt };
     }
     const messages = await this.repo.list(conversationId, safeLimit, cursor);
@@ -441,6 +461,10 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
    */
   private async resolveReplyTo(m: Message, cache: Map<string, Message | undefined>): Promise<QuotedMessage | null> {
     if (!m.replyToId) return null;
+    // Reliability round, item 8c: a malformed replyToId can never be a
+    // message — the quote resolves to null instead of letting Pg throw
+    // a 500 on the uuid column during enrichment (send / list).
+    if (!UUID_RE.test(m.replyToId)) return null;
     if (!cache.has(m.replyToId)) cache.set(m.replyToId, await this.repo.findById(m.replyToId));
     const orig = cache.get(m.replyToId);
     if (!orig || orig.deletedAt || orig.conversationId !== m.conversationId) return null;
@@ -463,5 +487,12 @@ export class MessagesService implements OnModuleInit, OnModuleDestroy {
     if (!this.convs) return false;
     try { return this.isExpired(m, (await this.convs.get(m.conversationId)).disappearingSeconds ?? null); } catch { return false; }
   }
-  private async require(id: string): Promise<Message> { const m = await this.repo.findById(id); if (!m) throw new NotFoundException('Message not found'); return m; }
+  /**
+   * Load a message or 404. A non-UUID id 404s here instead of letting
+   * Pg throw a 500 on the uuid column (reliability round, item 8c).
+   */
+  private async require(id: string): Promise<Message> {
+    if (!UUID_RE.test(id)) throw new NotFoundException('Message not found');
+    const m = await this.repo.findById(id); if (!m) throw new NotFoundException('Message not found'); return m;
+  }
 }

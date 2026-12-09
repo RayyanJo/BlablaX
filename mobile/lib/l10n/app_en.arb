@@ -281,5 +281,27 @@
   "enterSixDigitCode": "Enter the 6-digit code.",
   "signIn": "Sign in",
   "backToSignIn": "Back to sign in",
-  "create": "Create"
+  "create": "Create",
+  "realtimeConnecting": "Connecting to live updates…",
+  "realtimeDisconnected": "Connection lost — refreshing from the server",
+  "realtimeError": "Live updates failed — refreshing from the server",
+  "realtimeNotConfigured": "Live updates are not set up — showing server data",
+  "activeSessions": "Active sessions",
+  "activeSessionsNote": "You can have up to 5 active sessions. When you sign in on a new device beyond that, the oldest session is ended automatically.",
+  "thisDevice": "This device",
+  "endSession": "End",
+  "endSessionConfirm": "End this session? That device will be signed out.",
+  "sessionEnded": "Session ended",
+  "sessionEndFailed": "Could not end the session. Please try again.",
+  "sessionsEmpty": "No active sessions",
+  "sessionsLoadFailed": "Could not load sessions.",
+  "lastUsed": "Last used {time}",
+  "@lastUsed": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "unknownDevice": "Unknown device"
 }

@@ -25,17 +25,20 @@ import '../../features/groups/presentation/screens/group_detail_screen.dart';
 import '../../features/groups/presentation/screens/groups_screen.dart';
 import '../../features/contacts/presentation/screens/contacts_screen.dart';
 import '../../features/my_blablax/presentation/screens/my_blablax_screen.dart';
+import '../../features/settings/presentation/screens/active_sessions_screen.dart';
 import '../../features/settings/presentation/screens/profile_screen.dart';
 import '../../features/settings/presentation/screens/settings_screen.dart';
 import 'package:blablax/l10n/gen/app_localizations.dart';
 
 import 'auth_state.dart';
+import 'route_observer.dart';
 
 const _publicRoutes = ['/login', '/register', '/2fa', '/splash'];
 
 final GoRouter appRouter = GoRouter(
   initialLocation: '/splash',
   refreshListenable: authState,
+  observers: <NavigatorObserver>[routeObserver],
   redirect: (context, state) {
     final isAuthenticated = authState.value;
     final location = state.matchedLocation;
@@ -91,6 +94,10 @@ final GoRouter appRouter = GoRouter(
     GoRoute(
       path: '/profile',
       builder: (context, state) => const ProfileScreen(),
+    ),
+    GoRoute(
+      path: '/settings/sessions',
+      builder: (context, state) => const ActiveSessionsScreen(),
     ),
     GoRoute(
       path: '/starred',

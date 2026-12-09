@@ -1,6 +1,9 @@
-import { BadRequestException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { STORY_REPOSITORY, StoryRepository, USER_REPOSITORY, UserRepository } from '../database/repositories';
 import { MediaService } from '../media/media.service';
+
+/** Canonical UUID shape (v1–v5). Pg throws a 500 on a non-UUID id sent to a uuid column, so ids from the URL are validated against this first and 404 instead (same rule as conversations / users). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type StoryMediaType = 'image' | 'video';
 export interface Story {
@@ -97,8 +100,9 @@ export class StoriesService {
     return this.toViews(await this.repo.listUnexpiredForUser(userId, new Date()));
   }
 
-  /** Hard delete, owner only — 404 when missing or owned by someone else (fail closed, never leak existence). */
+  /** Hard delete, owner only — 404 when missing or owned by someone else (fail closed, never leak existence). A malformed id 404s here instead of letting Pg throw a 500 on the uuid column (reliability round, item 8c). */
   async remove(id: string, userId: string): Promise<{ deleted: boolean; storyId: string }> {
+    if (!UUID_RE.test(id)) throw new NotFoundException('Story not found');
     const story = await this.repo.findById(id);
     if (!story || story.userId !== userId) throw new NotFoundException('Story not found');
     await this.repo.delete(id);

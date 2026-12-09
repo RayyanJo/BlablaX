@@ -700,4 +700,51 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get create => 'إنشاء';
+
+  @override
+  String get realtimeConnecting => 'جارٍ الاتصال بالتحديثات المباشرة…';
+
+  @override
+  String get realtimeDisconnected => 'انقطع الاتصال — يتم التحديث من الخادم';
+
+  @override
+  String get realtimeError => 'تعذّرت التحديثات المباشرة — يتم التحديث من الخادم';
+
+  @override
+  String get realtimeNotConfigured => 'التحديثات المباشرة غير مهيأة — تُعرض بيانات الخادم';
+
+  @override
+  String get activeSessions => 'الجلسات النشطة';
+
+  @override
+  String get activeSessionsNote => 'يمكنك تسجيل الدخول في 5 جلسات نشطة كحد أقصى. عند تسجيل الدخول من جهاز جديد بعد تجاوز الحد، تُنهى أقدم جلسة تلقائياً.';
+
+  @override
+  String get thisDevice => 'هذا الجهاز';
+
+  @override
+  String get endSession => 'إنهاء';
+
+  @override
+  String get endSessionConfirm => 'إنهاء هذه الجلسة؟ سيتم تسجيل الخروج من ذلك الجهاز.';
+
+  @override
+  String get sessionEnded => 'تم إنهاء الجلسة';
+
+  @override
+  String get sessionEndFailed => 'تعذّر إنهاء الجلسة. حاول مجدداً.';
+
+  @override
+  String get sessionsEmpty => 'لا توجد جلسات نشطة';
+
+  @override
+  String get sessionsLoadFailed => 'تعذّر تحميل الجلسات.';
+
+  @override
+  String lastUsed(String time) {
+    return 'آخر استخدام $time';
+  }
+
+  @override
+  String get unknownDevice => 'جهاز غير معروف';
 }

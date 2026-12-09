@@ -700,4 +700,51 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get create => 'Create';
+
+  @override
+  String get realtimeConnecting => 'Connecting to live updates…';
+
+  @override
+  String get realtimeDisconnected => 'Connection lost — refreshing from the server';
+
+  @override
+  String get realtimeError => 'Live updates failed — refreshing from the server';
+
+  @override
+  String get realtimeNotConfigured => 'Live updates are not set up — showing server data';
+
+  @override
+  String get activeSessions => 'Active sessions';
+
+  @override
+  String get activeSessionsNote => 'You can have up to 5 active sessions. When you sign in on a new device beyond that, the oldest session is ended automatically.';
+
+  @override
+  String get thisDevice => 'This device';
+
+  @override
+  String get endSession => 'End';
+
+  @override
+  String get endSessionConfirm => 'End this session? That device will be signed out.';
+
+  @override
+  String get sessionEnded => 'Session ended';
+
+  @override
+  String get sessionEndFailed => 'Could not end the session. Please try again.';
+
+  @override
+  String get sessionsEmpty => 'No active sessions';
+
+  @override
+  String get sessionsLoadFailed => 'Could not load sessions.';
+
+  @override
+  String lastUsed(String time) {
+    return 'Last used $time';
+  }
+
+  @override
+  String get unknownDevice => 'Unknown device';
 }

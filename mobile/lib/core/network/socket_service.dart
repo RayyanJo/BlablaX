@@ -12,6 +12,13 @@ enum SocketConnectionState {
   connected,
   reconnecting,
   error,
+
+  /// No real websocket URL is configured (`BLABLAX_WS_URL` missing or
+  /// still the `api.blablax.example` placeholder). The socket is never
+  /// dialled in this state — the UI shows an honest "not set up"
+  /// banner and the realtime service falls back to REST polling
+  /// instead of silently pretending to be live.
+  misconfigured,
 }
 
 /// Socket.io wrapper for BlablaX realtime events (messages, presence,
@@ -48,6 +55,13 @@ class SocketService {
   /// then rejects the handshake and the socket reports an error.
   Future<void> connect() async {
     if (_socket?.connected ?? false) return;
+    // Never dial the placeholder host: a missing or dummy
+    // `BLABLAX_WS_URL` reports `misconfigured` so the UI can say so
+    // honestly (and the realtime service can poll REST instead).
+    if (!ApiConfig.wsConfigured) {
+      _setState(SocketConnectionState.misconfigured);
+      return;
+    }
     _setState(SocketConnectionState.connecting);
     _socket = io.io(
       ApiConfig.wsUrl,

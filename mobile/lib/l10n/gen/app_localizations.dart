@@ -1456,6 +1456,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Create'**
   String get create;
+
+  /// No description provided for @realtimeConnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting to live updates…'**
+  String get realtimeConnecting;
+
+  /// No description provided for @realtimeDisconnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection lost — refreshing from the server'**
+  String get realtimeDisconnected;
+
+  /// No description provided for @realtimeError.
+  ///
+  /// In en, this message translates to:
+  /// **'Live updates failed — refreshing from the server'**
+  String get realtimeError;
+
+  /// No description provided for @realtimeNotConfigured.
+  ///
+  /// In en, this message translates to:
+  /// **'Live updates are not set up — showing server data'**
+  String get realtimeNotConfigured;
+
+  /// No description provided for @activeSessions.
+  ///
+  /// In en, this message translates to:
+  /// **'Active sessions'**
+  String get activeSessions;
+
+  /// No description provided for @activeSessionsNote.
+  ///
+  /// In en, this message translates to:
+  /// **'You can have up to 5 active sessions. When you sign in on a new device beyond that, the oldest session is ended automatically.'**
+  String get activeSessionsNote;
+
+  /// No description provided for @thisDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'This device'**
+  String get thisDevice;
+
+  /// No description provided for @endSession.
+  ///
+  /// In en, this message translates to:
+  /// **'End'**
+  String get endSession;
+
+  /// No description provided for @endSessionConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'End this session? That device will be signed out.'**
+  String get endSessionConfirm;
+
+  /// No description provided for @sessionEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'Session ended'**
+  String get sessionEnded;
+
+  /// No description provided for @sessionEndFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not end the session. Please try again.'**
+  String get sessionEndFailed;
+
+  /// No description provided for @sessionsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No active sessions'**
+  String get sessionsEmpty;
+
+  /// No description provided for @sessionsLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load sessions.'**
+  String get sessionsLoadFailed;
+
+  /// No description provided for @lastUsed.
+  ///
+  /// In en, this message translates to:
+  /// **'Last used {time}'**
+  String lastUsed(String time);
+
+  /// No description provided for @unknownDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown device'**
+  String get unknownDevice;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

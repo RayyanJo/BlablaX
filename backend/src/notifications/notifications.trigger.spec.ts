@@ -36,7 +36,9 @@ const mockSend = (getMessaging as unknown as jest.Mock)().send as jest.Mock;
 import { ConfigService } from '@nestjs/config';
 import { MessageType } from '../messages/dto';
 import { closeTestApp, createTestApp, http, registerUser, TestApp } from '../test-utils';
-import { InMemoryPushDeviceRepository } from '../database/in-memory-repositories';
+import { InMemoryMediaRepository, InMemoryPushDeviceRepository } from '../database/in-memory-repositories';
+import { MEDIA_REPOSITORY } from '../database/repositories';
+import { MediaService } from '../media/media.service';
 import { isInQuietHours, NotificationsService } from './notifications.service';
 
 // Deliberately fake service-account shape (never real credentials).
@@ -121,13 +123,29 @@ describe('Push trigger — new message notifies recipients (FCM mocked)', () => 
   });
 
   it('uses a label (not content) for media messages', async () => {
-    await http(t)
+    // Reliability item 7: a media message needs a ready asset the sender owns.
+    const mediaRepo = t.app.get(MEDIA_REPOSITORY) as InMemoryMediaRepository;
+    const media = t.app.get(MediaService);
+    const asset = await mediaRepo.create({ s3Key: `${a.userId}/photo.png`, ownerId: a.userId, mimeType: 'image/png', fileName: 'photo.png', fileSizeBytes: 10, mediaType: 'image' });
+    await media.completeUpload(asset.id, a.userId);
+    const res = await http(t)
       .post(`/api/v1/conversations/${convId}/messages`)
       .set('Authorization', `Bearer ${a.token}`)
-      .send({ type: 'image' });
+      .send({ type: 'image', mediaId: asset.id });
+    expect(res.status).toBe(201);
     await waitFor(() => mockSend.mock.calls.length === 1);
     const sent = mockSend.mock.calls[0][0] as Record<string, unknown>;
     expect((sent.notification as { body: string }).body).toBe('Sent a photo');
+  });
+
+  it('rejects a media message without mediaId (no push sent)', async () => {
+    const res = await http(t)
+      .post(`/api/v1/conversations/${convId}/messages`)
+      .set('Authorization', `Bearer ${a.token}`)
+      .send({ type: 'image' });
+    expect(res.status).toBe(400);
+    await sleep(300);
+    expect(mockSend.mock.calls.length).toBe(0);
   });
 
   it('uses a label (not content) for dolphin messages', async () => {

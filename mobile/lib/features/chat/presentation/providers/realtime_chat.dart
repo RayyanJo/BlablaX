@@ -18,6 +18,18 @@ final realtimeChatProvider = Provider<RealtimeChatService>((ref) {
   return RealtimeChatService(ref);
 });
 
+/// The socket's connection state, for the connection banner (item 6).
+/// Starts `disconnected` (never attempted) — the banner stays hidden
+/// until a connection has actually been tried.
+final socketConnectionStateProvider =
+    StateProvider<SocketConnectionState>((ref) {
+  return SocketConnectionState.disconnected;
+});
+
+/// True while the REST polling fallback is running (socket down). The
+/// banner uses it to tell "never attempted" apart from "dropped".
+final socketPollingProvider = StateProvider<bool>((ref) => false);
+
 /// Wires the realtime socket to the chat providers (Phase 1 batch A #6):
 ///
 /// - sends `typing` `{conversationId, typing}` while the user types in
@@ -33,9 +45,14 @@ final realtimeChatProvider = Provider<RealtimeChatService>((ref) {
 /// which conversation is currently open via [openConversation] so
 /// `typing` events that carry no `conversationId` can still be routed.
 class RealtimeChatService {
-  RealtimeChatService(this._ref);
+  RealtimeChatService(this._ref,
+      {this.pollInterval = const Duration(seconds: 5)});
 
   final Ref _ref;
+
+  /// REST polling cadence while the socket is down (item 6). Five
+  /// seconds in production; tests override it with a short interval.
+  final Duration pollInterval;
 
   SocketService get _socket => _ref.read(socketServiceProvider);
 
@@ -75,17 +92,7 @@ class RealtimeChatService {
     _ref.read(socketConnectedProvider.notifier).state = _socket.isConnected;
     if (_subscribed) return;
     _subscribed = true;
-    _socket.connectionState.listen((SocketConnectionState state) {
-      _ref.read(socketConnectedProvider.notifier).state =
-          state == SocketConnectionState.connected;
-      if (state == SocketConnectionState.connected) {
-        // (Re-)join the open room: rooms are per-connection, so a
-        // reconnect silently drops membership otherwise.
-        _emitJoin();
-      } else {
-        _joinedConversationId = null;
-      }
-    });
+    _socket.connectionState.listen(_onConnectionState);
     _socket.on('message:new', _onMessageNew);
     _socket.on('message:edited', _onMessageEdited);
     _socket.on('message:deleted', _onMessageDeleted);
@@ -93,6 +100,88 @@ class RealtimeChatService {
     _socket.on('messages:offline', _onMessagesOffline);
     _socket.on('typing', _onTyping);
     _socket.on('presence', _onPresence);
+  }
+
+  /// Socket state changes, from the listener registered in
+  /// [ensureConnected]: mirrors the state to the providers the UI
+  /// reads, re-joins the open room on (re)connect, and runs the REST
+  /// polling fallback (item 6) while the socket is down.
+  void _onConnectionState(SocketConnectionState state) {
+    if (_disposed) return;
+    _ref.read(socketConnectedProvider.notifier).state =
+        state == SocketConnectionState.connected;
+    _ref.read(socketConnectionStateProvider.notifier).state = state;
+    if (state == SocketConnectionState.connected) {
+      _stopPolling();
+      // (Re-)join the open room: rooms are per-connection, so a
+      // reconnect silently drops membership otherwise.
+      _emitJoin();
+    } else {
+      _joinedConversationId = null;
+      _startPolling();
+    }
+  }
+
+  /// REST polling fallback (item 6): while the socket is down, the
+  /// open conversation's messages and the conversation list are
+  /// re-fetched from REST every [pollInterval] so the UI keeps moving
+  /// instead of freezing with no signal. Stops the moment the socket
+  /// reconnects.
+  Timer? _pollTimer;
+
+  /// True once [dispose] ran: timers and listeners stop touching the
+  /// (possibly disposed) container after this.
+  bool _disposed = false;
+
+  /// Whether the polling fallback is currently running.
+  bool get isPolling => _pollTimer != null;
+
+  void _startPolling() {
+    if (_pollTimer != null || _disposed) return;
+    _ref.read(socketPollingProvider.notifier).state = true;
+    _pollTimer = Timer.periodic(pollInterval, (_) => unawaited(_pollOnce()));
+  }
+
+  void _stopPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (!_disposed) {
+      _ref.read(socketPollingProvider.notifier).state = false;
+    }
+  }
+
+  /// One poll tick: silently refresh the open conversation (if any)
+  /// and the conversation list. Silent refreshes never flash a
+  /// loading state and never throw — a dead server just leaves the
+  /// last good data on screen until the next tick.
+  Future<void> _pollOnce() async {
+    if (_disposed || _socket.isConnected) return;
+    try {
+      final String? openId = _openConversationId;
+      if (openId != null) {
+        await _ref
+            .read(messagesProvider(openId).notifier)
+            .refreshSilently();
+      }
+      await _ref.read(conversationsProvider.notifier).refreshSilently();
+    } catch (_) {
+      // The container may be gone (tests) or a provider read failed:
+      // polling is best-effort and must never crash the app.
+    }
+  }
+
+  /// Stops polling and cancels typing timers. Call when the owning
+  /// container is disposed (tests); the app-wide provider lives for
+  /// the app's lifetime, where a reconnect stops polling instead.
+  void dispose() {
+    _disposed = true;
+    _stopPolling();
+    _typingIdleTimer?.cancel();
+    _typingIdleTimer = null;
+    for (final Timer timer in _typingExpiryTimers.values) {
+      timer.cancel();
+    }
+    _typingExpiryTimers.clear();
   }
 
   /// Joins the open conversation's room on the current connection

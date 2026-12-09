@@ -44,6 +44,21 @@ class ConversationsNotifier extends AsyncNotifier<List<Conversation>> {
     );
   }
 
+  /// Silent refresh for the realtime polling fallback (item 6): same
+  /// fetch as [refresh] but without the loading state — a poll every
+  /// ~5 s must never flash skeletons — and failures are swallowed so
+  /// a dead server leaves the last good list on screen instead of an
+  /// error state.
+  Future<void> refreshSilently() async {
+    try {
+      final List<Conversation> fresh =
+          await ref.read(chatRepositoryProvider).getConversations();
+      state = AsyncValue.data(fresh);
+    } catch (_) {
+      // Best-effort: keep the last good list; the next poll retries.
+    }
+  }
+
   /// Sets the disappearing-messages timer for one conversation
   /// (`PATCH /conversations/:cid/disappearing`) and updates the cached
   /// conversation in place. `null` turns the timer off.
@@ -213,6 +228,22 @@ class ChatNotifier extends FamilyAsyncNotifier<List<Message>, String> {
     );
     final List<Message>? loaded = state.valueOrNull;
     if (loaded != null) _hasMoreOlder = loaded.length >= _pageSize;
+  }
+
+  /// Silent refresh for the realtime polling fallback (item 6): same
+  /// fetch as [refresh] but without the loading state and without
+  /// touching [_hasMoreOlder] — a poll every ~5 s must never flash the
+  /// loading spinner or reset pagination. Failures are swallowed so a
+  /// dead server leaves the last good messages on screen.
+  Future<void> refreshSilently() async {
+    try {
+      final List<Message> fresh = await _withResolvedMedia(
+        await ref.read(chatRepositoryProvider).getMessages(_conversationId),
+      );
+      state = AsyncValue.data(fresh);
+    } catch (_) {
+      // Best-effort: keep the last good messages; the next poll retries.
+    }
   }
 
   /// Loads the next older page (bug 50): the initial load only holds
